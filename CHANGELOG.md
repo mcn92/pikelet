@@ -29,6 +29,19 @@ first.
   cached, and a mismatch fails the query as before. On the Simple English
   Wikipedia pack (456k rows), vector retrieval on first-read rows went
   from p50 37.7 / p99 64.1 ms to 19.4 / 27.1 ms. Results are unchanged.
+- **Mid-sized packs use the WASM SIMD sketch scan.** In Node the
+  complete reader stages the engine's scan kernel in the background once
+  a sketch holds at least 1 Mi cells (rows × sketch dims), down from 16
+  Mi: about 5,500 rows for 384-dim embeddings (192-dim sketches), where
+  it was about 87,000. The JS scan costs about 6 ms per million cells
+  against about 0.6 ms for the kernel. Staging loads the engine once per
+  process (about 0.2 s and 12 MiB) while the JS scan keeps serving, so
+  the switch pays for itself after a few dozen queries. Hybrid queries
+  on BEIR FiQA (57,638 documents) went from a median of 88.9 ms to 14.1
+  ms, and on ArguAna (8,674) from 16.7 ms to 8.3 ms, with identical
+  rankings. Browser bundles are unaffected: they inject a scanner
+  through `options.sketchScanner`, and `sketchScanner: false` still
+  forces the JS scan.
 - **The MCP server describes the ranking accurately.** The `search` tool
   description and the server instructions said results were "ranked by
   closeness of meaning"; they now say results come best first, ranked by

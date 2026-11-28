@@ -1486,7 +1486,7 @@ console.log('\nD. lexical segment and hybrid retrieval');
 {
     // --- automatic scanner staging (no sketchScanner option) ---
     // In Node the reader stages the engine scanner by itself once the sketch
-    // holds SCANNER_AUTO_CELLS (16 Mi) cells. That path imports the Node
+    // holds SCANNER_AUTO_CELLS (1 Mi) cells. That path imports the Node
     // engine entrypoint by a relative path the injected-factory tests above
     // never exercise, and its failures are swallowed by design, so a broken
     // import shows up only as every large pack quietly using the JS scan.
@@ -1496,7 +1496,7 @@ console.log('\nD. lexical segment and hybrid retrieval');
     await small.close();
 
     const BIG_DIM = 256;
-    const BIG_COUNT = (16 * 1024 * 1024) / BIG_DIM; // exactly SCANNER_AUTO_CELLS cells
+    const BIG_COUNT = (1024 * 1024) / BIG_DIM; // exactly SCANNER_AUTO_CELLS cells
     const bigEncode = (text) => {
         const rand = mulberry32(fnv1a(text));
         const v = new Float32Array(BIG_DIM);
@@ -1529,7 +1529,7 @@ console.log('\nD. lexical segment and hybrid retrieval');
     const bigCorpus = buildCorpusSegment(bigRecords, { pageRecords: 1024 });
     const bigDeclaration = {
         kind: 'external-transformers-v1', model: 'test/deterministic-hash-encoder', dim: BIG_DIM, pooling: 'none', normalized: true, maxTokens: 64,
-        testVectors: ['r 1', 'r 4242'].map((text) => ({ text, embedding: Array.from(bigEncode(text), (v) => Number(v.toFixed(6))), tolerance: 1e-3 })),
+        testVectors: ['r 1', 'r 1234'].map((text) => ({ text, embedding: Array.from(bigEncode(text), (v) => Number(v.toFixed(6))), tolerance: 1e-3 })),
     };
     const bigPath = path.join(tmp, 'big.pikelet');
     assemblePikeletFile({
@@ -1554,9 +1554,9 @@ console.log('\nD. lexical segment and hybrid retrieval');
     check('a pack at the auto threshold stages the engine scanner by itself (residentScan engine)',
         auto.info().residentScan === 'engine', `residentScan ${auto.info().residentScan}`);
     const jsBig = await openPikeletFile(memorySource(bigBytes), { encodeQuery: bigEncode, sketchScanner: false });
-    const viaAuto = await auto.query('r 4242', { k: 5 });
-    const viaJs = await jsBig.query('r 4242', { k: 5 });
-    check('auto-staged scanner finds the record behind the query', viaAuto.results[0]?.id === 4242, `top ${viaAuto.results[0]?.id}`);
+    const viaAuto = await auto.query('r 1234', { k: 5 });
+    const viaJs = await jsBig.query('r 1234', { k: 5 });
+    check('auto-staged scanner finds the record behind the query', viaAuto.results[0]?.id === 1234, `top ${viaAuto.results[0]?.id}`);
     check('auto-staged scanner matches the JS scan',
         JSON.stringify(viaAuto.results.map((r) => [r.id, r.distance])) === JSON.stringify(viaJs.results.map((r) => [r.id, r.distance])),
         `engine ${JSON.stringify(viaAuto.results.map((r) => r.id))} vs js ${JSON.stringify(viaJs.results.map((r) => r.id))}`);

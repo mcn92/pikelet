@@ -100,13 +100,15 @@ const LAZY_QI_BYTES = 4 * 1024 * 1024;
 // transitional stance format-1 sketch rows carry — until verifyLexical()
 // streams the whole segment. options.lazyLexicalBytes overrides the size.
 const LAZY_LEXICAL_BYTES = 8 * 1024 * 1024;
-// The resident sketch scan is O(count * sketchDims) per query in pure JS —
-// ~500 ms at wiki scale (456k rows x 192 dims). At or above this many
-// cells the reader loads the engine's SIMD scan kernel in the background
-// (Node only; browser bundles inject one via options.sketchScanner) and
-// serves queries from it once staged. Below it, docs-scale corpora scan in
-// single-digit milliseconds and the engine load costs more than it saves.
-const SCANNER_AUTO_CELLS = 16 * 1024 * 1024;
+// The resident sketch scan is O(count * sketchDims) per query in pure JS,
+// about 6 ms per million cells against about 0.6 ms for the engine's SIMD
+// kernel. At or above this many cells the reader stages that kernel in the
+// background (Node only; browser bundles inject one via
+// options.sketchScanner) and serves queries from it once staged; the JS scan
+// serves until then. Staging loads the engine once per process (~0.2 s,
+// ~12 MiB) and copies one byte per cell, so at this size it pays for itself
+// after a few dozen queries, and below it the per-query saving is too small.
+const SCANNER_AUTO_CELLS = 1024 * 1024;
 // The scanner's candidate output buffers are sized once at creation; the
 // sketch reader falls back to the JS scan for any query whose C exceeds
 // this, so an oversized rerank degrades speed, never recall.
