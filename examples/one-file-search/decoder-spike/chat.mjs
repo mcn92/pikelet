@@ -1,6 +1,7 @@
 // Chat with a SmolLM2 blob on the threaded kernel (llama-mt.mjs).
 //
-//   node chat.mjs [--model smollm2-1.7b] [--threads n] [--temp t] [--seed s] ["question"]
+//   node chat.mjs [--model smollm2-1.7b] [--threads n] [--temp t] [--seed s]
+//                 [--pack file.pikelet] [--k 3] ["question"]
 //
 // With a question, answers it and exits; without, a conversation on stdin
 // (empty line or Ctrl-D ends it). The conversation stays in the KV cache, so
@@ -8,6 +9,16 @@
 // above 0, tokens are sampled from the top-p 0.9 set with a seeded generator,
 // so a run is repeatable. Needs <model>-u8.bin and llama-tokenizer/<model>.json
 // (export_llama.py).
+//
+// With --pack, each question is answered from the pack's top k passages
+// (hybrid search) under rag_ref.py's grounded prompt, and stands alone: the
+// cache is cleared between questions, since three passages take about 500 of
+// the 2,048 positions on the wiki pack and can fill most of them on a pack
+// with long records (a prompt that would pass 2,048 stops with an error;
+// lower --k). Before generating, the names check from
+// rag_score.mjs runs: if a name or number in the question (a capitalized
+// word after the first, or a word with a digit) is in none of the passages,
+// the reply is "Not in the pack" without running the model.
 import os from 'node:os';
 import readline from 'node:readline';
 import { readFileSync } from 'node:fs';
@@ -15,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import createLlama from './llama-mt.mjs';
 import { createBpeFromJson } from './bpe.mjs';
 import { loadBlob } from './load_blob.mjs';
+import { openPikeletFile } from '../../../packages/pikelet-wasm/complete/index.node.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -27,9 +39,17 @@ const NAME = opt('model', 'smollm2-1.7b');
 const THREADS = Number(opt('threads', Math.min(6, Math.max(1, os.availableParallelism() - 2))));
 const TEMP = Number(opt('temp', 0));
 let seed = Number(opt('seed', 1)) >>> 0;
+const PACK = opt('pack', null);
+const K = Number(opt('k', 3));
 const question = args.join(' ').trim();
 const MAXCTX = 2048, MAXNEW = 512;
 const SYSTEM = 'You are a helpful AI assistant named SmolLM, trained by Hugging Face';
+const RAG_SYSTEM = 'Answer the question using only the passages below. Reply with a short answer taken from the passages. '
+  + 'If the passages do not contain the answer, reply exactly: Not in the passages.';
+if (!Number.isInteger(K) || K < 1) throw new Error(`--k must be a positive integer, got ${K}`);
+const pack = PACK ? await openPikeletFile(PACK) : null;
+const toks = (s) => s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const names = (q) => toks(q).filter((t, i) => /\p{N}/u.test(t) || (i > 0 && /^\p{Lu}/u.test(t)));
 
 const HERE = new URL('.', import.meta.url);
 const tokJson = JSON.parse(readFileSync(new URL(`llama-tokenizer/${NAME}.json`, HERE), 'utf8'));
@@ -44,7 +64,8 @@ const rc = mod._llama_init(blob, 8, MAXCTX);
 if (rc) throw new Error(`llama_init ${rc}`);
 const V = mod._llama_dim(0);
 const idsPtr = mod._malloc(4 * 256) >>> 0, lg = mod._malloc(4 * V) >>> 0;
-process.stderr.write(`[${NAME}, ${threads} threads, loaded in ${((performance.now() - t0) / 1000).toFixed(1)} s]\n`);
+process.stderr.write(`[${NAME}, ${threads} threads, loaded in ${((performance.now() - t0) / 1000).toFixed(1)} s`
+  + `${pack ? `; pack ${PACK}, ${pack.info().records} records, top ${K}` : ''}]\n`);
 
 let pos = 0;  // positions already in the KV cache
 // Feeds ids at the end of the cache, 256 at a time; returns the last logits.
@@ -86,10 +107,30 @@ function pick(logits) {
   return order[cut - 1];
 }
 
+// With a pack: search it, print the sources, and return the grounded prompt,
+// or null when the names check finds a name or number no passage contains.
+async function packPrompt(question) {
+  const { results } = await pack.query(question, { k: K, showAbstained: true });
+  results.forEach((r, i) => process.stderr.write(`[${i + 1}] ${r.title}\n`));
+  const shown = new Set(results.flatMap((r) => toks(r.text)).map((t) => t.toLowerCase()));
+  const missing = names(question).filter((t) => !shown.has(t.toLowerCase()));
+  if (!results.length || missing.length) {
+    process.stdout.write('Not in the pack.\n');
+    process.stderr.write(`[${results.length ? `no passage mentions: ${missing.join(', ')}` : 'no passages'}; model not run]\n`);
+    return null;
+  }
+  const body = results.map((r, i) => `[${i + 1}] ${r.text}`).join('\n\n');
+  pos = 0;  // each pack question stands alone
+  return `<|im_start|>system\n${RAG_SYSTEM}<|im_end|>\n`
+    + `<|im_start|>user\nPassages:\n${body}\n\nQuestion: ${question}<|im_end|>\n<|im_start|>assistant\n`;
+}
+
 // One turn: feed the user's message, stream the reply until an end token.
-function turn(text, first) {
-  const prompt = (first ? `<|im_start|>system\n${SYSTEM}<|im_end|>\n` : '')
-    + `<|im_start|>user\n${text}<|im_end|>\n<|im_start|>assistant\n`;
+async function turn(text, first) {
+  const prompt = pack ? await packPrompt(text)
+    : (first ? `<|im_start|>system\n${SYSTEM}<|im_end|>\n` : '')
+      + `<|im_start|>user\n${text}<|im_end|>\n<|im_start|>assistant\n`;
+  if (prompt === null) return;
   const ids = bpe.encode(prompt);
   let t = performance.now();
   let logits = feed(ids);
@@ -110,7 +151,7 @@ function turn(text, first) {
 }
 
 if (question) {
-  turn(question, true);
+  await turn(question, true);
   process.exit(0);
 }
 const rl = readline.createInterface({ input: process.stdin, output: process.stderr, prompt: '> ' });
@@ -119,7 +160,7 @@ rl.prompt();
 for await (const line of rl) {
   if (!line.trim()) break;
   try {
-    turn(line.trim(), first);
+    await turn(line.trim(), first);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     break;

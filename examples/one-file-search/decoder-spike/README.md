@@ -294,6 +294,21 @@ decoding; with `--temp` it samples from the top-p 0.9 set with a seeded
 generator. Replies are fluent, but 1.7B reasons poorly: it is a
 demonstration of the kernel, not a useful assistant.
 
+```bash
+node chat.mjs --model smollm2-360m --pack path/to/pack.pikelet "Who painted the Mona Lisa?"
+```
+
+With `--pack`, each question is answered from the pack's top `--k`
+passages (default 3, hybrid search) under `rag_ref.py`'s grounded prompt,
+the setup measured in [Answering from a pack](#answering-from-a-pack). The
+passage titles are printed to stderr. Each question stands alone: the cache
+is cleared between them, because three passages can take a quarter of the
+2,048 positions or, on a pack with long records, most of them. A prompt that
+would pass 2,048 stops with an error, and a lower `--k` fixes it. Before
+generating, the name check from `rag_score.mjs` runs. If a capitalized word
+after the first, or a word with a digit, appears in none of the passages,
+the reply is "Not in the pack." and the model is not run.
+
 ## Answering from a pack
 
 **SQuAD v2** (`grounded_items.py`, `grounded.mjs`; 100 questions, 70
