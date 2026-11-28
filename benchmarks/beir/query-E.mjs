@@ -16,7 +16,7 @@
 // candidate carries a true, not synthesized, vector distance), then RRF
 // (RRF_K=60) fuses the reranked vector order with the BM25 order.
 //
-// Usage: node benchmarks/beir/query-E.mjs <dataset>
+// Usage: node benchmarks/beir/query-E.mjs <dataset> [--js-scan]
 // Requires: work/<dataset>/vectors-{corpus,queries}-pikelet.f32 (encode-pikelet.mjs)
 //           work/<dataset>/records.jsonl (convert.mjs — supplies BM25 text)
 // Writes: work/<dataset>/run-E.json
@@ -171,6 +171,22 @@ function memorySource(bytes) {
 }
 const sketch = await PikeletSketchArtifact.open(memorySource(sketchBytes));
 
+// Resident-scan acceleration, staged by the same rule complete/index.mjs
+// applies in Node (its SCANNER_AUTO_CELLS and SCANNER_MAX_RERANK, which it
+// does not export): a sketch of at least 1 Mi cells (count x sketchDims) is
+// scanned by the engine's SIMD kernel, a smaller one by the JS scan. The
+// two return identical candidates; only latency differs. --js-scan forces
+// the JS scan for comparison.
+const SCANNER_AUTO_CELLS = 1024 * 1024;
+const SCANNER_MAX_RERANK = 4096;
+const sketchCells = sketch.count * (sketch.sketchDims || 0);
+let scanner = null;
+if (!process.argv.includes('--js-scan') && sketchCells >= SCANNER_AUTO_CELLS) {
+  await sketch.fullyResident;
+  scanner = await Pikelet.createSketchScanner(sketch, { maxRerank: Math.min(sketch.count, SCANNER_MAX_RERANK) });
+}
+console.error(`resident scan: ${scanner ? 'engine (WASM SIMD)' : 'js'} (${sketchCells} sketch cells)`);
+
 const K = 100;
 const results = {};
 const latencies = [];
@@ -193,6 +209,7 @@ for (let qi = 0; qi < queries.count; qi++) {
     rerank: config.candidateCount,
     ...(lexicalHits.length ? { extraCandidates: lexicalHits.map((h) => h.id) } : {}),
     fullRerankOutput: true,
+    ...(scanner ? { scanner } : {}),
   })).results;
 
   // The reader's own fusion function (complete/fusion.mjs), so the ladder
@@ -213,6 +230,7 @@ for (let qi = 0; qi < queries.count; qi++) {
 latencies.sort((a, b) => a - b);
 const median = latencies[Math.floor(latencies.length / 2)];
 const p95 = latencies[Math.floor(latencies.length * 0.95)];
+const p99 = latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * 0.99))];
 
 const out = {
   benchmark: 'BEIR',
@@ -229,8 +247,11 @@ const out = {
     fusion: { ...FUSION_DEFAULTS, ...(fusionOverride || {}) },
     rrf_k: RRF_K,
     lexical_cutoff: LEXICAL_CUTOFF,
+    resident_scan: scanner ? 'engine' : 'js',
+    sketch_cells: sketchCells,
     median_ms: median,
     p95_ms: p95,
+    p99_ms: p99,
     num_queries: latencies.length,
   },
   results,
@@ -238,4 +259,5 @@ const out = {
 
 const runPath = path.join(workDir, `run-${runLabel}.json`);
 writeFileSync(runPath, JSON.stringify(out));
+scanner?.dispose();
 console.log(`${dataset} ${runLabel}: ${latencies.length} queries, median ${median.toFixed(1)}ms, p95 ${p95.toFixed(1)}ms -> ${runPath}`);

@@ -135,6 +135,7 @@ index.dispose();
 latencies.sort((a, b) => a - b);
 const median = latencies[Math.floor(latencies.length / 2)];
 const p95 = latencies[Math.floor(latencies.length * 0.95)];
+const p99 = latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * 0.99))];
 
 const out = {
   benchmark: 'BEIR',
@@ -148,6 +149,7 @@ const out = {
     ef_search: config.efSearch,
     median_ms: median,
     p95_ms: p95,
+    p99_ms: p99,
     num_queries: latencies.length,
   },
   results,

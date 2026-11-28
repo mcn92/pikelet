@@ -251,9 +251,14 @@ tuned or re-scored against: `E-oldrule` replays the same vectors and BM25
 hits under the previous rule (`node benchmarks/beir/query-E.mjs fiqa
 --fusion '{"lexicalWeight":1,"guardMargin":0}' --label oldrule`), where
 hybrid scored below dense-only D; the shipped rule is 6.3 nDCG points above
-it and 1.7 above D. FiQA's E latency is the raw sketch reader's JS scan over
-57,638 rows plus BM25 over 80,910 terms; the complete reader stages the WASM
-scanner for sketches this size, which the ladder does not exercise.
+it and 1.7 above D. The E latencies in the table were measured with the raw
+sketch reader's JS scan, before `query-E.mjs` staged the WASM scanner. It now
+applies the complete reader's rule (the engine's SIMD scan from 1 Mi sketch
+cells), and the rankings are identical either way. Remeasured on 2026-11-28
+with that and the batched rerank-row hashing in the sketch reader,
+the median is 8.3 ms on ArguAna (was 16.7) and 14.1 ms on FiQA (was 88.9).
+SciFact and NFCorpus stay under the threshold and on the JS scan. `--js-scan`
+reproduces the old path.
 
 All three completed datasets independently validate the pipeline against
 published literature: SciFact nDCG@10 ~0.64-0.65, NFCorpus ~0.31-0.32,
