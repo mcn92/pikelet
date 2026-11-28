@@ -31,7 +31,13 @@ export const NOTE_LIMITS = Object.freeze({
   sources: 20,
   repoListItems: 50,
   repoItemChars: 300,
+  supersedes: 20,
 });
+
+// How many standing notes still in force an unfiltered `latest` lists, by
+// title, ahead of the newest notes: enough that a journal's rules all fit,
+// a few kilobytes even at the cap.
+export const STANDING_LIMIT = 200;
 // One note per layer, and a chain may be at most this deep (the producer
 // limit append enforces, LAYERED_PROFILE.md 6.1): at this depth the journal
 // compacts before writing the next note.
@@ -456,10 +462,21 @@ export function shapeNote(args, { created, authoredBy, session }) {
       return { identity: String(s.identity).toLowerCase(), id: s.id, ...(typeof s.pack === 'string' ? { pack: s.pack.slice(0, 100) } : {}) };
     });
   }
-  const unknown = Object.keys(args).filter((k) => !['kind', 'title', 'text', 'tags', 'repo', 'sources'].includes(k));
+  if (args.standing !== undefined && typeof args.standing !== 'boolean') throw new Error('standing must be true or false');
+  let supersedes;
+  if (args.supersedes !== undefined) {
+    if (!Array.isArray(args.supersedes) || args.supersedes.length > NOTE_LIMITS.supersedes
+      || !args.supersedes.every((v) => Number.isSafeInteger(v) && v >= 0)) {
+      throw new Error(`supersedes must be an array of at most ${NOTE_LIMITS.supersedes} note ids`);
+    }
+    supersedes = [...new Set(args.supersedes)];
+  }
+  const unknown = Object.keys(args).filter((k) => !['kind', 'title', 'text', 'tags', 'repo', 'sources', 'standing', 'supersedes'].includes(k));
   if (unknown.length) throw new Error(`write_note does not take ${unknown.join(', ')}`);
   const note = {
     kind, created, authoredBy, session, tags,
+    ...(args.standing ? { standing: true } : {}),
+    ...(supersedes?.length ? { supersedes } : {}),
     ...(repo && Object.keys(repo).length ? { repo } : {}),
     ...(sources?.length ? { sources } : {}),
   };
@@ -561,6 +578,25 @@ export async function latestNotes(chain, { kind, tag, limit = 10 } = {}) {
     out.push(r);
   }
   return out;
+}
+
+/**
+ * Standing notes still in force, newest first: notes written with
+ * `standing: true` that no later note lists in `supersedes`. Any note can
+ * retire a standing one, not only another standing note. Returns the first
+ * `limit` and how many are in force in all.
+ */
+export async function standingNotes(chain, { limit = STANDING_LIMIT } = {}) {
+  const info = chain.info();
+  const retired = new Set();
+  const inForce = [];
+  for (let id = info.records - 1; id >= 0; id--) {
+    const r = await chain.record(id);
+    if (!r || r.tombstoned || !r.note) continue;
+    if (r.note.standing && !retired.has(r.id)) inForce.push(r);
+    for (const old of r.note.supersedes || []) retired.add(old);
+  }
+  return { notes: inForce.slice(0, limit), total: inForce.length };
 }
 
 export async function openJournalChain(nameOrPath) {

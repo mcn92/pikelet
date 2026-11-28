@@ -55,6 +55,11 @@ console.log('journal: naming and note validation');
         () => shapeNote({ kind: 'todo', title: 'T', text: 'B', sources: [{ identity: 'abc', id: 1 }] }, meta()), /sources\[0\]/);
     throwsLike('an unknown repo field is refused',
         () => shapeNote({ kind: 'todo', title: 'T', text: 'B', repo: { secrets: 'x' } }, meta()), /repo does not take/);
+    const rule = shapeNote({ kind: 'preference', title: 'R', text: 'B', standing: true, supersedes: [3, 3, 1] }, meta());
+    check('a standing note keeps the flag and its de-duplicated supersedes', rule.note.standing === true && JSON.stringify(rule.note.supersedes) === '[3,1]');
+    check('an ordinary note carries neither field', !('standing' in ok.note) && !('supersedes' in ok.note));
+    throwsLike('standing must be a boolean', () => shapeNote({ kind: 'todo', title: 'T', text: 'B', standing: 'yes' }, meta()), /standing must be/);
+    throwsLike('supersedes must hold note ids', () => shapeNote({ kind: 'todo', title: 'T', text: 'B', supersedes: ['note-1'] }, meta()), /supersedes must be/);
 }
 
 console.log('journal: init, write, read, compact');
@@ -555,6 +560,24 @@ console.log('journal: MCP tools');
     const l5 = await call(40, 'latest', { limit: 5 });
     const burstTitles = (l5.body.notes || []).map((n) => n.title).filter((x) => x.startsWith('Burst note')).sort();
     check('every concurrent write landed exactly once', burstTitles.join('|') === 'Burst note 0|Burst note 1|Burst note 2', burstTitles.join('|'));
+
+    // Standing notes: listed ahead of the newest notes until superseded,
+    // however many notes come after them.
+    const r1 = await call(41, 'write_note', { kind: 'preference', title: 'Rule: no dependencies', text: 'Built-ins only.', standing: true });
+    const r2 = await call(42, 'write_note', { kind: 'preference', title: 'Rule: changelog v1', text: 'Old convention.', standing: true });
+    for (let i = 0; i < 4; i++) await call(43 + i, 'write_note', { kind: 'todo', title: `Later note ${i}`, text: 'Newer than the rules.' });
+    const l6 = await call(47, 'latest', { limit: 2 });
+    check('an unfiltered latest leads with the standing notes, newest first',
+        (l6.body.standing || []).map((n) => n.id).join(',') === `${r2.body.citation.id},${r1.body.citation.id}`
+        && l6.body.standing[0].title === 'Rule: changelog v1' && l6.body.standing[0].gist === 'Old convention.' && !('preview' in l6.body.standing[0]),
+        JSON.stringify(l6.body.standing).slice(0, 200));
+    check('the newest notes still follow, without repeating a standing one', l6.body.notes?.map((n) => n.title).join('|') === 'Later note 3|Later note 2');
+    const r3 = await call(48, 'write_note', { kind: 'preference', title: 'Rule: changelog v2', text: 'New convention.', standing: true, supersedes: [r2.body.citation.id] });
+    const l7 = await call(49, 'latest', { standing: true });
+    check('a superseded standing note drops out', l7.body.standing?.map((n) => n.id).join(',') === `${r3.body.citation.id},${r1.body.citation.id}`
+        && l7.body.standing[0].supersedes?.[0] === r2.body.citation.id && !l7.body.notes, JSON.stringify(l7.body).slice(0, 200));
+    const l8 = await call(50, 'latest', { kind: 'todo', limit: 1 });
+    check('a filtered latest leaves the standing section out', !l8.body.standing && l8.body.notes?.[0]?.title === 'Later note 3');
     check('nothing but protocol reached stdout', nonJson === 0, `${nonJson} non-JSON line(s)`);
     stdin.end();
     await done;

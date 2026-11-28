@@ -10,6 +10,25 @@ first.
 
 ## Unreleased
 
+### Added
+
+- **Standing notes in the agent journal.** `write_note` takes
+  `standing: true` for a note that binds all later work until it is
+  changed (a ground rule, constraint or convention), and
+  `supersedes: [ids]` (at most 20) for the earlier notes a note replaces.
+  A standing note stays in force until a later note lists it in
+  `supersedes`. An unfiltered `latest` now leads with a `standing` list:
+  every standing note in force, newest first, as its id, title, date and
+  the first 120 characters of its text (at most 200, with a
+  `standingWarning` when more are in force). The newest notes follow
+  under `notes` as before, minus any already listed as standing, so
+  `notes` can hold fewer than `limit` entries. `latest` with
+  `standing: true` lists only the standing notes, in full; a call
+  filtered by `kind` or `tag` leaves the section out. Before this, rules
+  written at a project's start dropped out of `latest` once a page of
+  newer notes came after them. Each note's `preview` is now cut at a
+  word boundary with an ellipsis instead of mid-word at 300 characters.
+
 ### Changed
 
 - **`pikelet query` no longer prints distances unless asked.** Results

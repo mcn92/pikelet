@@ -339,8 +339,19 @@ Imported notes are labelled with how they were produced.
 - **Records** are document-shaped (`title`, `text` beginning with the title,
   `headingPath` [kind]) plus a `note` object holding the metadata; any
   record without `note` (the seed) is not a note.
-- **`latest(kind?, tag?, limit?)`** walks ids from the newest down, skipping
-  removed records and the seed.
+- **`latest(kind?, tag?, standing?, limit?)`** walks ids from the newest down,
+  skipping removed records and the seed. An unfiltered call first lists the
+  standing notes in force, each as its title and the first 120 characters of
+  its text (at most 200, newest first, with a warning
+  when more are), then the newest notes; `standing: true` lists standing notes
+  in full.
+- **Standing notes.** `write_note` takes `standing: true` for a note that binds
+  all later work until changed (a ground rule, constraint or convention) and
+  `supersedes: [ids]` for the earlier notes a note replaces; its title should
+  state the rule, since most readers see only the list. A standing note is
+  in force until any later note lists it in `supersedes`. Recency alone buries
+  such rules: once a journal holds more than a page of notes, the rules written
+  at a project's start are no longer among the newest.
 - **Labelling.** Journal results in `search`, `get_record` and `latest` carry
   `agentWritten: true` and the note metadata; a search response that includes
   the journal carries a `journalNote`; `list_packs` marks the journal
