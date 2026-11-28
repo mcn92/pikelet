@@ -27,6 +27,10 @@ export async function runQueryCommand(positionals, flags) {
       openPikeletFile: reader.openPikeletFile,
       httpRangeSource: (url, options = {}) => reader.httpRangeSource(url, { fetch: nodeFetch, ...options }),
       blobCache: typeof reader.diskBlobCache === 'function' ? reader.diskBlobCache() : null,
+      // One query, then exit: staging the WASM scan kernel (an engine load
+      // of ~0.2 s, waited on at close) would cost more than it saves on a
+      // single scan. The MCP server, which serves many, keeps it.
+      readerOptions: { sketchScanner: false },
     });
   } catch (err) {
     throw new CliError(err?.message || String(err));

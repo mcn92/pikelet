@@ -2375,6 +2375,16 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('query names a missing pack', noPack && /Pack not found: .*absent\.pikelet/.test(noPack.stderr), JSON.stringify(noPack).slice(0, 200));
     const noQuestion = failure(['query', out]);
     check('query without a question prints its usage', noQuestion && /Usage: pikelet query <pack>/.test(noQuestion.stderr), JSON.stringify(noQuestion).slice(0, 200));
+    // pikelet query passes readerOptions { sketchScanner: false } so a single
+    // query never waits on scanner staging; the mount must hand them to the
+    // reader beneath its own options.
+    const { queryOnce } = await import('../packages/pikelet/src/mcp.mjs');
+    const seenOptions = [];
+    const spyOpen = (target, options) => { seenOptions.push(options); return openPikeletFile(target, options); };
+    const once = await queryOnce(out, 'how do bees dance', { k: 1, openPikeletFile: spyOpen, httpRangeSource: () => { throw new Error('no URLs here'); }, readerOptions: { sketchScanner: false } });
+    check('queryOnce hands readerOptions to the reader open',
+        once.sections?.[0]?.results?.length === 1 && seenOptions.length === 1 && seenOptions[0].sketchScanner === false,
+        JSON.stringify(seenOptions));
 
     // mcp install writes project-relative pack paths for Claude Code; the
     // server it spawns may start in a subdirectory, so it resolves them

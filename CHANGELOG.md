@@ -58,9 +58,11 @@ first.
   the switch pays for itself after a few dozen queries. Hybrid queries
   on BEIR FiQA (57,638 documents) went from a median of 88.9 ms to 14.1
   ms, and on ArguAna (8,674) from 16.7 ms to 8.3 ms, with identical
-  rankings. Browser bundles are unaffected: they inject a scanner
-  through `options.sketchScanner`, and `sketchScanner: false` still
-  forces the JS scan.
+  rankings. `pikelet query`, which runs one query and exits, does not
+  stage it: the reader waits for staging at close, so a single query
+  would pay the engine load and never earn it back. Browser bundles are
+  unaffected: they inject a scanner through `options.sketchScanner`, and
+  `sketchScanner: false` still forces the JS scan.
 - **The MCP server describes the ranking accurately.** The `search` tool
   description and the server instructions said results were "ranked by
   closeness of meaning"; they now say results come best first, ranked by

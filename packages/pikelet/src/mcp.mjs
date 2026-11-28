@@ -492,7 +492,7 @@ function callListPacks(packs, mountFailures = [], mounting = []) {
  * This adapts one to the other so search/get_record/verify_pack need no
  * chain-specific branch.
  */
-async function mountChain(packs, spec, { httpRangeSource, log, head = null, blobCache = null }) {
+async function mountChain(packs, spec, { httpRangeSource, log, head = null, blobCache = null, readerOptions = {} }) {
   const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
   // Without a lineage the head alone is opened and the reader walks each
   // layer's parent locator down to the base (5.1.1, 7: "Entries without
@@ -515,7 +515,7 @@ async function mountChain(packs, spec, { httpRangeSource, log, head = null, blob
   // Members share one set of open options, so a chain with any URL member
   // caches all of them; an all-local chain never touches the cache.
   const anyRemote = opened.some((member) => typeof member !== 'string');
-  const chain = await openPikeletChain(opened, { fetch: nodeFetch, ...(anyRemote && blobCache ? { blobCache } : {}) });
+  const chain = await openPikeletChain(opened, { ...readerOptions, fetch: nodeFetch, ...(anyRemote && blobCache ? { blobCache } : {}) });
   const info = chain.info();
   // The head identity pins the whole chain: every layer commits to its parent,
   // so this one hash covers every byte a query can touch.
@@ -759,7 +759,8 @@ async function callLatest(packs, journalName, args) {
         id: r.id, title: r.title, created: r.note.created.slice(0, 10), gist: gist(r, STANDING_GIST_CHARS),
       })),
       ...(standing.total > standing.notes.length ? {
-        standingWarning: `${standing.total} standing notes are in force; only the ${standing.notes.length} newest are listed (latest with standing: true pages them in full). `
+        standingWarning: `${standing.total} standing notes are in force; only the ${standing.notes.length} newest are listed `
+          + '(latest with standing: true and a limit of up to 50 lists that many in full; older ones are not reachable through latest). '
           + 'Too many to scan: merge or retire them with a note that lists their ids in supersedes.',
       } : {}),
     } : {}),
@@ -806,10 +807,12 @@ function uniqueName(packs, name, reserved = null) {
   return `${name}-${n}`;
 }
 
-async function mountPack(packs, spec, { openPikeletFile, httpRangeSource, log, blobCache = null }) {
+// readerOptions are passed to every reader open, file or chain member, beneath
+// the options the mount sets itself.
+async function mountPack(packs, spec, { openPikeletFile, httpRangeSource, log, blobCache = null, readerOptions = {} }) {
   // A shelf entry naming a lineage is a chain, not a pack (7).
   if (Array.isArray(spec.lineage) && spec.lineage.length) {
-    return mountChain(packs, spec, { httpRangeSource, log, blobCache });
+    return mountChain(packs, spec, { httpRangeSource, log, blobCache, readerOptions });
   }
   const isUrl = /^https?:\/\//i.test(spec.location);
   const target = isUrl ? httpRangeSource(spec.location) : path.resolve(spec.location);
@@ -824,6 +827,7 @@ async function mountPack(packs, spec, { openPikeletFile, httpRangeSource, log, b
   // when an earlier process fetched them (keyed by digest, hash-checked on
   // every hit). A local file is already on disk, so it never uses one.
   const openOptions = {
+    ...readerOptions,
     ...(spec.identity ? { expectedIdentity: spec.identity } : {}),
     ...(isUrl && blobCache ? { blobCache } : {}),
   };
@@ -838,7 +842,7 @@ async function mountPack(packs, spec, { openPikeletFile, httpRangeSource, log, b
     // on the refusal, not a manifest peek, costs a plain pack no extra read.
     const { LAYER_PROFILE } = await import('pikelet-wasm/complete/layer-manifest.mjs');
     if (String(err?.message).includes(`unsupported profile ${LAYER_PROFILE}`)) {
-      return mountChain(packs, spec, { httpRangeSource, log, head: target, blobCache: isUrl ? blobCache : null });
+      return mountChain(packs, spec, { httpRangeSource, log, head: target, blobCache: isUrl ? blobCache : null, readerOptions });
     }
     if (/identity mismatch/.test(String(err?.message))) {
       throw new Error(`${spec.location}: ${err.message} — the pack at this location is not the `
