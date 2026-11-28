@@ -17,6 +17,7 @@ const {
     parseUint8Snapshot,
     sha256Bytes,
     sha256BytesAsync,
+    sha256ManyAsync,
     blobCacheGet,
     blobCachePut,
     verifySegmentSha256,
@@ -852,41 +853,52 @@ class PikeletSketchArtifact {
             this.rangeBytes += length;
             return { r, bytes };
         });
+        const pages = [];
+        const fetched = [];
         for (const { r, bytes } of buffers) {
             for (const b of r.blocks) {
                 const rel = vectorsOffset + b * blockBytes - r.start;
                 const page = bytes.subarray(rel, rel + pageBytes);
-                if (this.verifyRows) {
-                    const pageDigest = await sha256BytesAsync(page);
-                    if (!pageDigest) {
-                        throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID,
-                            'Sketch artifact row verification requested but no crypto backend is available; pass verify:false to skip');
-                    }
-                    const expected = this.pageTable.subarray(b * 32, b * 32 + 32);
-                    for (let i = 0; i < 32; i++) {
-                        if (pageDigest[i] !== expected[i]) {
-                            throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Sketch artifact row digest page failed hash verification', { block: b });
-                        }
-                    }
-                    if (cache) blobCachePut(cache, hexOf(expected), page.slice());
-                }
+                pages.push({ b, page });
                 for (const id of blocks.get(b).ids) {
                     const idx = id - b * rowsPerBlock;
                     const row = new Uint8Array(bytes.subarray(rel + pageBytes + idx * dim, rel + pageBytes + (idx + 1) * dim));
-                    if (this.verifyRows) {
-                        const digest = await sha256BytesAsync(row);
-                        const slot = page.subarray(idx * rowDigestBytes, (idx + 1) * rowDigestBytes);
-                        for (let i = 0; i < rowDigestBytes; i++) {
-                            if (digest[i] !== slot[i]) {
-                                throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Sketch artifact row failed digest verification', { id });
-                            }
-                        }
-                        if (cache) blobCachePut(cache, hexOf(slot), row);
-                    }
-                    if (rows.has(id)) rows.set(id, row);
-                    this.cacheRow(id, row);
+                    fetched.push({ id, row, slot: page.subarray(idx * rowDigestBytes, (idx + 1) * rowDigestBytes) });
                 }
             }
+        }
+        // Every page and row is checked before any row is returned or
+        // cached. The digests are computed as one batch (sha256ManyAsync).
+        if (this.verifyRows) {
+            const pageDigests = await sha256ManyAsync(pages.map((p) => p.page));
+            pages.forEach(({ b, page }, n) => {
+                const pageDigest = pageDigests[n];
+                if (!pageDigest) {
+                    throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID,
+                        'Sketch artifact row verification requested but no crypto backend is available; pass verify:false to skip');
+                }
+                const expected = this.pageTable.subarray(b * 32, b * 32 + 32);
+                for (let i = 0; i < 32; i++) {
+                    if (pageDigest[i] !== expected[i]) {
+                        throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Sketch artifact row digest page failed hash verification', { block: b });
+                    }
+                }
+                if (cache) blobCachePut(cache, hexOf(expected), page.slice());
+            });
+            const rowDigests = await sha256ManyAsync(fetched.map((f) => f.row));
+            fetched.forEach(({ id, row, slot }, n) => {
+                const digest = rowDigests[n];
+                for (let i = 0; i < rowDigestBytes; i++) {
+                    if (digest[i] !== slot[i]) {
+                        throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Sketch artifact row failed digest verification', { id });
+                    }
+                }
+                if (cache) blobCachePut(cache, hexOf(slot), row);
+            });
+        }
+        for (const { id, row } of fetched) {
+            if (rows.has(id)) rows.set(id, row);
+            this.cacheRow(id, row);
         }
         return rows;
     }

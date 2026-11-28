@@ -462,6 +462,32 @@ async function sha256BytesAsync(bytes) {
     }
 }
 
+// Node's synchronous createHash, resolved once; null where require('crypto')
+// is unavailable (browsers, bundles that stub it).
+let nodeCreateHash;
+function syncCreateHash() {
+    if (nodeCreateHash === undefined) {
+        nodeCreateHash = null;
+        try {
+            const c = require('crypto');
+            if (c && typeof c.createHash === 'function') nodeCreateHash = c.createHash;
+        } catch { /* fall back to crypto.subtle */ }
+    }
+    return nodeCreateHash;
+}
+
+// Digests of many small inputs, such as one query's rerank rows and their
+// digest pages. Each crypto.subtle.digest call is an async round trip
+// (~0.1 ms in Node), so awaiting a few hundred of them in turn cost more
+// than the rest of the query. Where Node's createHash is reachable the
+// inputs are hashed synchronously; elsewhere the subtle calls are issued
+// together. An entry is null when no crypto backend exists.
+async function sha256ManyAsync(inputs) {
+    const createHash = syncCreateHash();
+    if (createHash) return inputs.map((b) => new Uint8Array(createHash('sha256').update(b).digest()));
+    return Promise.all(inputs.map((b) => sha256BytesAsync(b)));
+}
+
 // Read-through cache for bytes a pack commits to by sha256: the whole
 // regions a mount reads (the sketch's resident prefix, a pack's query-interp
 // segment) and the pieces a query reads (rerank rows, corpus records, the
@@ -592,6 +618,7 @@ module.exports = {
     parseUint8Snapshot,
     sha256Bytes,
     sha256BytesAsync,
+    sha256ManyAsync,
     blobCacheGet,
     blobCachePut,
     verifySha256,

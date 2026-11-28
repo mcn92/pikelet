@@ -203,6 +203,18 @@ async function main() {
     check('verifyVectors passes on a clean v2 artifact', await vv.verifyVectors() === true && vv.stats().vectorsVerified);
     await vv.close();
 
+    console.log('6. batched row digests match single digests');
+    const { sha256Bytes, sha256BytesAsync, sha256ManyAsync } = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact-common.js');
+    const rand = mulberry32(7);
+    const inputs = [new Uint8Array(0), ...Array.from({ length: 40 }, (_, i) => Uint8Array.from({ length: 1 + i * 37 }, () => Math.floor(rand() * 256)))];
+    const many = await sha256ManyAsync(inputs);
+    const hex = (d) => Buffer.from(d).toString('hex');
+    check('sha256ManyAsync matches sha256Bytes for every input', many.length === inputs.length
+        && inputs.every((b, i) => hex(many[i]) === hex(sha256Bytes(b))));
+    check('sha256ManyAsync matches sha256BytesAsync (crypto.subtle)', (await Promise.all(inputs.map((b) => sha256BytesAsync(b))))
+        .every((d, i) => hex(d) === hex(many[i])));
+    check('sha256ManyAsync of no inputs is empty', (await sha256ManyAsync([])).length === 0);
+
     fs.rmSync(tmp, { recursive: true, force: true });
     console.log(`\nSketch row integrity: ${passed} passed, ${failed} failed`);
     process.exit(failed > 0 ? 1 : 0);

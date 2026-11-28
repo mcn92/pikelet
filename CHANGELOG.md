@@ -18,6 +18,17 @@ first.
   as a ranking error. The numbered order is the ranking; `--verbose`
   adds each result's distance. `--json` and the MCP `search` response
   are unchanged and still carry `distance` on every result.
+- **Verified rerank rows are hashed in one batch per query.** A format-2
+  sketch checks every row it fetches for reranking against its SHA-256
+  digest page. Each row was hashed with its own awaited
+  `crypto.subtle.digest`, one after another, about 0.1 ms each, so a
+  query's first read of a few hundred rows spent tens of milliseconds
+  hashing. The pages and rows a query fetches are now hashed together:
+  with `node:crypto` in Node, or with concurrent `crypto.subtle` calls in
+  browsers. Every page and row is still checked before any is returned or
+  cached, and a mismatch fails the query as before. On the Simple English
+  Wikipedia pack (456k rows), vector retrieval on first-read rows went
+  from p50 37.7 / p99 64.1 ms to 19.4 / 27.1 ms. Results are unchanged.
 - **The MCP server describes the ranking accurately.** The `search` tool
   description and the server instructions said results were "ranked by
   closeness of meaning"; they now say results come best first, ranked by
