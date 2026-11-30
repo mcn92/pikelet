@@ -555,7 +555,7 @@ both as equivalent.
   open the same file; the Worker example becomes one host among three.
 - **Existing profiles:** `.pnck` and `.pikelet-sketch` remain valid
   standalone profiles; this container embeds the sketch profile.
-  (`.pikelet-range` was later retired, in 1.0; contract section 9.2.)
+  (`.pikelet-range` was later retired, in 0.16; contract section 9.2.)
 
 ## 8. Open questions
 

@@ -300,7 +300,7 @@ laptop, publish it on GitHub Releases or object storage, version it,
 pin it by identity. The recipient attaches the finished object — not
 30,000 documents and instructions for rebuilding your retrieval stack.
 Packs `compile` builds are fully self-contained; a kind-2 pack (built by
-0.x tooling with a host-side encoder) is refused at mount with an
+an earlier release with a host-side encoder) is refused at mount with an
 explanation. Set `compile --license <SPDX-id>` on anything
 meant for redistribution — it is recorded in the pack manifest, surfaced
 by `list_packs`, and result provenance carries attribution through to
@@ -493,10 +493,10 @@ serves, but three parts of the pipeline treat it worse:
   25 of them. Unsegmented scripts (CJK and similar) have too few, so a build
   from them fails with an explicit 0-chunks error.
 
-## What changed in 1.0
+## What changed in 0.16
 
-1.0 is the `.pikelet` toolchain above. The Cloudflare Worker scaffold
+0.16 narrows the CLI to the `.pikelet` toolchain above. The Cloudflare Worker scaffold
 (`pikelet create`, `pikelet rebuild`, `--mode student`, Workers AI builds)
 and the Docusaurus plugin (`pikelet/docusaurus`) are removed; projects
-scaffolded by 0.x keep building with the 0.15 release they pin, and packs
-built by any 0.x release still open. The CHANGELOG lists every change.
+scaffolded by earlier releases keep building with the 0.15 release they
+pin, and packs built by any earlier release still open. The CHANGELOG lists every change.

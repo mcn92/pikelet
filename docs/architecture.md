@@ -3,8 +3,8 @@
 **Scope:** The Pikelet vector-search engine as built today — the C++ HNSW
 backends, the WASM C ABI, the JavaScript wrapper, and serialization. The N-API
 benchmarking addon and the Cloudflare Worker reference deployments this
-document used to cover were archived in 1.0 (`archive/v0/`).
-**Last updated:** 2026-11-30 (1.0: native addon, Worker deployments and the range profile archived; 2026-11-03 for constructor limits, the compaction seed, the
+document used to cover were archived in 0.16 (`archive/v0/`).
+**Last updated:** 2026-11-30 (0.16: native addon, Worker deployments and the range profile archived; 2026-11-03 for constructor limits, the compaction seed, the
 snapshot level checks; 2026-09-22 for symbol names, export inventory and
 compaction ordering; the ground-up read dates from 2026-07-19)
 **Status:** Reflects the current source tree under `packages/pikelet-wasm/` (`engine/`,
@@ -100,7 +100,7 @@ behavioral contract is `spec/SEARCH_ARTIFACT_CONTRACT.md`, its sketch byte
 layout `spec/SKETCH_PROFILE.md`, and every entrypoint bundles it
 (`Pikelet.SketchArtifact`, backed by the frozen `PikeletSketchArtifact` class).
 The range-readable `.pikelet-range` profile it also implemented was retired in
-1.0. This document covers the engine below that line; the artifact layer is
+0.16. This document covers the engine below that line; the artifact layer is
 specified in `spec/`.
 
 The `IndexWrapper` abstraction (`packages/pikelet-wasm/engine/engine.cpp:44`) sits
@@ -647,7 +647,7 @@ compile-time gated on `__AVX512F__` (plus `__AVX512BW__` for uint8), so a host
 without AVX-512 falls back to AVX2. CI's engine ISA sweep compiles the headers
 under each define combination, AVX-512 included, so no path stops compiling
 unnoticed. Recall and graph structure match the WASM build; only runtime
-overhead differs. (An N-API addon, `native/`, did this until 1.0; it is
+overhead differs. (An N-API addon, `native/`, did this until 0.16; it is
 archived in `archive/v0/`.)
 
 ---

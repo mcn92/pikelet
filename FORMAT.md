@@ -263,8 +263,8 @@ small and full-quality:
 | Kind | Name | Encoder bytes | Trade-off |
 | ---: | --- | --- | --- |
 | 3 | `inline-transformer-v1` | the quantized transformer itself, ~24 MiB | the default; self-contained and full quality, but large |
-| 1 | `student-inline-v1` | a distilled student model, small | self-contained and small, lower quality; not appendable. Built only by 0.x tooling; 1.0 reads it |
-| 2 | `external-transformers-v1` | a JSON declaration naming the model, plus test vectors | small and full quality, but the host must supply the encoder. Built only by 0.x tooling; 1.0 reads it, and `pikelet mcp` refuses it |
+| 1 | `student-inline-v1` | a distilled student model, small | self-contained and small, lower quality; not appendable. Built only by releases before 0.16, which still reads it |
+| 2 | `external-transformers-v1` | a JSON declaration naming the model, plus test vectors | small and full quality, but the host must supply the encoder. Built only by releases before 0.16, which still reads it; `pikelet mcp` refuses it |
 
 **Kind 3**, which `pikelet compile` writes, holds three length-prefixed
 regions:

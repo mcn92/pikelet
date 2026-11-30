@@ -261,16 +261,16 @@ float brute force.
 
 ## 6. Relationship to other profiles
 
-| | Snapshot (`.pnck`) | Range (`.pikelet-range`, retired in 1.0) | Sketch (`.pikelet-sketch`) |
+| | Snapshot (`.pnck`) | Range (`.pikelet-range`, retired in 0.16) | Sketch (`.pikelet-sketch`) |
 | --- | --- | --- | --- |
 | Execution | full restore, in-memory HNSW | resident router + lazy graph traversal | resident scan + one-round rerank |
 | Sequential fetch rounds | n/a | ~24 cold (measured) | 1 |
 | Stores graph | yes | yes | no |
 | Best regime | corpus fits in memory | warm caches, small corpora | cold/remote, large corpora |
 
-The range profile was deprecated and then retired in 1.0 (contract section
+The range profile was deprecated and then retired in 0.16 (contract section
 9.2): the sketch's depth-1 geometry beat traversal in every measured regime.
-1.0 readers no longer open range artifacts.
+Readers from 0.16 on no longer open range artifacts.
 
 All three are produced from the same quantized index build; the sketch
 artifact is derivable from a snapshot (or from a range artifact) without

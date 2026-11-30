@@ -23,7 +23,7 @@ BAAI/bge-small-en-v1.5` builds with BGE-small instead, downloading its
 
 The CLI needs Node 22.23.4+, 24.22.1+ or 26.12.1+. `pikelet-wasm` runs on
 Node 18+, browsers, and Cloudflare Workers (CI tests Node 22, 24 and 26); this guide assumes both packages at
-1.0.0 or later. The CHANGELOG lists what changed between releases.
+0.16.0 or later. The CHANGELOG lists what changed between releases.
 
 ## 2. Compile a pack
 

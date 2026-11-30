@@ -417,13 +417,13 @@ profile; hosts that need integrity must hash the snapshot externally.
 
 ### 9.2 Range Artifact Profile (`.pikelet-range`) — retired
 
-**Status: deprecated 2026-08-28; retired in Pikelet 1.0.** The sketch
+**Status: deprecated 2026-08-28; retired in Pikelet 0.16.** The sketch
 profile (9.3) supersedes this profile for every measured regime: depth-1
 execution beat graph traversal ~5x end-to-end over real networks at roughly
 a third of the artifact size (measured on SIFT1M over the production R2
-bucket, 2026-08). `pikelet-wasm` 1.0 no longer builds or reads it; the
-0.x reader and builder are kept in `archive/v0/` and 0.x releases still
-open existing files. The section below is kept as the record of the
+bucket, 2026-08). `pikelet-wasm` 0.16 no longer builds or reads it; the
+earlier reader and builder are kept in `archive/v0/`, and releases
+before 0.16 still open existing files. The section below is kept as the record of the
 format.
 
 The range artifact profile carries a range-readable Pikelet index that separates

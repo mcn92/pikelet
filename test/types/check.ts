@@ -111,7 +111,7 @@ async function webSurface(): Promise<void> {
   searched.results[0]?.distance.toFixed(3);
   await artifact.close();
 
-  // @ts-expect-error the .pikelet-range reader was retired in 1.0
+  // @ts-expect-error the .pikelet-range reader was retired in 0.16
   WebPikelet.RangeArtifact;
   // @ts-expect-error and so were the Node range builders
   Pikelet.buildRangeArtifactFile;

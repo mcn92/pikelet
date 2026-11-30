@@ -8,7 +8,7 @@
 //                               parsing (parseUint8Snapshot), SHA-256 helpers
 //   pikelet-artifact-sketch.js  .pikelet-sketch reader (PikeletSketchArtifact),
 //                               builders, and createSketchScanner
-// The .pikelet-range profile was retired in 1.0 (archive/v0).
+// The .pikelet-range profile was retired in 0.16 (archive/v0).
 
 const { NodeFileRangeSource, parseUint8Snapshot } = require('./pikelet-artifact-common.js');
 const {

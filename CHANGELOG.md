@@ -12,10 +12,10 @@ first.
 
 ### Compatibility
 
-1.0 is the `.pikelet` toolchain: `compile`, `query` and `mcp`, the
+0.16 narrows Pikelet to the `.pikelet` toolchain: `compile`, `query` and `mcp`, the
 layered-pack commands (`append`, `compact`, `rebase`), `journal` and
 `doctor`, plus the `pikelet-wasm` reader, builder and engine. The older
-workflows below are removed. Packs built by any 0.x release, including
+workflows below are removed. Packs built by earlier releases, including
 Workers AI and student-encoder packs from the scaffold, still open,
 verify and serve.
 
@@ -27,7 +27,7 @@ verify and serve.
   `--no-deploy`, `--skip-abstention`, `--runtime`, `--mode`, `--artifact`,
   `--model`, `--epochs`, `--student-model`, `--student-vectors`,
   `--student-abstention`) are now unknown flags. A project scaffolded
-  by 0.x keeps building with the `pikelet` 0.15 it pins. `pikelet` with
+  by an earlier release keeps building with the `pikelet` 0.15 it pins. `pikelet` with
   flags but no command used to start the scaffold; it now fails with
   "No command given" and the command overview. To serve a corpus, compile
   it (`pikelet compile`) and mount the file: over MCP, with `pikelet
