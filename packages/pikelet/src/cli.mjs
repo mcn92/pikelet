@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG, CliError, modelCacheDir, parsePositiveInt } from './common.mjs';
 import { buildAssets } from './build.mjs';
+import { PINNED_ENCODERS, resolvePinnedEncoderWeights } from './complete-build.mjs';
 import { gitRepoName } from './git-source.mjs';
 
 export async function main(argv) {
@@ -236,12 +237,11 @@ expectTitle} object per line), embedded ahead of the generated ones when
 they retrieve their source. compile also takes --source, --out, --name, --max-pages, --include,
 --exclude, --force (overwrite the output file), and --encoder-model/
 --encoder-weights/--encoder-vocab/--encoder-pooling/--encoder-query-prefix/
---encoder-passage-prefix to swap the packaged MiniLM-L6 encoder for another
-BERT-shaped one built the same way (see
-examples/one-file-search/encoder-spike/export_encoder_blob.py) — the
-compiled kernel's dimensions are fixed at build time, so a swapped model
-must match MiniLM-L6's shape (384 hidden / 6 layers / 12 heads / 1536 FFN /
-30522 vocab) exactly.
+--encoder-passage-prefix to swap the packaged MiniLM-L6 encoder for
+BAAI/bge-small-en-v1.5 (built in) or another BERT-shaped one built the same
+way (see examples/one-file-search/encoder-spike/export_encoder_blob.py),
+which must match MiniLM-L6's shape (384 hidden / 6 layers / 12 heads / 1536
+FFN / 30522 vocab) exactly.
 
 compile --git <repo> builds a pack from a repository's commit history instead
 of files: one record per commit (subject, message, date, author, files
@@ -302,15 +302,18 @@ Options:
                         rows and build time; the pack cannot be extended
                         with append.
 
-Custom encoder (advanced):
-  --encoder-model <id>  HF model id to record in the artifact's
-                        encoder declaration (default: sentence-transformers/
-                        all-MiniLM-L6-v2). Requires --encoder-weights; the
-                        model itself must match the kernel's compiled-in
-                        shape (see export_encoder_blob.py's --model check).
+Encoder:
+  --encoder-model <id>  the query and passage encoder (default:
+                        sentence-transformers/all-MiniLM-L6-v2).
+                        BAAI/bge-small-en-v1.5 is built in: its pinned
+                        weights (36 MiB) download on first use, and its
+                        query prefix applies unless --encoder-query-prefix
+                        is given. Any other model needs --encoder-weights
+                        and must match the kernel's 6-layer shape (see
+                        export_encoder_blob.py's --model check).
   --encoder-weights <f> path to a weight blob exported by
-                        export_encoder_blob.py for --encoder-model. Required
-                        with --encoder-model.
+                        export_encoder_blob.py for --encoder-model.
+                        Required with any model that is not built in.
   --encoder-vocab <f>   path to a WordPiece vocab.txt, if
                         different from the packaged bert-base-uncased table
                         (default: the packaged vocab.txt)
@@ -322,7 +325,9 @@ Custom encoder (advanced):
                         first 512-token window of a longer document.
   --encoder-query-prefix <s>
                         text prepended to every query before
-                        embedding (default: none). Some fine-tunes need one
+                        embedding (default: none; for BAAI/bge-small-en-v1.5
+                        its retrieval instruction; "" turns it off). Some
+                        fine-tunes need one
                         — e.g. Snowflake arctic-embed models require
                         "Represent this sentence for searching relevant
                         passages: " on queries and nothing on passages, or
@@ -529,17 +534,21 @@ export async function compileArtifact(flags, { summary = true } = {}) {
     throw new CliError('--calibration-queries is the old name for --golden-queries; give one');
   }
   const goldenQueries = flags['golden-queries'] ?? flags['calibration-queries'];
-  // A non-default encoder needs its own weights: the packaged
-  // encoder-weights.bin is MiniLM-L6's blob specifically, and the only
-  // kind of mismatch that fails loudly is a wrong-sized blob (dim/vocab
-  // mismatch) — same-shaped weights from a different model would load and
-  // silently produce wrong embeddings. --encoder-pooling has no default
-  // dependency on --encoder-model (a differently-pooled export of the
-  // packaged model is valid), so it's not required here.
-  if (flags['encoder-model'] && !flags['encoder-weights']) {
-    throw new CliError('--encoder-model requires --encoder-weights (and --encoder-vocab if the '
+  // A pinned encoder (PINNED_ENCODERS) brings its own weights pin, kernel
+  // layout, licence and query prefix. Any other non-default encoder needs
+  // its own weights: the packaged encoder-weights.bin is MiniLM-L6's blob
+  // specifically, and the only kind of mismatch that fails loudly is a
+  // wrong-sized blob (dim/vocab mismatch) — same-shaped weights from a
+  // different model would load and silently produce wrong embeddings.
+  // --encoder-pooling has no default dependency on --encoder-model (a
+  // differently-pooled export of the packaged model is valid), so it's not
+  // required here.
+  const pinned = flags['encoder-model'] ? PINNED_ENCODERS[flags['encoder-model']] || null : null;
+  if (flags['encoder-model'] && !pinned && !flags['encoder-weights']) {
+    throw new CliError(`--encoder-model ${flags['encoder-model']} requires --encoder-weights (and --encoder-vocab if the `
       + 'vocabulary differs from the packaged bert-base-uncased WordPiece table): the packaged '
-      + 'encoder-weights.bin is compiled from sentence-transformers/all-MiniLM-L6-v2 specifically.');
+      + 'encoder-weights.bin is compiled from sentence-transformers/all-MiniLM-L6-v2 specifically. '
+      + `Encoders with pinned weights, downloaded on first use: ${Object.keys(PINNED_ENCODERS).join(', ')}.`);
   }
   const encoderPooling = flags['encoder-pooling'] || 'mean';
   if (!['mean', 'cls'].includes(encoderPooling)) {
@@ -563,6 +572,18 @@ export async function compileArtifact(flags, { summary = true } = {}) {
       : isConversations ? 'conversations'
       : isUrl ? new URL(flags.source).hostname
       : singleFile ? path.basename(sourcePath).replace(/\.[^.]+$/, '') : path.basename(sourcePath));
+  // A pinned encoder's blob is downloaded into the model cache on first use
+  // and checked against its digest on every compile.
+  const weightsPath = flags['encoder-weights']
+    ? path.resolve(process.cwd(), flags['encoder-weights'])
+    : pinned
+      ? await resolvePinnedEncoderWeights(pinned.model, (msg) => console.log(msg))
+      : defaultInlineWeightsPath();
+  // A given --encoder-query-prefix wins, even when empty; otherwise a pinned
+  // encoder's own query prefix applies.
+  const queryPrefix = flags['encoder-query-prefix'] !== undefined
+    ? flags['encoder-query-prefix']
+    : pinned?.queryPrefix || '';
   const config = {
     version: 1,
     name,
@@ -601,7 +622,7 @@ export async function compileArtifact(flags, { summary = true } = {}) {
       // setting it here is sufficient.
       prefixPolicy: {
         passage: flags['encoder-passage-prefix'] || '',
-        query: flags['encoder-query-prefix'] || '',
+        query: queryPrefix,
       },
       pooling: encoderPooling,
       normalize: true,
@@ -624,11 +645,12 @@ export async function compileArtifact(flags, { summary = true } = {}) {
         vocabPath: flags['encoder-vocab']
           ? path.resolve(process.cwd(), flags['encoder-vocab'])
           : path.join(INLINE_ENCODER_DIR, 'vocab.txt'),
-        weightsPath: flags['encoder-weights']
-          ? path.resolve(process.cwd(), flags['encoder-weights'])
-          : defaultInlineWeightsPath(),
+        weightsPath,
         model: flags['encoder-model'] || 'sentence-transformers/all-MiniLM-L6-v2',
         maxTokens: 512,
+        // The kernel layout the blob fills, and the licence the declaration
+        // records; without these the declaration describes MiniLM-L6.
+        ...(pinned ? { layout: pinned.layout, license: pinned.license } : {}),
         ...(flags.calibration ? { calibrationPath: path.resolve(process.cwd(), flags.calibration) } : {}),
       },
     },

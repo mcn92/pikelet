@@ -114,5 +114,47 @@ try {
     fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+// compile --encoder-model BAAI/bge-small-en-v1.5 needs no weights path: the
+// pinned blob, its 12-layer layout, licence and query prefix come from the
+// registry, and --encoder-query-prefix "" turns the prefix off.
+console.log('compile with the built-in BGE encoder');
+{
+    const { compileArtifact } = await import('../packages/pikelet/src/cli.mjs');
+    const { openPikeletFile } = await import('../packages/pikelet-wasm/complete/index.mjs');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-compile-bge-'));
+    const docs = path.join(dir, 'docs');
+    fs.mkdirSync(docs);
+    const topics = {
+        'tides.md': 'Tides rise and fall twice a day because the moon pulls on the oceans. Spring tides happen when the sun and moon line up, and neap tides when they are at right angles.',
+        'bread.md': 'Bread rises because yeast eats sugar and releases carbon dioxide, which the gluten in the dough traps as bubbles. Kneading develops the gluten network.',
+        'rust.md': 'Iron rusts when it reacts with oxygen and water to form iron oxide. Salt water speeds the reaction, and paint or zinc coatings slow it down.',
+    };
+    for (const [name, text] of Object.entries(topics)) fs.writeFileSync(path.join(docs, name), `# ${name.replace('.md', '')}\n\n${text} ${text}\n`);
+    const quiet = console.log;
+    try {
+        console.log = () => {};
+        await compileArtifact({ source: docs, out: path.join(dir, 'bge.pikelet'), 'encoder-model': bge.model });
+        await compileArtifact({ source: docs, out: path.join(dir, 'bge-np.pikelet'), 'encoder-model': bge.model, 'encoder-query-prefix': '' });
+    } finally { console.log = quiet; }
+    const pack = await openPikeletFile(path.join(dir, 'bge.pikelet'));
+    // The encoder loads on the first query; until then info() summarizes it.
+    const { results } = await pack.query('why does dough get bigger when baking', { k: 1 });
+    const declaration = pack.info().encoder || {};
+    check('the pack declares BGE-small with its 12-layer layout and licence',
+        declaration.model === bge.model && declaration.layout?.L === 12 && declaration.license === 'mit', JSON.stringify(declaration).slice(0, 300));
+    check('queries carry the registry query prefix, passages none',
+        declaration.prefixPolicy?.query === bge.queryPrefix && declaration.prefixPolicy?.passage === '', JSON.stringify(declaration.prefixPolicy));
+    check('the BGE pack answers a paraphrased question', /bread/.test(results[0]?.title || results[0]?.text || ''), JSON.stringify(results[0]).slice(0, 200));
+    await pack.close();
+    const noPrefix = await openPikeletFile(path.join(dir, 'bge-np.pikelet'));
+    await noPrefix.query('rust', { k: 1 });
+    check('--encoder-query-prefix "" turns the prefix off', (noPrefix.info().encoder || {}).prefixPolicy?.query === '');
+    await noPrefix.close();
+    await rejects('another model without --encoder-weights is refused and the built-in ones are named',
+        () => compileArtifact({ source: docs, out: path.join(dir, 'x.pikelet'), 'encoder-model': 'some/other-model' }),
+        /requires --encoder-weights.*BAAI\/bge-small-en-v1\.5/s);
+    fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
