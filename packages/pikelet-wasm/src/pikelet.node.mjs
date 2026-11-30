@@ -9,7 +9,7 @@ import loaderContract from './loader/pikelet-loader.js';
 import artifactContract from './artifact/pikelet-artifact.js';
 const { PikeletError, PIKELET_ERROR_CODES, pikeletError } = errorContract;
 const { createCachedModuleLoader } = loaderContract;
-const { PikeletRangeArtifact, PikeletSketchArtifact, createSketchScanner, NodeFileRangeSource, buildRangeArtifact, buildRangeArtifactFile, buildSketchArtifact, buildSketchArtifactBytes, buildSketchArtifactFile } = artifactContract;
+const { PikeletSketchArtifact, createSketchScanner, NodeFileRangeSource, buildSketchArtifact, buildSketchArtifactBytes, buildSketchArtifactFile } = artifactContract;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -196,15 +196,7 @@ async function loadNodeEngine() {
 const Pikelet = createPikeletApi(loadNodeEngine);
 export { PikeletError, PIKELET_ERROR_CODES };
 
-Pikelet.RangeArtifact = PikeletRangeArtifact;
 Pikelet.NodeFileRangeSource = NodeFileRangeSource;
-Pikelet.buildRangeArtifact = buildRangeArtifact;
-Pikelet.buildRangeArtifactFile = buildRangeArtifactFile;
-
-Pikelet.openRangeArtifactFile = async function openRangeArtifactFile(filePath, opts) {
-  validateFilePath(filePath, 'openRangeArtifactFile');
-  return PikeletRangeArtifact.openFile(filePath, opts);
-};
 
 Pikelet.SketchArtifact = PikeletSketchArtifact;
 Pikelet.createSketchScanner = (artifact, options) => createSketchScanner(loadNodeEngine, artifact, options);

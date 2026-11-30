@@ -1,9 +1,9 @@
-// Artifact-layer hardening conformance (range + sketch readers, snapshot
+// Artifact-layer hardening conformance (sketch reader, snapshot
 // parser): the lifecycle and hostile-input rules that an external review on
 // 2026-08-21 found missing. Hermetic — fixtures are built in-process from a
 // tiny quantized index — and fast.
 //
-//   1. a rejected openFile() releases its file descriptor (range and sketch);
+//   1. a rejected openFile() releases its file descriptor;
 //   2. query vectors follow the core engine's contract: numeric elements,
 //      finite components for every metric, right dimension;
 //   3. k / rerank / efSearch are validated and bounded by the row count, so a
@@ -18,9 +18,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Pikelet = require('pikelet-wasm');
+// The artifact module is internal to pikelet-wasm (no package export), so
+// it is loaded by path.
 const {
-    PikeletRangeArtifact, PikeletSketchArtifact, buildRangeArtifact, buildSketchArtifact, parseUint8Snapshot,
-} = require('pikelet-wasm/artifact');
+    PikeletSketchArtifact, buildSketchArtifact, parseUint8Snapshot,
+} = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 
 let passed = 0, failed = 0;
 function check(label, cond, detail = '') {
@@ -52,11 +54,9 @@ async function buildFixtures(tmp, metric) {
     }
     const snapshot = index.export();
     index.dispose();
-    const rangePath = path.join(tmp, `${metric}.pikelet-range`);
     const sketchPath = path.join(tmp, `${metric}.pikelet-sketch`);
-    buildRangeArtifact(snapshot, rangePath, { layout: 'rcm' });
     buildSketchArtifact(snapshot, sketchPath, { recommendedRerank: 20 });
-    return { dim, count, snapshot, vectors, rangePath, sketchPath };
+    return { dim, count, snapshot, vectors, sketchPath };
 }
 
 async function main() {
@@ -67,42 +67,26 @@ async function main() {
     const garbage = path.join(tmp, 'garbage.bin');
     fs.writeFileSync(garbage, Buffer.alloc(4096, 0xab));
     const before = openFds();
-    let rangeRejected = 0, sketchRejected = 0;
-    for (let i = 0; i < 50; i++) {
-        try { await PikeletRangeArtifact.openFile(garbage); } catch { rangeRejected++; }
+    let sketchRejected = 0;
+    for (let i = 0; i < 100; i++) {
         try { await PikeletSketchArtifact.openFile(garbage); } catch { sketchRejected++; }
     }
     const after = openFds();
-    check('50 garbage range opens and 50 garbage sketch opens are all rejected', rangeRejected === 50 && sketchRejected === 50);
+    check('100 garbage sketch opens are all rejected', sketchRejected === 100);
     if (before === null) console.log('  (skip: /proc/self/fd unavailable on this platform; descriptor count not measured)');
     else check('open descriptor count is unchanged after 100 rejected opens', after - before <= 0, `before ${before}, after ${after}`);
     await rejects('openFile() on a missing path rejects with ENOENT and leaves no descriptor',
-        () => PikeletRangeArtifact.openFile(path.join(tmp, 'missing.pikelet-range')), undefined, /ENOENT/);
+        () => PikeletSketchArtifact.openFile(path.join(tmp, 'missing.pikelet-sketch')), undefined, /ENOENT/);
     if (before !== null) check('descriptor count still unchanged after the missing-file open', openFds() - before <= 0);
 
     for (const metric of ['l2', 'cosine']) {
         console.log(`\n2-3. query contract and bounded k on ${metric} artifacts`);
         const fx = await buildFixtures(tmp, metric);
-        const range = await PikeletRangeArtifact.openFile(fx.rangePath);
         const sketch = await PikeletSketchArtifact.openFile(fx.sketchPath);
         const q = fx.vectors[3];
         const strings = Array.from(q, (v) => String(v));
         const withNaN = Float32Array.from(q); withNaN[2] = NaN;
         const withInf = Float32Array.from(q); withInf[5] = Infinity;
-
-        const baseline = (await range.search(q, 5)).results;
-        check('range search returns results for a valid query', baseline.length === 5 && Number.isFinite(baseline[0].distance));
-        await rejects('range: numeric-string coordinates are rejected', () => range.search(strings, 5), 'INVALID_VECTOR', /only numbers/);
-        await rejects('range: NaN component is rejected', () => range.search(withNaN, 5), 'INVALID_VECTOR', /non-finite/);
-        await rejects('range: Infinity component is rejected', () => range.search(withInf, 5), 'INVALID_VECTOR', /non-finite/);
-        await rejects('range: wrong dimension is rejected', () => range.search(new Float32Array(fx.dim + 1), 5), 'DIMENSION_MISMATCH');
-        await rejects('range: k=0 is rejected', () => range.search(q, 0), 'INVALID_ARGUMENT', /positive integer/);
-        await rejects('range: fractional k is rejected', () => range.search(q, 2.5), 'INVALID_ARGUMENT');
-        await rejects('range: efSearch must be a positive integer', () => range.search(q, 5, { efSearch: -1 }), 'INVALID_ARGUMENT', /efSearch/);
-        check('range: efSearch: 0 still means the default (historical `|| 100`)', (await range.search(q, 5, { efSearch: 0 })).results.length === 5);
-        const hugeRange = (await range.search(q, 1e9)).results;
-        check('range: k=1e9 returns at most count results', hugeRange.length <= fx.count && hugeRange.length > 0, `${hugeRange.length}`);
-        check('range: k=1e9 top result equals the k=5 top result', hugeRange[0].id === baseline[0].id);
 
         const sBaseline = (await sketch.search(q, 5)).results;
         check('sketch search returns results for a valid query', sBaseline.length === 5 && Number.isFinite(sBaseline[0].distance));
@@ -117,11 +101,10 @@ async function main() {
         check('sketch: k=1e9 / rerank=1e9 returns at most count results without a giant allocation',
             hugeSketch.length <= fx.count && hugeSketch.length > 0 && Date.now() - t0 < 5000, `${hugeSketch.length} in ${Date.now() - t0} ms`);
         check('sketch: k=1e9 top result equals the k=5 top result', hugeSketch[0].id === sBaseline[0].id);
-        await range.close();
         await sketch.close();
         await sketch.close();
         check('sketch close() is idempotent', true);
-        await rejects('reads through a closed NodeFileRangeSource are refused', () => range.source.read(0, 16), 'INVALID_ARGUMENT', /closed/);
+        await rejects('reads through a closed NodeFileRangeSource are refused', () => sketch.source.read(0, 16), 'INVALID_ARGUMENT', /closed/);
     }
 
     // 4. Snapshot parser bounds.
@@ -230,27 +213,10 @@ async function main() {
 
     // 7. Non-finite affine parameters are rejected at decode. A producer
     // controls both the bytes and the digests of a file it writes, so a
-    // NaN scale passes every hash check; it must fail on the row read.
+    // NaN scale passes every hash check; it must fail at open.
     {
-        console.log('\n7. NaN/Infinity scale or offset in a record is rejected');
+        console.log('\n7. NaN/Infinity scale or offset in the affine table is rejected');
         const fx = await buildFixtures(tmp, 'l2');
-        const range = await PikeletRangeArtifact.openFile(fx.rangePath);
-        const raw = fs.readFileSync(fx.rangePath);
-        const address = range.recordAddressForId(0);
-        const record = new Uint8Array(raw.buffer.slice(raw.byteOffset + address, raw.byteOffset + address + range.recordBytes));
-        check('a pristine record decodes', range.decodeNode(record).id === 0);
-        // Layout: u32 id, u16 level, u16 baseCount, u16 x maxLevel, dim bytes, f32 scale, f32 offset.
-        const scaleAt = 4 + 2 + 2 + 2 * range.maxLevel + range.dim;
-        for (const [label, value] of [['NaN scale', NaN], ['Infinity scale', Infinity]]) {
-            const bad = record.slice();
-            new DataView(bad.buffer).setFloat32(scaleAt, value, true);
-            await rejects(`range: ${label} is rejected`, async () => range.decodeNode(bad), 'SNAPSHOT_INVALID', /non-finite scale or offset/);
-        }
-        const badOffset = record.slice();
-        new DataView(badOffset.buffer).setFloat32(scaleAt + 4, -Infinity, true);
-        await rejects('range: -Infinity offset is rejected', async () => range.decodeNode(badOffset), 'SNAPSHOT_INVALID', /non-finite scale or offset/);
-        await range.close?.();
-
         // Sketch: the affine table sits right after the 256-byte header
         // (scales, then offsets). Verification is off so the hash check
         // cannot mask the finite check.

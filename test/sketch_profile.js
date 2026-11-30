@@ -271,7 +271,7 @@ async function run() {
     }
 
     // Bounded-cache behavior: eviction must bound memory without changing
-    // results, for both artifact readers.
+    // results.
     console.log('\nbounded caches');
     {
         const rows = seededVectors(COUNT, DIM, 42);
@@ -281,23 +281,6 @@ async function run() {
         fs.writeFileSync(snapshotPath, index.export());
         index.dispose();
         const queries = seededVectors(30, DIM, 99);
-
-        const rangePath = path.join(tmp, 'cache.pikelet-range');
-        Pikelet.buildRangeArtifactFile(snapshotPath, rangePath);
-        const unboundedRange = await Pikelet.openRangeArtifactFile(rangePath, { maxCacheBytes: Infinity });
-        const boundedRange = await Pikelet.openRangeArtifactFile(rangePath, { maxCacheBytes: 1 }); // clamps to 64 records
-        let rangeMatch = true;
-        for (const q of queries) {
-            const a = (await unboundedRange.search(q, K, { efSearch: 80 })).results.map((r) => r.id);
-            const b = (await boundedRange.search(q, K, { efSearch: 80 })).results.map((r) => r.id);
-            if (JSON.stringify(a) !== JSON.stringify(b)) rangeMatch = false;
-        }
-        const rangeStats = boundedRange.stats();
-        check('range reader: identical results under eviction', rangeMatch);
-        check('range reader: lazy cache bounded', rangeStats.lazyCacheBytes <= 64 * boundedRange.recordBytes,
-            `lazyCacheBytes=${rangeStats.lazyCacheBytes}`);
-        await unboundedRange.close();
-        await boundedRange.close();
 
         const sketchPath = path.join(tmp, 'cache.pikelet-sketch');
         Pikelet.buildSketchArtifactFile(snapshotPath, sketchPath, { sketchDims: 16, sketchBits: 8 });
@@ -333,10 +316,6 @@ async function run() {
         const queries = seededVectors(10, DIM, 11);
 
         const readers = [
-            ['range', 'trunc.pikelet-range',
-                (snap, out) => Pikelet.buildRangeArtifactFile(snap, out),
-                (p) => Pikelet.openRangeArtifactFile(p),
-                (artifact, q) => artifact.search(q, K, { efSearch: 200 })],
             ['sketch', 'trunc.pikelet-sketch',
                 (snap, out) => Pikelet.buildSketchArtifactFile(snap, out, { sketchDims: 16, sketchBits: 8 }),
                 (p) => Pikelet.openSketchArtifactFile(p),
@@ -369,55 +348,9 @@ async function run() {
         }
     }
 
-    // A range-artifact record lying about its own id must fail closed with a
-    // coded error, not poison the cache under the forged key (which used to
-    // surface as an uncoded TypeError deep inside search).
-    console.log('\nforged record ids fail closed');
-    {
-        const rows = seededVectors(COUNT, DIM, 21);
-        const index = await Pikelet.create({ dim: DIM, maxElements: COUNT, metric: 'l2', quantized: true });
-        index.addBatch(rows);
-        const snapshotPath = path.join(tmp, 'forge-snap.pnck');
-        fs.writeFileSync(snapshotPath, index.export());
-        index.dispose();
-        const rangePath = path.join(tmp, 'forge.pikelet-range');
-        Pikelet.buildRangeArtifactFile(snapshotPath, rangePath);
-
-        const clean = await Pikelet.openRangeArtifactFile(rangePath);
-        const baseOffset = clean.baseRecordsOffset;
-        const routerOffset = clean.routerRecordsOffset;
-        await clean.close();
-
-        const forge = async (offset, label) => {
-            const bytes = Buffer.from(fs.readFileSync(rangePath));
-            const trueId = bytes.readUInt32LE(offset);
-            bytes.writeUInt32LE((trueId + 1) % COUNT, offset);
-            const forgedPath = `${rangePath}.${label}`;
-            fs.writeFileSync(forgedPath, bytes);
-            let coded = false;
-            let detail = 'no error thrown';
-            try {
-                const artifact = await Pikelet.openRangeArtifactFile(forgedPath);
-                try {
-                    const queries = seededVectors(10, DIM, 22);
-                    for (const q of queries) await artifact.search(q, K, { efSearch: 200 });
-                } finally {
-                    await artifact.close();
-                }
-            } catch (err) {
-                coded = err instanceof Pikelet.PikeletError && err.code === 'SNAPSHOT_INVALID';
-                detail = String(err && err.message);
-            }
-            check(`forged ${label} record id rejected with SNAPSHOT_INVALID`, coded, detail);
-        };
-        await forge(baseOffset, 'base');
-        await forge(routerOffset, 'router');
-    }
-
-    // A hostile header must not drive a giant read or allocation: the range
-    // must be rejected before source.read() is called, and a source that
-    // cannot report its size (e.g. HTTP) must still be protected by the cap.
-    console.log('\nartifact read sizes bounded before fetch');
+    // NodeFileRangeSource.read must refuse an out-of-file range directly,
+    // independent of any caller validation (defense in depth).
+    console.log('\nfile source refuses out-of-file reads');
     {
         const rows = seededVectors(COUNT, DIM, 51);
         const index = await Pikelet.create({ dim: DIM, maxElements: COUNT, metric: 'l2', quantized: true });
@@ -425,39 +358,9 @@ async function run() {
         const snapshotPath = path.join(tmp, 'bound-snap.pnck');
         fs.writeFileSync(snapshotPath, index.export());
         index.dispose();
-        const rangePath = path.join(tmp, 'bound.pikelet-range');
-        Pikelet.buildRangeArtifactFile(snapshotPath, rangePath);
-        const realHeader = Buffer.from(fs.readFileSync(rangePath)).subarray(0, 128);
-
-        // Wrap a real 128-byte header over a source that records read sizes and
-        // has more than 2 GiB of virtual size, so only the per-read cap can
-        // stop a pathological id-map read.
-        const makeSource = (reportSize) => {
-            const calls = [];
-            return {
-                calls,
-                size: reportSize ? 128 : undefined,
-                async read(offset, length) {
-                    calls.push([offset, length]);
-                    if (offset === 0) return Buffer.from(realHeader);
-                    return Buffer.alloc(0);
-                },
-            };
-        };
-        for (const reportSize of [true, false]) {
-            const src = makeSource(reportSize);
-            let threw = false;
-            try { await Pikelet.RangeArtifact.open(src); } catch { threw = true; }
-            // Open-path reads default to the 256 MiB budget, well under the
-            // 2 GiB absolute backstop.
-            const giant = src.calls.some(([, l]) => l > 256 * 1024 * 1024);
-            check(`open never issues a >256MiB read (size ${reportSize ? 'known' : 'unknown'})`, !giant && threw,
-                `calls=${JSON.stringify(src.calls)}`);
-        }
-
-        // NodeFileRangeSource.read must refuse an out-of-file range directly,
-        // independent of any caller validation (defense in depth).
-        const art = await Pikelet.openRangeArtifactFile(rangePath);
+        const sketchPath = path.join(tmp, 'bound.pikelet-sketch');
+        Pikelet.buildSketchArtifactFile(snapshotPath, sketchPath, { sketchDims: 16, sketchBits: 8 });
+        const art = await Pikelet.openSketchArtifactFile(sketchPath);
         let directCoded = false, ddetail = '';
         try { await art.source.read(0, 0x40000000); }
         catch (err) { directCoded = err instanceof Pikelet.PikeletError && err.code === 'SNAPSHOT_INVALID'; ddetail = String(err && err.message); }
@@ -548,92 +451,6 @@ async function run() {
         }
     }
 
-    // Range artifact v3 carries whole-segment digests: id map and router are
-    // verified at open, the base segment on demand. Payload tampering — bytes
-    // the structural and address-roundtrip checks cannot see — must now be
-    // caught by the hashes. v2 artifacts (no digests) must still open.
-    console.log('\nrange artifact segment digests (v3)');
-    {
-        const rows = seededVectors(COUNT, DIM, 61);
-        const index = await Pikelet.create({ dim: DIM, maxElements: COUNT, metric: 'l2', quantized: true });
-        index.addBatch(rows);
-        const snapshotPath = path.join(tmp, 'digest-snap.pnck');
-        fs.writeFileSync(snapshotPath, index.export());
-        index.dispose();
-        const rangePath = path.join(tmp, 'digest.pikelet-range');
-        const manifest = Pikelet.buildRangeArtifactFile(snapshotPath, rangePath);
-        check('manifest declares v3 + integrity digests', manifest.formatVersion === 3
-            && /^[0-9a-f]{64}$/.test(manifest.integrity.idMapSha256)
-            && /^[0-9a-f]{64}$/.test(manifest.integrity.routerSha256)
-            && /^[0-9a-f]{64}$/.test(manifest.integrity.baseSha256));
-
-        const clean = await Pikelet.openRangeArtifactFile(rangePath);
-        const stats = clean.stats();
-        check('id map + router verified at open', clean.version === 3
-            && stats.segmentVerified.idMap === true && stats.segmentVerified.router === true);
-        const baseOk = await clean.verifyBaseSegment();
-        check('base segment verifies on demand', baseOk === true && clean.stats().segmentVerified.base === true);
-        const cleanResults = (await clean.search(seededVectors(1, DIM, 62)[0], K, { efSearch: 80 })).results.map((r) => r.id);
-        const baseRecordsOffset = clean.baseRecordsOffset;
-        const routerRecordsOffset = clean.routerRecordsOffset;
-        const idMapOffset = clean.idMapOffset;
-        await clean.close();
-
-        // Payload tampering (not the record id, which the address round-trip
-        // already catches): flip a quantized-vector byte inside a record.
-        const tamper = async (offset, label, expectOpenRejected) => {
-            const bytes = Buffer.from(fs.readFileSync(rangePath));
-            bytes[offset] ^= 0xff;
-            const tamperedPath = `${rangePath}.${label}`;
-            fs.writeFileSync(tamperedPath, bytes);
-            let openRejected = false;
-            let baseRejected = false;
-            let detail = 'no error thrown';
-            try {
-                const artifact = await Pikelet.openRangeArtifactFile(tamperedPath);
-                try { await artifact.verifyBaseSegment(); }
-                catch (err) { baseRejected = /hash verification/.test(String(err && err.message)); }
-                await artifact.close();
-            } catch (err) {
-                openRejected = /hash verification/.test(String(err && err.message));
-                detail = String(err && err.message);
-            }
-            if (expectOpenRejected) check(`tampered ${label} rejected at open`, openRejected, detail);
-            else check(`tampered ${label} passes open, rejected by verifyBaseSegment`, !openRejected && baseRejected, detail);
-        };
-        await tamper(idMapOffset + 5, 'id map', true);
-        await tamper(routerRecordsOffset + 9, 'router payload', true);
-        await tamper(baseRecordsOffset + 9, 'base payload', false);
-
-        // v2 compatibility: strip the digests and downgrade the version field;
-        // the reader must open it structurally and return identical results.
-        const v2Bytes = Buffer.from(fs.readFileSync(rangePath));
-        v2Bytes.writeUInt32LE(2, 4);
-        v2Bytes.fill(0, 128, 224);
-        const v2Path = `${rangePath}.v2`;
-        fs.writeFileSync(v2Path, v2Bytes);
-        const v2Artifact = await Pikelet.openRangeArtifactFile(v2Path);
-        const v2Results = (await v2Artifact.search(seededVectors(1, DIM, 62)[0], K, { efSearch: 80 })).results.map((r) => r.id);
-        check('v2 artifact (no digests) still opens, same results', v2Artifact.version === 2
-            && v2Artifact.stats().segmentVerified.idMap === false
-            && JSON.stringify(v2Results) === JSON.stringify(cleanResults));
-        let v2BaseRefused = false;
-        try { await v2Artifact.verifyBaseSegment(); }
-        catch (err) { v2BaseRefused = err instanceof Pikelet.PikeletError && err.code === 'INVALID_ARGUMENT'; }
-        check('verifyBaseSegment refuses a pre-digest artifact explicitly', v2BaseRefused);
-        await v2Artifact.close();
-
-        // Unknown future versions must be rejected, not misparsed.
-        const v9Bytes = Buffer.from(fs.readFileSync(rangePath));
-        v9Bytes.writeUInt32LE(9, 4);
-        const v9Path = `${rangePath}.v9`;
-        fs.writeFileSync(v9Path, v9Bytes);
-        let v9Rejected = false;
-        try { await Pikelet.openRangeArtifactFile(v9Path); }
-        catch (err) { v9Rejected = err instanceof Pikelet.PikeletError && /version/i.test(String(err.message)); }
-        check('unknown range artifact version rejected', v9Rejected);
-    }
-
     // Raw snapshot payloads declaring an unknown future version must be
     // rejected at import, not silently parsed as the newest known layout.
     console.log('\nsnapshot format version bounded');
@@ -673,76 +490,39 @@ async function run() {
         const snapshotPath = path.join(tmp, 'budget-snap.pnck');
         fs.writeFileSync(snapshotPath, index.export());
         index.dispose();
-        const rangePath = path.join(tmp, 'budget.pikelet-range');
-        Pikelet.buildRangeArtifactFile(snapshotPath, rangePath);
         const sketchPath = path.join(tmp, 'budget.pikelet-sketch');
         Pikelet.buildSketchArtifactFile(snapshotPath, sketchPath, { sketchDims: 16, sketchBits: 8 });
         const queries = seededVectors(10, DIM, 92);
 
         // A budget below the artifact's resident needs fails the open with a
         // coded error instead of being silently raised.
-        let coded = false, detail = 'no error thrown';
-        try { await Pikelet.openRangeArtifactFile(rangePath, { maxReadBytes: 1024 }); }
-        catch (err) {
-            coded = err instanceof Pikelet.PikeletError && err.code === 'SNAPSHOT_INVALID' && /maximum read size/.test(err.message);
-            detail = String(err && err.message);
-        }
-        check('range open under a too-small read budget fails closed', coded, detail);
-        coded = false;
+        let coded = false;
         try { await Pikelet.openSketchArtifactFile(sketchPath, { maxReadBytes: 1024 }); }
         catch (err) { coded = err instanceof Pikelet.PikeletError && err.code === 'SNAPSHOT_INVALID'; }
         check('sketch open under a too-small read budget fails closed', coded);
         let invalid = false;
-        try { await Pikelet.openRangeArtifactFile(rangePath, { maxReadBytes: -5 }); }
+        try { await Pikelet.openSketchArtifactFile(sketchPath, { maxReadBytes: -5 }); }
         catch (err) { invalid = err instanceof Pikelet.PikeletError && err.code === 'INVALID_ARGUMENT'; }
         check('invalid maxReadBytes rejected with INVALID_ARGUMENT', invalid);
 
         // Chunked verification: multiple small chunks must accept a clean
         // segment and reject a tampered one, same as the one-shot path.
-        const cleanRange = await Pikelet.openRangeArtifactFile(rangePath);
-        check('chunked base verification accepts a clean segment',
-            (await cleanRange.verifyBaseSegment({ chunkBytes: 4096 })) === true);
-        const baseRecordsOffset = cleanRange.baseRecordsOffset;
-        const recordBytes = cleanRange.recordBytes;
-        const defaultResults = [];
-        for (const q of queries) defaultResults.push((await cleanRange.search(q, K, { efSearch: 80 })).results.map((r) => r.id));
-        await cleanRange.close();
-
-        const tamperedBytes = Buffer.from(fs.readFileSync(rangePath));
-        // Tamper the LAST base record so detection requires hashing every chunk.
-        tamperedBytes[tamperedBytes.length - 4] ^= 0xff;
-        const tamperedPath = `${rangePath}.chunktamper`;
-        fs.writeFileSync(tamperedPath, tamperedBytes);
-        const tamperedRange = await Pikelet.openRangeArtifactFile(tamperedPath);
-        let rejected = false;
-        try { await tamperedRange.verifyBaseSegment({ chunkBytes: 4096 }); }
-        catch (err) { rejected = /hash verification/.test(String(err && err.message)); }
-        check('chunked base verification rejects a tail-tampered segment', rejected);
-        await tamperedRange.close();
-
         const cleanSketch = await Pikelet.openSketchArtifactFile(sketchPath);
         check('chunked vectors verification accepts a clean segment',
             (await cleanSketch.verifyVectors({ chunkBytes: 4096 })) === true);
+        // Tamper the segment's LAST byte so detection requires hashing every chunk.
+        const tamperedBytes = Buffer.from(fs.readFileSync(sketchPath));
+        tamperedBytes[cleanSketch.vectorsOffset + cleanSketch.vectorsRegionBytes - 1] ^= 0xff;
+        const tamperedPath = `${sketchPath}.chunktamper`;
+        fs.writeFileSync(tamperedPath, tamperedBytes);
+        const tamperedSketch = await Pikelet.openSketchArtifactFile(tamperedPath);
+        let tamperRejected = false;
+        try { await tamperedSketch.verifyVectors({ chunkBytes: 4096 }); }
+        catch (err) { tamperRejected = /hash verification/.test(String(err && err.message)); }
+        check('chunked vectors verification rejects a tail-tampered segment', tamperRejected);
+        await tamperedSketch.close();
 
         // Splitting coalesced runs must change request counts, never results.
-        const splitRange = await Pikelet.openRangeArtifactFile(rangePath);
-        let splitMatch = true;
-        for (let i = 0; i < queries.length; i++) {
-            const got = (await splitRange.search(queries[i], K, { efSearch: 80, maxRangeBytes: recordBytes })).results.map((r) => r.id);
-            if (JSON.stringify(got) !== JSON.stringify(defaultResults[i])) splitMatch = false;
-        }
-        check('range search identical with single-record range splitting', splitMatch);
-        // A bulk prefetch of every id must arrive as bounded pieces.
-        splitRange.resetStats();
-        await splitRange.clearCache({ reloadRouter: false });
-        const allIds = Array.from({ length: COUNT }, (_, i) => i);
-        await splitRange.prefetch(allIds, { gap: 0, maxRangeBytes: recordBytes * 8 });
-        const pieces = splitRange.rangesSince(0);
-        const oversize = pieces.some(([s, e]) => e - s > recordBytes * 8);
-        check('bulk prefetch splits into bounded ranges', pieces.length >= Math.floor(COUNT / 8) / 2 && !oversize,
-            `pieces=${pieces.length}`);
-        await splitRange.close();
-
         let sketchSplitMatch = true;
         for (const q of queries) {
             const a = (await cleanSketch.search(q, K, { rerank: 200 })).results.map((r) => r.id);

@@ -292,13 +292,12 @@ function packBuildTimestamp() {
 async function loadArtifactContract() {
   let mod;
   try {
-    mod = await import('pikelet-wasm/artifact');
+    mod = await import('pikelet-wasm/complete/builder');
   } catch (error) {
-    throw new CliError(`could not resolve pikelet-wasm/artifact; install pikelet-wasm alongside pikelet. ${error.message.split('\n')[0]}`, 2);
+    throw new CliError(`could not resolve pikelet-wasm/complete/builder; install pikelet-wasm alongside pikelet. ${error.message.split('\n')[0]}`, 2);
   }
-  const contract = mod.default || mod;
-  if (typeof contract.buildSketchArtifactBytes === 'function') return contract;
-  throw new CliError('pikelet-wasm/artifact does not expose buildSketchArtifactBytes; install pikelet-wasm >= 0.3 alongside pikelet.', 2);
+  if (typeof mod.buildSketchArtifactBytes === 'function') return mod;
+  throw new CliError('pikelet-wasm/complete/builder does not expose buildSketchArtifactBytes; install a pikelet-wasm that matches this pikelet.', 2);
 }
 async function loadPikelet() {
   return (await import('pikelet-wasm')).default;

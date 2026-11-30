@@ -4,6 +4,23 @@
  * the same objects the reader uses (complete/format.mjs).
  */
 
+import type { SketchArtifactBuildManifest, SketchArtifactBuildOptions } from '../src/pikelet.js';
+import type { SketchRowSource } from '../src/artifact/pikelet-artifact.js';
+
+/** Build a sketch index (spec/SKETCH_PROFILE.md) from uint8 engine snapshot bytes. */
+export declare function buildSketchArtifactBytes(
+  snapshot: Uint8Array | ArrayBufferLike,
+  options?: SketchArtifactBuildOptions
+): { bytes: Uint8Array; manifest: SketchArtifactBuildManifest };
+/** Build a sketch index from quantized rows; with outPath null, returns its bytes. */
+export declare function exportSketchArtifact(
+  index: SketchRowSource,
+  outPath: string | null,
+  options?: SketchArtifactBuildOptions
+): SketchArtifactBuildManifest | { bytes: Uint8Array; manifest: SketchArtifactBuildManifest };
+/** Ceiling on a sketch header's recommendedRerank (readers' default rerank depth). */
+export declare const MAX_RECOMMENDED_RERANK: number;
+
 export declare const MAGIC: number;
 export declare const HEADER_BYTES: number;
 export declare const TABLE_ENTRY_BYTES: number;
@@ -60,7 +77,8 @@ export declare function assemblePikeletFile(
 
 /** Measured recall-vs-rerank operating point (SKETCH_PROFILE.md section 5). */
 export declare function measureRecommendedRerank(input: {
-  artifactModule: unknown;
+  /** The sketch artifact module (default: this package's own). */
+  artifactModule?: unknown;
   sketchBytes: Uint8Array | ArrayBufferLike;
   queryVectors?: Float32Array[] | null;
   snapshotBytes?: Uint8Array | ArrayBufferLike | null;

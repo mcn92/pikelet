@@ -33,7 +33,7 @@ import { groundQuery, groundingWords } from '../packages/pikelet-wasm/complete/g
 
 const require = createRequire(import.meta.url);
 const Pikelet = require('pikelet-wasm');
-const { exportSketchArtifact } = require('pikelet-wasm/artifact');
+const { exportSketchArtifact } = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 let passed = 0;
@@ -1818,7 +1818,7 @@ console.log('inline encoder: the declared weight format is one the kernel runs')
     // recommendedRerank is a header hint. Up to the row count it would make
     // every query fetch, hash and rerank the whole vectors region, so the
     // reader caps the value it defaults to; an explicit rerank still wins.
-    const { PikeletSketchArtifact } = require('pikelet-wasm/artifact');
+    const { PikeletSketchArtifact } = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
     const qdata = new Uint8Array(COUNT * DIM);
     const scales = new Float32Array(COUNT).fill(1 / 255);
     const offsets = new Float32Array(COUNT);
@@ -1836,7 +1836,7 @@ console.log('inline encoder: the declared weight format is one the kernel runs')
     // compile's sweep used to fall back to the full row count when no rung
     // reached its recall target: a depth the reader above no longer honors
     // by default. It now stops at the same ceiling and says so.
-    const artifactModule = require('pikelet-wasm/artifact');
+    const artifactModule = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
     const { measureRecommendedRerank } = await import('../packages/pikelet-wasm/complete/builder.mjs');
     const sweepSketch = (count, tag) => {
         const q = new Uint8Array(count * DIM);

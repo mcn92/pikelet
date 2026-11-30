@@ -61,7 +61,6 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
     sketchBits: runtime.sketchBits,
   });
   const rerankSweep = await measureRecommendedRerank({
-    artifactModule: artifactContract,
     sketchBytes: provisionalSketch.bytes,
     queryVectors: vectors,
     snapshotBytes: snapshot,

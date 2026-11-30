@@ -8,7 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Pikelet = require('pikelet-wasm');
-const { PikeletSketchArtifact, exportSketchArtifact } = require('pikelet-wasm/artifact');
+const { PikeletSketchArtifact, exportSketchArtifact } = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 
 let passed = 0, failed = 0;
 function check(label, cond, detail) {
