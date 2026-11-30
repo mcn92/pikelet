@@ -1608,6 +1608,15 @@ console.log('\nD. lexical segment and hybrid retrieval');
     // Two hits both at distance 0 are a genuine tie, not a lead: nothing to protect.
     const tied = [{ id: 10, distance: 0 }, { id: 11, distance: 0 }, { id: 12, distance: 0.9 }, { id: 13, distance: 0.95 }];
     check('guard does not fire when the top two are tied at 0', ids(fuseCandidates(tied, [13]))[0] === 13);
+    // Per-encoder defaults: BGE-small fuses with lexical weight 0.25, every
+    // other encoder (and none) with FUSION_DEFAULTS.
+    const { fusionDefaultsFor, ENCODER_FUSION_DEFAULTS } = await import('pikelet-wasm/complete');
+    const bgeFusion = fusionDefaultsFor('BAAI/bge-small-en-v1.5');
+    check('BGE-small fuses with lexical weight 0.25 and the default K and guard',
+        bgeFusion.lexicalWeight === 0.25 && bgeFusion.rrfK === FUSION_DEFAULTS.rrfK && bgeFusion.guardMargin === FUSION_DEFAULTS.guardMargin
+        && ENCODER_FUSION_DEFAULTS['BAAI/bge-small-en-v1.5'].lexicalWeight === 0.25);
+    check('MiniLM, an unknown model and no model get FUSION_DEFAULTS',
+        ['sentence-transformers/all-MiniLM-L6-v2', 'some/other-model', undefined, null].every((m) => fusionDefaultsFor(m) === FUSION_DEFAULTS));
     let threw = false;
     try { fuseCandidates(pool, [13], { rrfK: 0 }); } catch { threw = true; }
     check('invalid fusion options are rejected', threw);
@@ -2389,6 +2398,19 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     const seenOptions = [];
     const spyOpen = (target, options) => { seenOptions.push(options); return openPikeletFile(target, options); };
     const once = await queryOnce(out, 'how do bees dance', { k: 1, openPikeletFile: spyOpen, httpRangeSource: () => { throw new Error('no URLs here'); }, readerOptions: { sketchScanner: false } });
+    // The pack's fusion defaults follow its encoder (MiniLM here), and a
+    // per-call fusion option is merged over them.
+    const fusionPack = await openPikeletFile(out);
+    check('a MiniLM pack reports FUSION_DEFAULTS as its fusion', JSON.stringify(fusionPack.info().fusion) === JSON.stringify(FUSION_DEFAULTS),
+        JSON.stringify(fusionPack.info().fusion));
+    const asDefault = await fusionPack.query('how do bees dance', { k: 5 });
+    const asExplicit = await fusionPack.query('how do bees dance', { k: 5, fusion: { lexicalWeight: FUSION_DEFAULTS.lexicalWeight } });
+    check('query({ fusion }) with the default values ranks as the default does',
+        JSON.stringify(asDefault.results.map((r) => r.id)) === JSON.stringify(asExplicit.results.map((r) => r.id)));
+    let badFusion = '';
+    try { await fusionPack.query('bees', { fusion: 0.25 }); } catch (e) { badFusion = e.message; }
+    check('a fusion option that is not an object is refused', /fusion must be an object/.test(badFusion), badFusion);
+    await fusionPack.close();
     check('queryOnce hands readerOptions to the reader open',
         once.sections?.[0]?.results?.length === 1 && seenOptions.length === 1 && seenOptions[0].sketchScanner === false,
         JSON.stringify(seenOptions));

@@ -213,6 +213,11 @@ export interface CompleteSearch {
      */
     encoderVerified: boolean | null;
     /**
+     * The rank-fusion parameters query() applies by default: FUSION_DEFAULTS
+     * overridden for the pack's encoder model (ENCODER_FUSION_DEFAULTS).
+     */
+    fusion: Readonly<Required<FusionOptions>>;
+    /**
      * 'per-record-sha256' on format 2 (each hydrated record verified on its
      * own range read); 'segment-sha256' on format 1 (whole-segment digests
      * only, lazy record reads not independently verifiable).
@@ -284,6 +289,11 @@ export interface CompleteSearch {
      * metric). Abstention scores identically in every mode.
      */
     retrieval?: 'hybrid' | 'vector' | 'lexical' | 'augmented';
+    /**
+     * Rank-fusion parameters for this call, merged over the pack's defaults
+     * (info().fusion). Hybrid retrieval only.
+     */
+    fusion?: FusionOptions;
     rerank?: number;
     parallelism?: number;
     gap?: number;
@@ -414,6 +424,13 @@ export interface FusionOptions {
   guardMargin?: number;
 }
 export declare const FUSION_DEFAULTS: Readonly<Required<FusionOptions>>;
+/**
+ * Per-encoder overrides of FUSION_DEFAULTS, keyed by the declared encoder
+ * model (BAAI/bge-small-en-v1.5: lexicalWeight 0.25).
+ */
+export declare const ENCODER_FUSION_DEFAULTS: Readonly<Record<string, Readonly<FusionOptions>>>;
+/** The fusion defaults for a pack whose encoder declares this model. */
+export declare function fusionDefaultsFor(model: string | null | undefined): Readonly<Required<FusionOptions>>;
 /**
  * Fuse the exact-reranked vector order (every lexical candidate included) with the BM25 order.
  * Returns the same hit objects, reordered.

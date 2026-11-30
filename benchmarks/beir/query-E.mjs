@@ -30,7 +30,7 @@ import { performance } from 'node:perf_hooks';
 import Pikelet from 'pikelet-wasm';
 import { buildSketchArtifactBytes } from '../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js';
 import { PikeletSketchArtifact } from '../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js';
-import { fuseCandidates, FUSION_DEFAULTS } from 'pikelet-wasm/complete';
+import { fuseCandidates, fusionDefaultsFor } from 'pikelet-wasm/complete';
 import { buildLexicalSegment } from 'pikelet-wasm/complete/builder';
 import { openLexicalIndex } from '../../packages/pikelet-wasm/complete/lexical.mjs';
 
@@ -40,7 +40,7 @@ if (!dataset) {
   console.error('usage: node benchmarks/beir/query-E.mjs <dataset> [--fusion <json>] [--label <suffix>] [--vectors <name>]');
   process.exit(1);
 }
-// --fusion '{"lexicalWeight":1,"guardMargin":0}' overrides FUSION_DEFAULTS for
+// --fusion '{"lexicalWeight":1,"guardMargin":0}' overrides the encoder's fusion defaults for
 // an ablation; --label <suffix> writes run-E-<suffix>.json so score.py can
 // score it as configuration E-<suffix> beside the default E.
 const argAfter = (flag) => { const i = process.argv.indexOf(flag); return i === -1 ? null : process.argv[i + 1]; };
@@ -49,13 +49,19 @@ const fusionOverride = argAfter('--fusion') ? JSON.parse(argAfter('--fusion')) :
 // inline MiniLM); "workersai" scores what encode-workers-ai.mjs wrote. It
 // composes with --label, so a fusion ablation on a non-default encoder is
 // run-E-workersai-<label>.json. The lexical (BM25) side is encoder-
-// independent: it is built from records.jsonl either way, so E-workersai
-// isolates the encoder change with the fusion rule held fixed.
+// independent: it is built from records.jsonl either way.
 const VARIANT = argAfter('--vectors') || 'pikelet';
 if (!/^[a-z0-9-]+$/.test(VARIANT)) {
   console.error('--vectors must be a lowercase slug, e.g. pikelet or workersai');
   process.exit(1);
 }
+// The fusion defaults the reader applies for this vector set's encoder
+// (complete/fusion.mjs ENCODER_FUSION_DEFAULTS): BGE-small for "workersai"
+// and the bgek-* sets, MiniLM otherwise. --fusion overrides them.
+const VARIANT_MODEL = VARIANT === 'workersai' || VARIANT.startsWith('bgek')
+  ? 'BAAI/bge-small-en-v1.5'
+  : 'sentence-transformers/all-MiniLM-L6-v2';
+const FUSION_BASE = fusionDefaultsFor(VARIANT_MODEL);
 const variantTag = VARIANT === 'pikelet' ? '' : `-${VARIANT}`;
 const runLabel = argAfter('--label') ? `E${variantTag}-${argAfter('--label')}` : `E${variantTag}`;
 
@@ -65,7 +71,7 @@ const config = JSON.parse(readFileSync(path.join(__dirname, 'config.json'), 'utf
 
 // Kept identical to complete/index.mjs's constants — a benchmark using its
 // own tuned values would measure a fusion the reader never actually serves.
-const RRF_K = FUSION_DEFAULTS.rrfK; // reported in the run metadata; the rule itself is fuseCandidates
+const RRF_K = FUSION_BASE.rrfK; // reported in the run metadata; the rule itself is fuseCandidates
 const LEXICAL_CUTOFF = 1.5;
 const LEXICAL_CANDIDATES = 24;
 
@@ -214,7 +220,7 @@ for (let qi = 0; qi < queries.count; qi++) {
 
   // The reader's own fusion function (complete/fusion.mjs), so the ladder
   // scores exactly the ranking the reader serves.
-  const fused = fuseCandidates(searched, lexicalHits.map((h) => h.id), fusionOverride || {});
+  const fused = fuseCandidates(searched, lexicalHits.map((h) => h.id), { ...FUSION_BASE, ...(fusionOverride || {}) });
   latencies.push(performance.now() - t0);
 
   // pytrec_eval ranks by score, so the score must encode the FUSED rank:
@@ -244,7 +250,7 @@ const out = {
     platform: process.platform,
     build_ms: buildMs,
     rerank: config.candidateCount,
-    fusion: { ...FUSION_DEFAULTS, ...(fusionOverride || {}) },
+    fusion: { ...FUSION_BASE, ...(fusionOverride || {}) },
     rrf_k: RRF_K,
     lexical_cutoff: LEXICAL_CUTOFF,
     resident_scan: scanner ? 'engine' : 'js',

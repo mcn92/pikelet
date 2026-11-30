@@ -24,7 +24,7 @@
 import { openPikeletFile, readChainMemberShell, readMemberManifest, base64Bytes, LEXICAL_CANDIDATES, LEXICAL_CUTOFF } from './index.mjs';
 import { resolveParentLocation, assertConfined } from './layer-locator.mjs';
 import { httpRangeSource } from './sources.mjs';
-import { fuseCandidates, FUSION_DEFAULTS } from './fusion.mjs';
+import { fuseCandidates, FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
 import { parseTombstoneSegment, firstSupersetViolation } from './tombstones.mjs';
 import { groundQuery, GROUNDING_PASSAGES } from './grounding.mjs';
 import { validateAgainstParent, chainIngestDeclaration, validateIngestAgainstChain, LAYER_PROFILE, MAX_DEPTH } from './layer-manifest.mjs';
@@ -212,6 +212,9 @@ export async function openPikeletChain(members, options = {}) {
             tiersRaw.push(reader.__chainTier);
         }
         const base = tiersRaw[0];
+        // A chain encodes with its base's encoder (4.5), so its fusion
+        // defaults are that encoder's (fusion.mjs ENCODER_FUSION_DEFAULTS).
+        const chainFusion = fusionDefaultsFor(base.encoderInfo?.model ?? base.manifest?.encoder?.model);
         if (base.manifest.profile === LAYER_PROFILE) {
             throw new Error('the first chain member is a layer, not a base: a layer opened alone would serve a fraction of a corpus (4.1)');
         }
@@ -387,6 +390,8 @@ export async function openPikeletChain(members, options = {}) {
                     // 4.5: a chain's encoder IS the base's — a layer carries no
                     // encoder bytes and inherits by commitment.
                     encoder: base.encoderInfo ?? null,
+                    // The fusion defaults query() applies (the base encoder's).
+                    fusion: { ...chainFusion },
                     calibrationDrift: calibration.drift,
                     calibrationStatus: calibration.status,
                     driftLimit: calibration.effectiveLimit,
@@ -521,7 +526,8 @@ export async function openPikeletChain(members, options = {}) {
                     fusedFull = lexicalHits.map((h) => byId.get(h.id)).filter(Boolean);
                 } else if (retrieval === 'hybrid' && lexicalHits.length) {
                     const lexRank = new Map(lexicalHits.map((h, i) => [h.id, i]));
-                    fusedFull = fuseCandidates(searched, lexicalHits.map((h) => h.id), queryOptions.fusion);
+                    fusedFull = fuseCandidates(searched, lexicalHits.map((h) => h.id),
+                        queryOptions.fusion ? { ...chainFusion, ...queryOptions.fusion } : chainFusion);
                     const vecRank = new Map(searched.map((h, i) => [h.id, i]));
                     fusedFull = fusedFull.map((hit, i) => ({
                         ...hit,

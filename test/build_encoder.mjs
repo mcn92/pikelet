@@ -144,6 +144,9 @@ console.log('compile with the built-in BGE encoder');
         declaration.model === bge.model && declaration.layout?.L === 12 && declaration.license === 'mit', JSON.stringify(declaration).slice(0, 300));
     check('queries carry the registry query prefix, passages none',
         declaration.prefixPolicy?.query === bge.queryPrefix && declaration.prefixPolicy?.passage === '', JSON.stringify(declaration.prefixPolicy));
+    check('the BGE pack fuses with lexical weight 0.25', pack.info().fusion?.lexicalWeight === 0.25, JSON.stringify(pack.info().fusion));
+    const minilmWeighted = await pack.query('why does dough get bigger when baking', { k: 1, fusion: { lexicalWeight: 0.5 } });
+    check('a per-call fusion option overrides the BGE default', minilmWeighted.results.length === 1);
     check('the BGE pack answers a paraphrased question', /bread/.test(results[0]?.title || results[0]?.text || ''), JSON.stringify(results[0]).slice(0, 200));
     await pack.close();
     const noPrefix = await openPikeletFile(path.join(dir, 'bge-np.pikelet'));
