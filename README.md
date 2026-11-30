@@ -32,7 +32,7 @@ Next:
   pikelet mcp install --pack docs.pikelet   give it to Claude Code
 ```
 
-Every `.pikelet` is at least ~25 MiB, because the query encoder ships inside it: a 5-file folder and a 500-file folder both start around that size. The first run downloads the encoder from a GitHub release and caches it.
+Every `.pikelet` is at least ~25 MiB, because the query encoder ships inside it: a 5-file folder and a 500-file folder both start around that size. The first run downloads the encoder from a GitHub release and caches it. `--encoder-model BAAI/bge-small-en-v1.5` builds with BGE-small instead: packs about 11.5 MiB larger that retrieve better on larger corpora (see [Encoders](packages/pikelet/README.md#encoders)).
 
 Compiling is mostly embedding, at about one chunk a second per CPU core: 828 chunks took 110 seconds on 8 cores, so a few thousand chunks take several minutes, and longer on a 2-core machine.
 
@@ -128,7 +128,7 @@ Pikelet targets `build → publish → query many times → replace on release`,
 
 Use a database instead if your corpus has heavy online writes, needs transactional mutation, serves many tenants, or already lives comfortably in one. The remote scan is linear in row count, so the design targets corpora through the low millions of records, not web scale. Text handling is English-first: keyword search keeps only ASCII letters and digits, so accented words are split into fragments and non-Latin words are dropped (see [Limitations](packages/pikelet/README.md#limitations)).
 
-It is also not new retrieval research. HNSW is HNSW, BM25 is BM25, HTTP Range is HTTP Range, and the bundled MiniLM-L6 encoder was chosen for being small enough to live inside the file — ArguAna shows a real quality cost from that. The project is about arranging those pieces around one constraint: **the knowledge base itself must be distributable as a file and stay useful without retrieval infrastructure.**
+It is also not new retrieval research. HNSW is HNSW, BM25 is BM25, HTTP Range is HTTP Range, and the bundled MiniLM-L6 encoder was chosen for being small enough to live inside the file — ArguAna shows a real quality cost from that, and BGE-small is the built-in alternative when quality matters more than size. The project is about arranging those pieces around one constraint: **the knowledge base itself must be distributable as a file and stay useful without retrieval infrastructure.**
 
 ## Deeper dives
 
@@ -143,7 +143,7 @@ It is also not new retrieval research. HNSW is HNSW, BM25 is BM25, HTTP Range is
 ```text
 packages/pikelet-wasm/   The pikelet-wasm library: C++ HNSW engine compiled to WASM
                          (used at compile time), readers and builders for .pikelet
-packages/pikelet/        The pikelet CLI: compiler, MCP server, Docusaurus plugin
+packages/pikelet/        The pikelet CLI: compile, query, MCP server, layers, journal
 docs/                    Deeper dives, design notes, measurement reports
 spec/                    Byte-level artifact contracts
 LAYERED_PROFILE.md       The layered profile: append, compact, rebase
@@ -168,4 +168,4 @@ Previously known as **Pancake** (renamed September 2026); files from before the 
 
 Apache-2.0. See [LICENSE](LICENSE).
 
-Every `.pikelet` carries its query encoder, so a pack redistributes the all-MiniLM-L6-v2 weights (quantized) and the BERT WordPiece vocabulary, both Apache-2.0. [NOTICE](NOTICE) credits them; keep it with packs you publish.
+Every `.pikelet` carries its query encoder, so a pack redistributes the all-MiniLM-L6-v2 weights (quantized) and the BERT WordPiece vocabulary, both Apache-2.0. [NOTICE](NOTICE) credits them; keep it with packs you publish. A BGE-small pack redistributes the BAAI/bge-small-en-v1.5 weights (quantized, MIT) instead; its encoder declaration records the license.

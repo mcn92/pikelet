@@ -12,19 +12,18 @@ documenting a file-sync tool. Your identities and sizes will differ.
 ## 1. Install
 
 ```bash
-npm install -g pikelet       # the CLI: compile, mcp, append, doctor, create
+npm install -g pikelet       # the CLI: compile, query, mcp, append, journal, doctor
 npm install pikelet-wasm     # the library: readers and the engine
 ```
 
 The CLI installs two packages, itself and `pikelet-wasm`, with no native code.
-`pikelet create` embeds its corpus locally with the same WASM kernel and
-serves queries from Cloudflare Workers AI; it downloads its 36 MiB encoder
-weights on first use.
+`compile` embeds with the MiniLM encoder the pack carries; `--encoder-model
+BAAI/bge-small-en-v1.5` builds with BGE-small instead, downloading its
+36 MiB weights on first use (packages/pikelet/README.md, "Encoders").
 
 The CLI needs Node 22.23.4+, 24.22.1+ or 26.12.1+. `pikelet-wasm` runs on
 Node 18+, browsers, and Cloudflare Workers (CI tests Node 22, 24 and 26); this guide assumes both packages at
-0.13.0 or later, the first release with the on-disk cache in step 5. The
-CHANGELOG lists what changed between releases.
+1.0.0 or later. The CHANGELOG lists what changed between releases.
 
 ## 2. Compile a pack
 
@@ -551,91 +550,6 @@ Typical workflow:
 
 If you already have parquet, numpy, or another upstream format, convert it into JSONL or feed the vectors into `fromVectors()` directly from your application code.
 
-### Reference Worker example
-
-This example predates the `.pikelet` artifact and lives under
-`archive/v0/examples/legacy/`; a pack mounted over HTTP Range needs no Worker at all. It
-is still the reference for exposing the raw engine over HTTP, and the
-`/export`/`/import` contract below is still current, so it is documented here
-rather than removed.
-
-It is repo-based, loads the checked-in WASM engine artifacts, and exposes
-Pikelet over HTTP. Treat it as a deployment pattern you run in your own
-Cloudflare account, not as a centrally hosted Pikelet service.
-
-When you run or deploy this example, it runs in your own Cloudflare environment:
-
-- `npx wrangler dev` starts a local dev instance on your machine
-- `wrangler deploy` publishes the Worker into the Cloudflare account authenticated in your local Wrangler setup
-- any R2 bucket, auth settings, and rate limits belong to your own deployment, not to this repository
-
-#### Run the Worker locally
-
-```bash
-cd archive/v0/examples/legacy/reference-worker
-npx wrangler dev --port 8787 --var ALLOW_INSECURE_ADMIN:1
-```
-
-`ALLOW_INSECURE_ADMIN=1` is a local-only opt-in: without it (or an `API_KEY`), admin routes such as `/init`, `/add`, and `/import` return 403, so the curl examples below would be rejected.
-
-#### Deploy the Worker to your own Cloudflare account
-
-```bash
-cd archive/v0/examples/legacy/reference-worker
-wrangler r2 bucket create pikelet-indexes
-wrangler deploy
-```
-
-#### Initialize a small index over HTTP
-
-In another terminal:
-
-```bash
-curl -X POST http://localhost:8787/init \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "dims": 4,
-    "maxElements": 16,
-    "vectors": [
-      [1, 0, 0, 0],
-      [0, 1, 0, 0],
-      [0, 0, 1, 0]
-    ]
-  }'
-```
-
-Then query it:
-
-```bash
-curl -X POST http://localhost:8787/search \
-  -H 'Content-Type: application/json' \
-  -d '{"query": [1, 0, 0, 0], "k": 2}'
-```
-
-Useful local checks:
-
-```bash
-curl http://localhost:8787/health
-curl http://localhost:8787/stats
-```
-
-#### Worker import / export contract
-
-The Worker has its own binary envelope for `/export` and `/import`.
-
-- `GET /export` returns a Worker snapshot blob
-- `POST /import` expects a previous blob from that Worker `/export` path
-
-Do not assume that a Node.js `index.export()` snapshot is interchangeable with the Worker `/import` format. The Worker wraps the engine snapshot with additional metadata for its own restore path.
-
-#### Worker integration test
-
-```bash
-node test/test_worker_features.js
-```
-
-Starts a local `wrangler dev` instance against `archive/v0/examples/legacy/reference-worker` and runs a synthetic 1536D Worker/API integration test against it.
-
 ### Sizing and tuning
 
 | Parameter | Typical range | Effect |
@@ -685,14 +599,9 @@ Use one of these instead:
 - convert the vectors to JSONL and call `loadJsonFile()`
 - load them in your own code and pass them to `fromVectors()`
 
-### Worker `/import` does not accept my local snapshot
-
-The Worker `/import` route expects the Worker export format, not a raw local package snapshot. Use the Worker's own `/export` output when testing `/import`.
-
 ## Next steps
 
 - [README.md](README.md) for what a `.pikelet` is and the engine API surface
-- [packages/pikelet/README.md](packages/pikelet/README.md) for the full CLI reference: `compile`, `mcp`, `append`, `compact`, `rebase`, `journal`, `create`, `doctor`
+- [packages/pikelet/README.md](packages/pikelet/README.md) for the full CLI reference: `compile`, `query`, `mcp`, `append`, `compact`, `rebase`, `journal`, `doctor`
 - [spec/COMPLETE_PROFILE.md](spec/COMPLETE_PROFILE.md) for the artifact format, and [LAYERED_PROFILE.md](LAYERED_PROFILE.md) for layers and chains
-- [examples/legacy/reference-worker/README.md](archive/v0/examples/legacy/reference-worker/README.md) for the reference Worker deployment model
 - [docs/architecture.md](docs/architecture.md) for the system design document

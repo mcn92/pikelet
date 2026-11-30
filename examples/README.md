@@ -33,12 +33,10 @@ npx pikelet query "https://github.com/mcn92/pikelet/releases/download/knowledge-
 The CLI range-reads the Rust book pack from a GitHub release, checks it
 against the pinned identity after `#`, runs the query encoder from inside
 the file, and prints the top passages; it never downloads the whole pack.
-To build a `.pikelet` from your own folder, or scaffold a
-deployable search app instead:
+To build a `.pikelet` from your own folder:
 
 ```bash
 npx pikelet compile --source ./docs --out docs.pikelet
-npx pikelet create --name my-docs-search --source ./docs --no-deploy --yes
 ```
 
 ## Archived examples

@@ -553,9 +553,9 @@ both as equivalent.
   builder variants (spike lesson) and compile-time renumbering.
 - **Hosts:** a static page with the browser reader, a Worker, and Node all
   open the same file; the Worker example becomes one host among three.
-- **Existing profiles:** `.pnck`, `.pikelet-range`, and `.pikelet-sketch`
-  remain valid standalone profiles; this container embeds the sketch
-  profile and does not deprecate anything.
+- **Existing profiles:** `.pnck` and `.pikelet-sketch` remain valid
+  standalone profiles; this container embeds the sketch profile.
+  (`.pikelet-range` was later retired, in 1.0; contract section 9.2.)
 
 ## 8. Open questions
 
