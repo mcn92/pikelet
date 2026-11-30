@@ -8,7 +8,23 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
-## Unreleased
+## pikelet-wasm 0.16.0 / pikelet 0.16.0 — 2026-11-30
+
+Pikelet narrows to the `.pikelet` toolchain. The Cloudflare Worker
+scaffold (`pikelet create`, `rebuild`, Workers AI and student builds),
+the Docusaurus plugin and the retired `.pikelet-range` format leave both
+packages; packs built by earlier releases still open and serve. BGE-small
+becomes a built-in encoder (`compile --encoder-model
+BAAI/bge-small-en-v1.5`), and the reader fuses keyword and vector results
+with a weight chosen for the pack's encoder, which raises BGE packs'
+scores on the larger BEIR sets and leaves MiniLM packs' rankings
+unchanged. Queries on large packs get faster: rerank rows are verified in
+one batch, and mid-sized packs use the WASM SIMD scan (FiQA's median
+hybrid query from 88.9 to 14.1 ms). The journal gains standing notes,
+crawls check robots.txt on every redirect, and ingestion no longer stalls
+on long runs of spaces or brackets. MiniLM packs compile to the same
+bytes as under 0.15.0. Both packages move to 0.16.0 together, and
+`pikelet` requires `pikelet-wasm` ^0.16.0.
 
 ### Compatibility
 

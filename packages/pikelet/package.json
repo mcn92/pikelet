@@ -1,6 +1,6 @@
 {
   "name": "pikelet",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "mcpName": "io.github.mcn92/pikelet",
   "description": "Compile documents into a single searchable .pikelet file, search it, and serve it to AI agents over MCP.",
   "type": "module",
@@ -17,7 +17,7 @@
     "NOTICE"
   ],
   "dependencies": {
-    "pikelet-wasm": "^0.15.0"
+    "pikelet-wasm": "^0.16.0"
   },
   "engines": {
     "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1"
