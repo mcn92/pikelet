@@ -1,12 +1,9 @@
 # pikelet
 
-The Pikelet CLI: compile a corpus into one `.pikelet` knowledge pack,
-serve packs to LLMs over MCP, scaffold a search app, or certify hosting.
+The Pikelet CLI: compile a corpus into one `.pikelet` knowledge pack, search
+it, serve packs to LLMs over MCP, update packs in place, and certify hosting.
 (Formerly `pancake`; artifacts and profile strings from before the rename
 remain readable — see docs/history.md.)
-
-Turn a documentation site into search: either one complete `.pikelet` file
-you can query from any JavaScript runtime, or a deployable Worker + UI app.
 
 The 15-second version — compile a folder or a live site into one file:
 
@@ -16,6 +13,13 @@ npx pikelet compile --source ./docs --out search.pikelet
 npx pikelet compile --source https://docs.helix-editor.com --out search.pikelet
 ```
 
+Search it from the terminal, give it to an agent, or open it from code:
+
+```bash
+npx pikelet query search.pikelet "how do I remap keys"
+npx pikelet mcp install --pack search.pikelet --client claude-code
+```
+
 ```js
 import { openPikeletFile } from 'pikelet-wasm/complete';
 const search = await openPikeletFile('search.pikelet');
@@ -23,14 +27,12 @@ const out = await search.query('how do I remap keys', { k: 5 });
 // out.results (each with its distance), out.grounding.uncovered
 ```
 
-The file carries the corpus records, sketch index, inline MiniLM query
-encoder, and golden queries it was verified against — no service, no model
-host, no Cloudflare. A query returns the nearest passages and lists the
-question's words the best of them lacks (`grounding.uncovered`), so an
-off-domain question shows up as one whose words the passages don't
-contain. See
-[Compiling a complete `.pikelet` artifact](#compiling-a-complete-pikelet-artifact)
-for the details.
+The file carries the corpus records, a sketch vector index, a BM25 keyword
+index, the inline query encoder, and the golden queries it was verified
+against — no service, no model host, no vector database. A query returns
+the nearest passages and lists the question's words the best of them lacks
+(`grounding.uncovered`), so an off-domain question shows up as one whose
+words the passages don't contain.
 
 ## Installing
 
@@ -46,107 +48,53 @@ either `--out x` or `--out=x`; an unknown command, an unknown flag or a
 single-dash option other than `-h` and `-v` is refused with an error
 rather than ignored.
 
-## Scaffolding a search app
+| command | what it does |
+| --- | --- |
+| `compile` | build a `.pikelet` from a folder, a file, a website, git history or chat exports |
+| `query` | search a pack from the terminal |
+| `mcp` | serve packs to an MCP client; `mcp install` writes the client's config |
+| `append`, `compact`, `rebase` | update a pack with a small layer, fold layers back into one file, move a layer |
+| `journal` | create and read an agent's private, writable journal |
+| `doctor` | check that a web host serves packs correctly |
 
-When you want a deployed app instead of a file, the scaffold path ingests
-your docs, builds the search assets offline, and ships them with a
-Worker/UI shell serving retrieval at the edge:
-
-```bash
-npx pikelet create --name my-docs-search --source ./docs --no-deploy --yes
-cd my-docs-search
-npm run dev
-```
-
-An existing directory is refused unless you pass `--force`, which replaces
-it only once the new project has built: a failed build leaves the old one
-as it was. `--force` will not replace the current directory, a directory
-containing it, or one inside or containing the `--source`.
-
-The generated project contains a bundled Pikelet snapshot, corpus metadata, a
-Workers AI search worker, and a static UI. A second runtime,
-`--runtime artifact`, serves the deprecated `.pikelet-range` profile; it
-still works, but new projects should use the default snapshot runtime, or
-`compile` (below) when the deliverable is a complete `.pikelet` file.
-
-In both runtimes, the story is the same: the expensive work happens at build
-time; query-time code embeds the query, searches Pikelet, and hydrates result
-metadata. Passages are embedded at build time by the same WASM kernel that
-runs inline encoders, using a u8 export of `BAAI/bge-small-en-v1.5`
-(downloaded once, pinned by sha256, cached in `~/.cache/pikelet/models`;
-`PIKELET_MODEL_CACHE` moves it). Its vectors are within 0.9999 cosine of the
-fp32 model's, the same model Workers AI serves. Query embedding comes from Workers AI by default, or from a bundled
-corpus-distilled encoder with `--mode student` (see below), which removes the
-Cloudflare AI dependency entirely. For workers-ai projects, `LOCAL_STUB_AI=1`
-can exercise the endpoint mechanics locally without Workers AI.
-
-In the deprecated artifact runtime, a prebuilt `.pikelet-range` file can be
-supplied with `--artifact`; external artifacts must have dimension, count,
-and IDs that match the generated corpus.
-
-Compiled `.pikelet` artifacts also carry a BM25 lexical index (a few
-hundred KiB at docs scale), and queries run hybrid: the lexical matches
-join the vector rerank as candidates — so exact identifiers, config
-options, and title lookups land even when embedding similarity alone would
-miss them — and the final ordering fuses the two rankings by reciprocal
-rank. Readers that predate the segment serve vector-only from the same
-file. `query()` also takes `retrieval: 'vector' | 'lexical'` for
-measurement (`scripts/bakeoff-retrieval.mjs` in the main repo compares
-all three modes over a labeled query set).
-
-Ingestion is section-aware: Markdown/MDX parses into its heading
-structure (code fences respected, `{#custom-id}` heading ids honored) and
-HTML crawls section on `h1`–`h6` with the page's own `id` anchors, so a
-section stays one chunk when it fits and every result carries
-`headingPath` and `anchor` — deep links to the exact section, not the
-page.
-
-## Compiling a complete `.pikelet` artifact
-
-When you want the search *file* rather than a search *app*, `compile` builds
-a complete kind-3 artifact and stops — no project, no Worker, no Cloudflare:
+## Compiling a pack
 
 ```bash
 npx pikelet compile ./docs --out search.pikelet
 ```
 
-The output is one self-contained file carrying the corpus records, sketch
-index, inline MiniLM query encoder, and evaluation data. Open it from any
-runtime with the complete reader:
-
-```js
-import { openPikeletFile } from 'pikelet-wasm/complete';
-const search = await openPikeletFile('search.pikelet');
-const out = await search.query('how do I configure auth', { k: 5 });
-```
-
-or search it from the terminal, which prints each result's title, source
-and text, best first, from what the MCP `search` tool
-returns for the same question (`--json` prints that response unchanged,
-`--limit <n>` sets the result count, `--verbose` adds each distance):
-
-```bash
-npx pikelet query search.pikelet "how do I configure auth"
-```
-
-Passage embedding runs locally through the same inline encoder the artifact
-carries (the ~24 MiB weight blob is fetched once, digest-pinned, when the
-package copy is absent — registry installs ship without it), on a worker
-pool sized to your cores: about one chunk a second per core (828 chunks
-took 110 seconds on 8 cores). Each worker holds its own kernel and weight copy, so the pool
-trades a few hundred MB of build-time memory for the near-linear speedup;
-`PIKELET_EMBED_WORKERS` overrides the pool size (0 forces
-sequential). `compile` accepts `--source` (folder, single file or URL, or
-the first argument), `--out`,
-`--name` (corpus name recorded in the artifact), and `--force` to
-overwrite the output file. Folder sources take `--include`/`--exclude`
-filesystem globs; URL sources take `--max-pages` and
+`compile` accepts `--source` (folder, single file or URL, or the first
+argument), `--git <repo>` (commit history, with `--git-rev`) or
+`--conversations <file|folder>` (Claude Code, Claude.ai or ChatGPT exports),
+plus `--out`, `--name` (corpus name recorded in the artifact), `--license`
+and `--force` to overwrite the output file. Folder sources take
+`--include`/`--exclude` filesystem globs; URL sources take `--max-pages` and
 `--include-url`/`--exclude-url` (URL-path patterns with `*` as the
 wildcard — mixing the two families is an error, not a silent no-op), and
 aggregate pages like mdBook's `print.html` are excluded by default so a
-book's content is not crawled twice. The scaffold-only flags (`--mode`,
-`--runtime`, `--artifact`, deploy and student options) are rejected:
-compile always builds the complete kind-3 profile.
+book's content is not crawled twice.
+
+Ingestion is section-aware: Markdown/MDX parses into its heading
+structure (code fences respected, `{#custom-id}` heading ids honored,
+Docusaurus `NN-` route prefixes mapped) and HTML crawls section on
+`h1`–`h6` with the page's own `id` anchors, so a section stays one chunk
+when it fits and every result carries `headingPath` and `anchor` — deep
+links to the exact section, not the page.
+
+Passage embedding runs locally through the same inline encoder the artifact
+carries (the ~24 MiB MiniLM weight blob is fetched once, digest-pinned, when
+the package copy is absent — registry installs ship without it), on a worker
+pool sized to your cores: about one chunk a second per core (828 chunks
+took 110 seconds on 8 cores). Each worker holds its own kernel and weight copy, so the pool
+trades a few hundred MB of build-time memory for the near-linear speedup;
+`PIKELET_EMBED_WORKERS` overrides the pool size (0 forces sequential).
+
+Every pack also carries a BM25 keyword index (a few hundred KiB at docs
+scale), and queries run hybrid: keyword matches join the vector rerank as
+candidates — so exact identifiers, config options and title lookups land
+even when embedding similarity alone would miss them — and the final order
+fuses the two rankings by reciprocal rank. `query()` also takes
+`retrieval: 'vector' | 'lexical'` for measurement.
 
 `--sentence-windows 2` also indexes every pair of consecutive sentences in
 each chunk, as extra vectors that point back to that chunk. A chunk's single
@@ -186,6 +134,48 @@ since report `matchQuality: "unscored"` in the library. `--calibration
 <file>` still embeds a prebuilt retrieval-signals-v1 asset; the old
 `--calibration-queries` and `--skip-calibration` flags are accepted
 (the first as `--golden-queries`, the second as a no-op).
+
+### Encoders
+
+The default encoder is `sentence-transformers/all-MiniLM-L6-v2` (384
+dimensions, Apache-2.0). One other is built in:
+
+```bash
+npx pikelet compile ./docs --encoder-model BAAI/bge-small-en-v1.5 --out search.pikelet
+```
+
+Its pinned u8 weights (36 MiB, MIT) download into the model cache on first
+use and are checked against their digest on every compile
+(`~/.cache/pikelet/models`; `PIKELET_MODEL_CACHE` moves it,
+`PIKELET_BGE_WEIGHTS_URL` names a mirror). Queries get BGE's retrieval
+prefix ("Represent this sentence for searching relevant passages: ")
+unless `--encoder-query-prefix` is given; `""` turns it off. BGE-small packs
+are about 11.5 MiB larger (36 MiB of weights against 24) and embed queries
+about three times slower, and
+retrieve better on larger corpora: hybrid nDCG@10 0.744 against MiniLM's
+0.546 on BEIR TREC-COVID, 0.400 against 0.374 on FiQA. The reader fuses a
+BGE pack's keyword and vector rankings with lexical weight 0.25 (0.5 for
+MiniLM), measured on the same sets.
+
+Any other model needs `--encoder-weights` (a blob from
+`examples/one-file-search/encoder-spike/export_encoder_blob.py`) and must
+match MiniLM-L6's shape (384 hidden / 6 layers / 12 heads / 1536 FFN /
+30522 vocab); `--encoder-vocab`, `--encoder-pooling mean|cls` and
+`--encoder-passage-prefix` describe how it was exported. Same-shaped weights
+from a different model load without error and embed wrongly, so the model
+card's pooling and prefixes matter.
+
+## Searching from the terminal: `query`
+
+```bash
+npx pikelet query search.pikelet "how do I configure auth"
+```
+
+prints each result's title, source and text, best first, from what the MCP
+`search` tool returns for the same question (`--json` prints that response
+unchanged, `--limit <n>` sets the result count, `--verbose` adds each
+distance). It takes the same pack locations as `mcp --pack`: a file, a URL,
+a `#<sha256>`-pinned location, or the newest layer of a chain.
 
 ## Attaching packs to an LLM (MCP)
 
@@ -309,9 +299,9 @@ Because packs are just files, they share like files: copy one to a
 laptop, publish it on GitHub Releases or object storage, version it,
 pin it by identity. The recipient attaches the finished object — not
 30,000 documents and instructions for rebuilding your retrieval stack.
-Packs compiled with the inline encoder (the `compile` default) are fully
-self-contained; kind-2 packs, which need a host encoder, are refused at
-mount with an explanation. Set `compile --license <SPDX-id>` on anything
+Packs `compile` builds are fully self-contained; a kind-2 pack (built by
+0.x tooling with a host-side encoder) is refused at mount with an
+explanation. Set `compile --license <SPDX-id>` on anything
 meant for redistribution — it is recorded in the pack manifest, surfaced
 by `list_packs`, and result provenance carries attribution through to
 answers.
@@ -330,10 +320,14 @@ npx pikelet journal list myproject          # read what the agents wrote
 ```
 
 With `--journal`, the server adds two tools. `write_note(kind, title,
-text, tags?, repo?, sources?)` appends one note and returns its citation;
-the server, not the model, records the time, the client and the session.
-`latest(kind?, tag?)` lists notes newest first, for orienting at the start
-of a session. Journal notes also come back from `search` and `get_record`,
+text, tags?, repo?, sources?, standing?, supersedes?)` appends one note and
+returns its citation; the server, not the model, records the time, the
+client and the session. A note written with `standing: true` is a rule that
+binds later work (a constraint, a convention) until a later note lists it
+in `supersedes`. `latest(kind?, tag?, standing?, limit?)` lists notes
+newest first, for orienting at the start of a session; an unfiltered call
+leads with every standing note in force, so a project's ground rules do not
+scroll away. Journal notes also come back from `search` and `get_record`,
 always marked `agentWritten` and unverified.
 
 Several sessions can share one journal. Writes queue on a lock file (a
@@ -401,18 +395,25 @@ compiled earlier, `append` stops and prints the declaration to pass with
 mount does not have to walk locators. The format is specified in
 `LAYERED_PROFILE.md` in the main repo.
 
-## Where this sits
+## Checking a host: `doctor`
 
-This package is the **product layer** of the Pikelet stack. It consumes the
-two layers below it — the `pikelet-wasm` ANN engine and the Search Artifact
-readers/builders (`spec/SEARCH_ARTIFACT_CONTRACT.md` in the main repo) — and
-emits a project that is *yours*: the generated Worker, UI, and config are
-application code with `pikelet-wasm` as a dependency, not part of this
-package. Engine and artifact behavior are documented in the main repo;
-this README covers only scaffolding, generation options, and the generated
-project's layout.
+Range-read packs depend on transport properties that hosts get wrong
+silently, and the symptom is "the demo is slow", not an error. Before (or
+after) publishing a `.pikelet`, probe the URL it is served from:
 
-### URL ingestion trust boundary
+```bash
+npx pikelet doctor https://example.com/search/search.pikelet
+```
+
+It prints a pass/warn/fail line per check — `HEAD` (size, `Accept-Ranges`,
+`ETag`), a real 64-byte `Range` GET (206 vs full-body 200), the same range
+with a `?r=start-end` cache-key query (the form every browser read uses, to
+defeat Chromium's same-URL cache-entry lock), the negotiated protocol
+(HTTP/1.1 serializes parallel rerank reads at ~6 connections; h2/h3
+multiplex), median RTT over three small reads, and the artifact's magic and
+identity from its first 64 bytes — and exits 1 if any check fails.
+
+## URL ingestion trust boundary
 
 `--source <url>` crawls a website from your machine at build time. The
 crawler runs locally under your account and follows the URL *you* typed —
@@ -427,8 +428,8 @@ of wasting page budget). The crawl stays under the seed's path:
 naming a page reads that page's directory, and a seed at the site root
 reads the whole origin. When the seed redirects out of that path, the
 scope is taken from where it landed. It enforces timeouts and
-per-page/body caps, and never runs at query time — the deployed Worker
-makes no outbound fetches at all. It deliberately does not block
+per-page/body caps, and never runs at query time: reading a pack makes no
+fetches but the pack's own range reads. It deliberately does not block
 private-network addresses: it is a local developer tool, and pointing it at
 your own intranet docs is a supported use. Do not lift the crawl code into a
 deployed service without adding SSRF protections (scheme allowlist,
@@ -443,211 +444,31 @@ robots.txt (any 4xx) allows everything, and a robots.txt that answers with
 a server error or cannot be reached stops the crawl. There is no override:
 to compile pages robots.txt keeps out, compile a local copy of them.
 
-## Self-contained query embedding (`--mode student`)
-
-`--mode student` removes the Workers AI dependency entirely. At build time the
-CLI distills a corpus-specific teacher-student (PSTU) query encoder — the same
-one the Docusaurus plugin and the edge docs-search demo use — and bundles it
-into the Worker (~1.1 MiB). Queries embed in-process in single-digit
-milliseconds, the generated `wrangler.toml` has no `[ai]` binding, and
-`wrangler dev` runs fully local with no Cloudflare account:
-
-```bash
-npx pikelet create --name my-docs-search --source ./docs --mode student --no-deploy --yes
-```
-
-Training requires a Python 3 environment with `torch` and `transformers`
-(`PIKELET_SEARCH_PYTHON` selects the interpreter). The trainer also calibrates
-the abstention scorer and enforces acceptance gates; on small or noisy corpora
-those gates can fail, in which case pass `--skip-abstention` to ship the
-encoder without a match-quality scorer (responses report
-`match_quality: "unscored"`), or improve the source corpus. When calibration
-succeeds, `/search` reports `match_quality` and returns no results for
-out-of-domain queries.
-
-To reuse a previously trained encoder instead of retraining, pass
-`--student-model <model.bin> --student-vectors <docs-vectors.f32>`
-(optionally `--student-abstention <scorer.json>`). The teacher document
-vectors must come from the same training run so the index geometry matches
-the query encoder.
-
-For local endpoint testing without Cloudflare Workers AI, generated Workers
-support `LOCAL_STUB_AI=1`. It uses deterministic hash embeddings and is meant
-only for testing the Worker/search path. If you build with
-`PIKELET_SEARCH_STUB_EMBEDDINGS=1`, rebuild with real Workers AI embeddings
-before deploy; stub-built indexes contain hash embeddings, not semantic
-embeddings.
-
-In Search Artifact mode, `/search` responses include per-query and cumulative
-range-read stats so cold-load and warm-cache behavior are visible directly.
-
-URL ingestion is intentionally conservative: crawls stay under the seed's
-path, follow robots.txt, pace their requests, skip redirects, and cap HTML
-response bodies before parsing.
-
 ## Package layout
 
 `bin/pikelet.mjs` calls `main()` in `src/cli.mjs`, which owns
-argument parsing, dispatches every command, and holds the config a
-scaffold is generated from. The work lives beside it:
+argument parsing and help, dispatches every command, and runs `compile`.
+The work lives beside it:
 
 | module | responsibility |
 | --- | --- |
-| `src/common.mjs` | package paths and version, config defaults, the model table, `CliError`, loaders that resolve `pikelet-wasm` (engine, `/artifact`, `/complete`) from npm or the monorepo |
+| `src/common.mjs` | package paths and version, build defaults, `CliError`, loaders that resolve `pikelet-wasm` (engine, `/complete`, `/complete/builder`) from npm or the monorepo |
 | `src/ingest.mjs` | folder walk and URL crawl, HTML/Markdown/MDX extraction, chunking, dedupe, Docusaurus route mapping, the public chunk shape |
-| `src/embed.mjs` | build-time embeddings: the inline-transformer kernel (workers-ai builds and complete artifacts), the student trainer, precomputed vectors, the deterministic stub, self-recall |
+| `src/git-source.mjs`, `src/conversation-source.mjs` | `--git` history and `--conversations` export ingestion |
+| `src/build.mjs` | `buildAssets`: ingest → chunk → embed → index → `.pikelet` |
+| `src/embed.mjs` | build-time embeddings: the inline-transformer kernel on a worker pool, the deterministic stub, self-recall |
 | `src/embed-worker.mjs` | the worker thread `embed.mjs` fans passage embedding out to |
-| `src/student-embedder.mjs` | the corpus-distilled student query encoder used by `--mode student` |
-| `src/complete-build.mjs` | kind-3 complete artifact assembly, the inline-encoder declaration, the pinned weights download |
+| `src/complete-build.mjs` | pack assembly, the inline-encoder declaration, the pinned MiniLM download and `PINNED_ENCODERS` (BGE-small) |
 | `src/goldens.mjs` | golden queries: generated and author-written questions, each kept only when the assembled pack retrieves its source |
 | `src/calibrate.mjs` | the question generators `goldens.mjs` uses, `append`'s layer vocabulary bloom, and the retired relevance fit (research harness and BEIR measurements) |
-| `src/mcp.mjs` | the MCP server (`search`, `list_packs`, `get_record`, `verify_pack`), pack and chain mounting, shelves, `mcp install` |
+| `src/query-cli.mjs` | `query` |
+| `src/mcp.mjs` | the MCP server (`search`, `list_packs`, `get_record`, `verify_pack`, journal tools), pack and chain mounting, shelves, `mcp install` |
 | `src/append.mjs` | `append`: a layer of new, deleted or superseded records over a chain |
 | `src/compact.mjs` | `compact` and `rebase` |
-| `src/scaffold.mjs` | generated-project files: runtime modules, templates, `wrangler.toml` / `package.json`, student input staging, deploy |
-| `src/build.mjs` | `buildAssets` (ingest → chunk → embed → index → artifact), config validation, `manifest.json`, student asset publishing, bundle sizing |
+| `src/journal.mjs`, `src/journal-cli.mjs` | the journal: notes, standing notes, locking, `journal init/list` |
 | `src/doctor.mjs` | the `doctor <url>` hosting probe |
-| `docusaurus/` | the Docusaurus plugin and its browser client, built on `buildSearchAssets` |
-
-## Checking a host: `doctor`
-
-Range-read artifacts depend on transport properties that hosts get wrong
-silently, and the symptom is "the demo is slow", not an error. Before (or
-after) deploying a `.pikelet`, `.pikelet-sketch`, or `.pikelet-range` file,
-probe the URL it is served from:
-
-```bash
-npx pikelet doctor https://example.com/search/search.pikelet
-```
-
-It prints a pass/warn/fail line per check — `HEAD` (size, `Accept-Ranges`,
-`ETag`), a real 64-byte `Range` GET (206 vs full-body 200), the same range
-with a `?r=start-end` cache-key query (the form every browser read uses, to
-defeat Chromium's same-URL cache-entry lock), the negotiated protocol
-(HTTP/1.1 serializes parallel rerank reads at ~6 connections; h2/h3
-multiplex), median RTT over three small reads, and the artifact's magic and
-identity from its first 64 bytes — and exits 1 if any check fails.
-
-## Docusaurus
-
-Docusaurus sites can build a static Pikelet Search Artifact through the package
-subpath plugin:
-
-```js
-// docusaurus.config.js
-import pikeletSearch from 'pikelet/docusaurus';
-
-export default {
-  plugins: [
-    [
-      pikeletSearch,
-      {
-        assetBase: 'pikelet-search',
-        name: 'my-docs-search',
-      },
-    ],
-  ],
-};
-```
-
-On `docusaurus build`, the plugin indexes the rendered HTML in the build
-output directory and, by default, compiles it into a complete kind-3
-`search.pikelet` in `build/pikelet-search/` — hybrid retrieval, section
-anchors, golden queries, one file. The widget serves it over HTTP
-range reads (opening on a fraction of the file, prefetching the inline
-encoder in the background from the moment the search panel first opens)
-and degrades to a bounded download-once on hosts that ignore `Range`.
-Zero configuration: the packaged encoder assets stage automatically
-(weights digest-pinned, fetched once). Opt-outs: `mode: 'student'` keeps
-the small Python-trained student encoder with the range-artifact runtime;
-`mode: 'artifact'` keeps the deprecated `.pikelet-range` output; both log
-a deprecation note for the range format.
-
-That means docs, blog posts, pages, and rendered MDX all flow through the
-same folder ingestion, section-aware chunking, and complete-artifact builder
-as the CLI's `compile`, without generating or deploying a Worker. The output
-is `build/pikelet-search/search.pikelet` (plus `corpus.json` and
-`manifest.json`). The widget defers all loading until the first time the
-panel opens; results carry section heading-path breadcrumbs, and raw
-distances only render when the mount element sets
-`data-pikelet-debug="1"`. Because the artifact is range-read, the host must
-honor `Range` — check with `pikelet doctor <url>` (the widget
-degrades to a bounded one-time download when a host ignores it).
-
-By default, the plugin injects a floating, draggable search panel into the page
-and exposes `window.PikeletDocusaurusSearch` for custom UI code. The panel's JS
-and CSS are bundled through Docusaurus; the generated static directory only
-contains the search artifact assets. To ship only the assets and mount your own
-UI, disable the default mount:
-
-```js
-[pikeletSearch, { assetBase: 'pikelet-search', mount: false }]
-```
-
-The `completeProfile` block tunes the default output when the packaged
-assets are not what you want:
-
-```js
-[
-  pikeletSearch,
-  {
-    assetBase: 'pikelet-search',
-    sourcePath: 'docs',              // index markdown/MDX sources instead of built HTML
-    sourceRouteBase: 'docs',
-    completeProfile: {
-      vocab: './my-vocab.txt',                     // default: packaged vocab
-      weights: './pikelet-search/encoder-weights.bin', // default: fetched, digest-pinned
-      maxTokens: 128,
-      // vectors: './docs-vectors.f32',       // optional precomputed document vectors
-      // calibration: './calibration.json',   // optional prebuilt relevance asset
-    },
-  },
-]
-```
-
-Paths resolve against the site directory. `vocab.txt` ships in this package
-(`src/inline-encoder/vocab.txt`) and is used when no `vocab` is configured.
-The 24.3 MiB `encoder-weights.bin` does not ship: when it is absent (or a
-configured path with that basename is missing), the plugin (and the CLI's
-`runtime.mode: "complete"` path) downloads it once from the
-`inline-encoder-v1` GitHub release, verifies the pinned SHA-256, and caches
-it for reuse. Set `PIKELET_ENCODER_WEIGHTS_URL` to fetch from a mirror;
-custom-named weights are never fetched. Without `vectors`, the build embeds
-every chunk through the packaged encoder at build time (inputs longer than
-`maxTokens` are windowed and mean-pooled, and the build logs how many).
-
-### Student mode (deprecated range profile)
-
-`mode: 'student'` (or configuring any `studentModel`/`trainStudent` option)
-keeps the previous default: a `.pikelet-range` artifact plus a
-corpus-distilled student encoder trained at build time. It needs a Python
-environment with `torch` and `transformers`; set `trainStudent.python` if
-Docusaurus should call a specific interpreter:
-
-```js
-[pikeletSearch, { mode: 'student', trainStudent: { python: '.venv/bin/python', epochs: 60 } }]
-```
-
-Advanced users can provide pre-trained assets, but the model has to travel with
-the matching teacher document vectors for the rendered corpus:
-
-```js
-[
-  pikeletSearch,
-  {
-    studentModel: './pikelet-student.bin',
-    studentVectors: './docs-vectors.f32',
-    studentAbstention: './student-abstention.json',
-  },
-]
-```
-
-`studentModel` is query-side only. The plugin refuses to build passages from a
-bare student model because that silently changes the index geometry. A
-Wikipedia-trained student is only useful for smoke testing the mechanics; it is
-not a general-purpose docs encoder. `mode: 'artifact'` keeps the range
-artifact without any student training (queries need an external embedding
-path). Both modes log a deprecation note for the `.pikelet-range` format.
+| `src/node-support.mjs` | the supported Node releases, checked on every start |
+| `src/text-scan.mjs` | linear-time text scanners the ingesters use in place of backtracking regular expressions |
 
 ## Limitations
 
@@ -665,12 +486,17 @@ serves, but three parts of the pipeline treat it worse:
   and `grounding.uncovered` cannot list it, so it gives no warning that a
   passage lacks it. On a pack compiled from a Dutch grammar, a keyword-only
   search for `één` returns nothing, while `twee` finds its record.
-- **The default encoder was trained on English.** all-MiniLM-L6-v2's
-  WordPiece tokenizer strips accents and accepts any script, so the vectors
-  do see these words, but expect weaker retrieval outside English.
+- **The built-in encoders were trained on English.** Their WordPiece
+  tokenizer strips accents and accepts any script, so the vectors do see
+  these words, but expect weaker retrieval outside English.
 - **Chunking counts whitespace-separated words** and drops documents under
   25 of them. Unsegmented scripts (CJK and similar) have too few, so a build
   from them fails with an explicit 0-chunks error.
 
-The legacy student encoder (`--mode student`) has the same ASCII-only
-featurization as keyword search.
+## What changed in 1.0
+
+1.0 is the `.pikelet` toolchain above. The Cloudflare Worker scaffold
+(`pikelet create`, `pikelet rebuild`, `--mode student`, Workers AI builds)
+and the Docusaurus plugin (`pikelet/docusaurus`) are removed; projects
+scaffolded by 0.x keep building with the 0.15 release they pin, and packs
+built by any 0.x release still open. The CHANGELOG lists every change.
