@@ -5,7 +5,7 @@ an instrumented query harness, a cost model, and a report template. The
 build/host/reader pieces are in `examples/one-file-search/` (`compile.mjs`,
 `serve.mjs`, `pikelet-file-reader.mjs`); building from your own docs is
 `npx pikelet compile --source <dir> --out <name>.pikelet` (or the
-Docusaurus plugin in its default `complete` mode — see `docs-site/` in the
+Docusaurus plugin in its default `complete` mode — see `archive/v0/docs-site/` in the
 repo root for a working config).
 
 Run from the repository root:

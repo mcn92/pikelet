@@ -24,6 +24,23 @@ export const FUSION_DEFAULTS = Object.freeze({
     guardMargin: 0.05,
 });
 
+// Per-encoder overrides of FUSION_DEFAULTS, keyed by the encoder model a
+// pack declares. A stronger encoder needs BM25 to compensate less: with
+// BGE-small, lexicalWeight 0.25 beat 0.5 on FiQA (nDCG@10 +0.010) and
+// TREC-COVID judged-only (+0.023) and was never worse on SciFact, NFCorpus
+// or ArguAna, while MiniLM lost 0.039 on TREC-COVID at 0.25, so MiniLM
+// keeps 0.5. The guard margin measured the same for both (0.02-0.1 equal;
+// only 0 hurts), so it is not overridden.
+export const ENCODER_FUSION_DEFAULTS = Object.freeze({
+    'BAAI/bge-small-en-v1.5': Object.freeze({ lexicalWeight: 0.25 }),
+});
+
+// The fusion defaults for a pack whose encoder declares this model.
+export function fusionDefaultsFor(model) {
+    const override = typeof model === 'string' ? ENCODER_FUSION_DEFAULTS[model] : undefined;
+    return override ? Object.freeze({ ...FUSION_DEFAULTS, ...override }) : FUSION_DEFAULTS;
+}
+
 /**
  * @param {Array<{id: number, distance: number}>} vectorOrder hits sorted by
  *   exact distance ascending (the rerank output), including every lexical

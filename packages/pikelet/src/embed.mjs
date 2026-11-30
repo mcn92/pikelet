@@ -1,20 +1,12 @@
-// Build-time embeddings: the inline-transformer kernel (for workers-ai builds
-// and complete artifacts), the student trainer, precomputed vectors, the
-// deterministic stub, and self-recall.
+// Build-time embeddings: the inline-transformer kernel (a worker pool, or the
+// main thread for small corpora), the deterministic stub, and self-recall.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { sha256, loadCompleteModules, STUDENT_TRAINER, MODEL_MAP, CliError, modelCacheDir } from './common.mjs';
-import { tokenize, publicChunk } from './ingest.mjs';
-import { inlineEncoderDeclaration, resolveInlineEncoderInputs, fetchInlineEncoderWeights } from './complete-build.mjs';
-
-// The packaged bert-base-uncased WordPiece table, shared by MiniLM-L6 and
-// BGE-small.
-const PACKAGED_VOCAB = fileURLToPath(new URL('./inline-encoder/vocab.txt', import.meta.url));
+import { loadCompleteModules, CliError } from './common.mjs';
+import { tokenize } from './ingest.mjs';
+import { inlineEncoderDeclaration, resolveInlineEncoderInputs } from './complete-build.mjs';
 
 async function embedChunks(chunks, config, log, projectDir) {
   const embeddingConfig = config.embedding;
@@ -22,117 +14,7 @@ async function embedChunks(chunks, config, log, projectDir) {
     log('Embedding with deterministic local stub (PIKELET_SEARCH_STUB_EMBEDDINGS=1)');
     return chunks.map((chunk) => hashEmbedding(chunk.text, embeddingConfig.dims));
   }
-  if (embeddingConfig.mode === 'student') {
-    if (embeddingConfig.trainStudent?.enabled) {
-      return trainStudentVectors(chunks, embeddingConfig, log, projectDir);
-    }
-    if (embeddingConfig.teacherVectorsPath) {
-      const vectorPath = path.resolve(projectDir, embeddingConfig.teacherVectorsPath);
-      const vectors = await readF32Vectors(vectorPath, chunks.length, embeddingConfig.dims);
-      log(`Loaded ${vectors.length} teacher document vectors from ${embeddingConfig.teacherVectorsPath}`);
-      return vectors;
-    }
-    throw new CliError('Student mode requires trainStudent.enabled or teacherVectorsPath; refusing to embed passages with the student query encoder.', 2);
-  }
-  if (embeddingConfig.mode === 'inline-transformer') {
-    if (embeddingConfig.teacherVectorsPath) {
-      const vectorPath = path.resolve(projectDir, embeddingConfig.teacherVectorsPath);
-      const vectors = await readF32Vectors(vectorPath, chunks.length, embeddingConfig.dims);
-      log(`Loaded ${vectors.length} inline-transformer document vectors from ${embeddingConfig.teacherVectorsPath}`);
-      return vectors;
-    }
-    return embedChunksWithInlineTransformer(chunks, config, log, projectDir);
-  }
-  return embedChunksForWorkersAi(chunks, config, log);
-}
-
-// The cached blob is checked against its pin on every build (a few hundred
-// milliseconds for 36 MiB), so a truncated or altered cache entry is
-// replaced rather than embedded with.
-async function resolveBuildModelWeights(model, log) {
-  const { weights } = model;
-  const weightsPath = path.join(modelCacheDir(), weights.file);
-  let cached = null;
-  try { cached = await fs.readFile(weightsPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (cached && sha256(cached).toString('hex') === weights.sha256) return weightsPath;
-  log(cached
-    ? `Cached ${weights.file} fails its pinned digest; downloading it again`
-    : `Downloading ${model.hfModel} build encoder weights (${weights.file}) to ${path.dirname(weightsPath)}`);
-  await fetchInlineEncoderWeights(weightsPath, weights);
-  return weightsPath;
-}
-
-async function embedChunksForWorkersAi(chunks, config, log) {
-  const embeddingConfig = config.embedding;
-  const model = MODEL_MAP[embeddingConfig.buildModel];
-  if (!model) throw new CliError(`Unsupported embedding.buildModel ${embeddingConfig.buildModel}`, 1);
-  const weightsPath = await resolveBuildModelWeights(model, log);
-  const declaration = inlineEncoderDeclaration(config, {
-    model: model.hfModel,
-    license: model.license,
-    maxTokens: model.maxInputTokens,
-    layout: model.layout,
-  });
-  return embedWithInlineKernel(chunks, declaration, { vocabPath: PACKAGED_VOCAB, weightsPath }, log);
-}
-
-// The trainer's output folder is deleted and recreated on every build, so it
-// must lie strictly inside the project: "outDir": "." or ".." in a config
-// would otherwise delete the project or its parent.
-function studentOutDir(projectDir, configured) {
-  const root = path.resolve(projectDir);
-  const outDir = path.resolve(root, configured || 'student');
-  if (!outDir.startsWith(root + path.sep)) {
-    throw new CliError(`embedding.trainStudent.outDir must be a folder inside the project (${root}); got ${JSON.stringify(configured)}, which resolves to ${outDir}. It is deleted and recreated on every build.`, 1);
-  }
-  return outDir;
-}
-
-async function trainStudentVectors(chunks, embeddingConfig, log, projectDir) {
-  const trainConfig = embeddingConfig.trainStudent || {};
-  const outDir = studentOutDir(projectDir, trainConfig.outDir);
-  const corpusPath = path.join(outDir, 'student-corpus.json');
-  await fs.rm(outDir, { recursive: true, force: true });
-  await fs.mkdir(outDir, { recursive: true });
-  await fs.writeFile(corpusPath, `${JSON.stringify(chunks.map(publicChunk), null, 2)}\n`);
-
-  const python = trainConfig.python || process.env.PIKELET_SEARCH_PYTHON || 'python3';
-  const args = [
-    STUDENT_TRAINER,
-    '--corpus',
-    corpusPath,
-    '--out',
-    outDir,
-  ];
-  if (trainConfig.teacher) args.push('--teacher', String(trainConfig.teacher));
-  if (trainConfig.teacherRevision) args.push('--teacher-revision', String(trainConfig.teacherRevision));
-  if (trainConfig.epochs) args.push('--epochs', String(trainConfig.epochs));
-  if (trainConfig.buckets) args.push('--buckets', String(trainConfig.buckets));
-  if (trainConfig.hidden) args.push('--hidden', String(trainConfig.hidden));
-  if (trainConfig.batchSize) args.push('--batch-size', String(trainConfig.batchSize));
-  if (trainConfig.learningRate) args.push('--learning-rate', String(trainConfig.learningRate));
-  if (trainConfig.maxFeatures) args.push('--max-features', String(trainConfig.maxFeatures));
-  if (trainConfig.seed) args.push('--seed', String(trainConfig.seed));
-  if (trainConfig.skipAbstention) args.push('--skip-abstention');
-
-  log(`Training corpus-specific student encoder with ${python}`);
-  const result = spawnSync(python, args, { cwd: projectDir, stdio: 'inherit' });
-  if (result.error) {
-    throw new CliError(`Failed to start student trainer: ${result.error.message}`, 2);
-  }
-  if (result.status !== 0) {
-    throw new CliError(`Student trainer failed with exit code ${result.status}. Next: if Python lacks torch/transformers install them; if abstention acceptance failed, rerun with --skip-abstention or improve the source corpus; or provide a corpus-specific --student-model.`, 2);
-  }
-
-  const manifestPath = path.join(outDir, 'student-manifest.json');
-  const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-  if (manifest.outputDim !== embeddingConfig.dims) {
-    throw new CliError(`Student trainer dimension mismatch (${manifest.outputDim} !== ${embeddingConfig.dims})`, 2);
-  }
-  const vectorPath = path.join(outDir, 'docs-vectors.f32');
-  const vectors = await readF32Vectors(vectorPath, chunks.length, embeddingConfig.dims);
-  log(`Loaded ${vectors.length} teacher document vectors from student trainer`);
-  return vectors;
+  return embedChunksWithInlineTransformer(chunks, config, log, projectDir);
 }
 
 // Passage embedding is CPU-bound single-threaded WASM (~1.4 s per 256-token
@@ -140,8 +22,7 @@ async function trainStudentVectors(chunks, embeddingConfig, log, projectDir) {
 // kernel + weight blob per worker, chunks dealt by index so output order (and
 // the artifact) is byte-identical to the sequential path. Workers only win
 // once the corpus outweighs their ~1 s startup each; below the threshold, or
-// when threads are unavailable (e.g. jiti's CJS transform breaking
-// import.meta.url under the Docusaurus plugin), embedding falls back to the
+// when worker threads are unavailable, embedding falls back to the
 // sequential path below.
 function inlineEmbedWorkerCount(chunkCount) {
   const env = process.env.PIKELET_EMBED_WORKERS ?? process.env.PIKELET_SEARCH_EMBED_WORKERS;
@@ -258,9 +139,8 @@ async function embedWithInlineKernel(chunks, declaration, { vocabPath, weightsPa
   }
   const { builder, reader } = await loadCompleteModules();
   // loadInlineEncoderKernel uses the web glue with an explicit wasmBinary,
-  // not encoder.node.mjs: when the Docusaurus plugin runs this module it is
-  // loaded through jiti's CJS transform, which breaks the node glue's
-  // createRequire bootstrap ("require is not a function").
+  // not encoder.node.mjs, so this path does not depend on the node glue's
+  // createRequire bootstrap.
   const embedder = await reader.createInlineTransformerEmbedder({
     declaration,
     vocabText: await fs.readFile(vocabPath, 'utf8'),
@@ -286,21 +166,6 @@ async function embedWithInlineKernel(chunks, declaration, { vocabPath, weightsPa
       ? 'and only their first window was embedded (cls pooling has no multi-window average; tail content was not seen by the encoder)'
       : 'and were mean-pooled across windows';
     log(`${windowed}/${chunks.length} chunks exceeded the ${embedder.maxSeq}-token encoder window ${outcome}`);
-  }
-  return vectors;
-}
-
-async function readF32Vectors(file, count, dims) {
-  const bytes = await fs.readFile(file);
-  const expected = count * dims * 4;
-  if (bytes.byteLength !== expected) {
-    throw new CliError(`docs-vectors.f32 size mismatch: expected ${expected}, received ${bytes.byteLength}`, 2);
-  }
-  const view = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
-  const vectors = [];
-  for (let row = 0; row < count; row++) {
-    const start = row * dims;
-    vectors.push(Float32Array.from(view.subarray(start, start + dims)));
   }
   return vectors;
 }
@@ -350,11 +215,8 @@ function validateSelfRecall(index, chunks, vectors, log) {
 
 export {
   embedChunks,
-  studentOutDir,
-  trainStudentVectors,
   embedChunksWithInlineTransformer,
   embedProgress,
-  readF32Vectors,
   hashEmbedding,
   validateSelfRecall,
 };

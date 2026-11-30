@@ -6,6 +6,12 @@ export { buildRowMapSegment } from './rowmap.mjs';
 
 export { MAGIC, HEADER_BYTES, TABLE_ENTRY_BYTES, KINDS, KIND_NAMES };
 
+// The sketch index every pack carries (spec/SKETCH_PROFILE.md), built from an
+// engine snapshot or from quantized rows. The artifact module has no export
+// subpath of its own; builders reach it here.
+import artifactContract from '../src/artifact/pikelet-artifact.js';
+export const { buildSketchArtifactBytes, exportSketchArtifact, MAX_RECOMMENDED_RERANK } = artifactContract;
+
 // The inline-transformer kernel via the web glue with an explicitly read
 // wasm binary — the form that works under both native ESM and jiti's CJS
 // transform (the node glue's createRequire bootstrap breaks there). Node
@@ -334,7 +340,8 @@ export function buildInlineTransformerEncoderSegment({ declaration, vocabBytes, 
 // (MAX_RECOMMENDED_RERANK), so a pack never records a recall it would not be
 // served at; targetReached says whether the target was met below it.
 export async function measureRecommendedRerank({
-  artifactModule,
+  // The sketch artifact module; defaults to this package's own.
+  artifactModule = artifactContract,
   sketchBytes,
   queryVectors = null,
   snapshotBytes = null,

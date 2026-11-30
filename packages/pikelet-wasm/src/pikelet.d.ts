@@ -123,124 +123,10 @@ export interface RangeReadSource {
   close?(): void | Promise<void>;
 }
 
-export interface RangeArtifactSearchOptions {
-  /** Query-time search breadth. Default: 100. */
-  efSearch?: number;
-  /** Merge adjacent v1 record runs separated by this many skipped records. Default: 0. */
-  gap?: number;
-  /** Candidates expanded per fetch round (deeper rounds trade requests for latency). Default: 1. */
-  expansionBatch?: number;
-  /** Concurrent range reads per fetch round. Default: 1. */
-  parallelism?: number;
-  /** Overrides `parallelism` for range reads when both are set. */
-  rangeParallelism?: number;
-  /**
-   * Split coalesced record runs at this many bytes (record-aligned, floor
-   * one record) so no single range read grows unbounded. Default: 16 MiB.
-   */
-  maxRangeBytes?: number;
-}
-
-/** A decoded graph record, as returned by {@link PikeletRangeArtifact.readNode}. */
-export interface RangeArtifactNode {
-  readonly id: number;
-  readonly level: number;
-  readonly base: Uint32Array;
-  readonly upper: readonly Uint32Array[];
-  readonly qdata: Uint8Array;
-  readonly scale: number;
-  readonly offset: number;
-}
-
-export interface RangeArtifactStats {
-  readonly rangeRequests: number;
-  readonly rangeBytes: number;
-  readonly rangeNodesDecoded: number;
-  readonly cachedNodes: number;
-  readonly lazyCacheBytes: number;
-  readonly routerResident: {
-    readonly records: number;
-    readonly bytes: number;
-  };
-  /**
-   * Which segments have passed their v3 whole-segment digests. Always false
-   * for pre-v3 artifacts (which carry no digests) and under verify:false;
-   * base becomes true only after a successful verifyBaseSegment().
-   */
-  readonly segmentVerified: {
-    readonly idMap: boolean;
-    readonly router: boolean;
-    readonly base: boolean;
-  };
-}
-
-export interface RangeArtifactRound {
-  readonly ids: number;
-  readonly requests: number;
-  readonly bytes: number;
-  readonly rangeBytes: readonly number[];
-}
-
-export interface RangeArtifactSearchResult {
-  readonly results: SearchResult[];
-  readonly rounds: RangeArtifactRound[];
-  readonly stats: RangeArtifactStats;
-}
-
-export interface RangeArtifactOpenOptions {
-  /** Eagerly load the v2 router segment. Default: true. */
-  loadRouter?: boolean;
-  /**
-   * Verify the id map and router segments against the header digests at open
-   * (v3 artifacts only; pre-v3 artifacts carry no digests and open
-   * unverified either way). Default: true.
-   */
-  verify?: boolean;
-  /**
-   * Budget for any single open-path read (id map, router segment), honored
-   * strictly: a budget below what the artifact's resident segments need
-   * fails the open with SNAPSHOT_INVALID. Default: 256 MiB; Infinity defers
-   * to the 2 GiB absolute backstop. Other non-positive or non-numeric
-   * values throw INVALID_ARGUMENT.
-   */
-  maxReadBytes?: number;
-  /**
-   * Byte budget for the lazily-fetched record cache (LRU eviction; the
-   * resident router segment is not counted). Default: 64 MiB. Pass Infinity
-   * for the pre-0.3 unbounded behavior. Budgets below 64 records are raised
-   * to that floor; other non-positive or non-numeric values throw
-   * INVALID_ARGUMENT.
-   */
-  maxCacheBytes?: number;
-}
-
-export interface RangeArtifactBuildOptions {
-  /** Deterministic base-layer layout. Default: 'rcm'. */
-  layout?: 'rcm' | 'identity';
-}
-
-export interface RangeArtifactBuildManifest {
-  readonly format: 'pikelet-range-artifact';
-  readonly formatVersion: number;
-  /** Hex SHA-256 whole-segment digests stamped into the v3 header. */
-  readonly integrity: Readonly<{
-    idMapSha256: string;
-    routerSha256: string;
-    baseSha256: string;
-  }>;
-  readonly file: string;
-  readonly sizeBytes: number;
-  readonly kind: string;
-  readonly metric: Metric;
-  readonly layout: Readonly<Record<string, unknown>>;
-  readonly graph: Readonly<Record<string, number>>;
-  readonly addressing: Readonly<Record<string, number>>;
-}
-
 /**
  * Node-only file-backed range source. This is NOT a named runtime export of
  * any entrypoint: reach the constructor via the Node API object
- * (`Pikelet.NodeFileRangeSource`) or the `pikelet-wasm/artifact` subpath.
+ * (`Pikelet.NodeFileRangeSource`).
  */
 export interface NodeFileRangeSource extends RangeReadSource {
   readonly filePath: string;
@@ -252,58 +138,6 @@ export interface NodeFileRangeSource extends RangeReadSource {
 export interface NodeFileRangeSourceConstructor {
   new (filePath: string): NodeFileRangeSource;
   readonly prototype: NodeFileRangeSource;
-}
-
-/**
- * A range-readable Search Artifact reader. The class is NOT a named runtime
- * export of any entrypoint: reach it via `Pikelet.RangeArtifact` or the
- * `pikelet-wasm/artifact` subpath.
- */
-export interface PikeletRangeArtifact {
-  readonly version: number;
-  readonly kind: number;
-  readonly dim: number;
-  readonly count: number;
-  readonly entryPoint: number;
-  readonly maxLevel: number;
-  readonly M: number;
-  readonly M0: number;
-  readonly metric: number;
-  readonly recordBytes: number;
-  readonly routerCount: number;
-  readonly baseCount: number;
-  readonly routerResident: { readonly records: number; readonly bytes: number };
-  search(query: VectorInput, k: number, options?: RangeArtifactSearchOptions): Promise<RangeArtifactSearchResult>;
-  stats(): RangeArtifactStats;
-  /**
-   * Verify the lazily-read base segment against the v3 header digest (not a
-   * query-path operation). Streams the segment in bounded chunks where a
-   * streaming hash exists (Node); other runtimes fall back to one read
-   * bounded by maxReadBytes. Resolves true on match; throws
-   * SNAPSHOT_INVALID on mismatch, INVALID_ARGUMENT for pre-v3 artifacts,
-   * which carry no digests.
-   */
-  verifyBaseSegment(options?: { chunkBytes?: number }): Promise<true>;
-  resetStats(): void;
-  clearCache(options?: { reloadRouter?: boolean }): Promise<{ records: number; bytes: number }>;
-  /** Fetch (and cache) the given node ids in coalesced ranges. Returns the number of range reads issued. */
-  prefetch(ids: readonly number[], options?: { gap?: number; parallelism?: number; maxRangeBytes?: number }): Promise<number>;
-  /** Read a single node, fetching it if not cached. */
-  readNode(id: number): Promise<RangeArtifactNode>;
-  /** Byte offset of a node's record within the artifact. */
-  recordAddressForId(id: number): number;
-  /** Mark the current position in the range-read log (see rangesSince). */
-  markRanges(): number;
-  /** Ranges read since a markRanges() mark, as [start, end) byte offsets. */
-  rangesSince(mark: number): Array<[number, number]>;
-  close(): Promise<void>;
-}
-
-export interface PikeletRangeArtifactConstructor {
-  open(source: RangeReadSource, options?: RangeArtifactOpenOptions): Promise<PikeletRangeArtifact>;
-  /** Node entrypoints only. */
-  openFile(filePath: string, options?: RangeArtifactOpenOptions): Promise<PikeletRangeArtifact>;
-  readonly prototype: PikeletRangeArtifact;
 }
 
 /** Resident sketch tier: the coarse staged-boot tier or the full tier. */
@@ -489,8 +323,7 @@ export interface SketchArtifactBuildManifest {
 
 /**
  * A sketch Search Artifact reader. The class is NOT a named runtime export of
- * any entrypoint: reach it via `Pikelet.SketchArtifact` or the
- * `pikelet-wasm/artifact` subpath.
+ * any entrypoint: reach it via `Pikelet.SketchArtifact`.
  */
 export interface PikeletSketchArtifact {
   readonly metric: number;
@@ -622,7 +455,6 @@ export interface PikeletIndex {
 export interface PikeletApi {
   readonly PikeletError: typeof PikeletError;
   readonly PIKELET_ERROR_CODES: typeof PIKELET_ERROR_CODES;
-  readonly RangeArtifact: PikeletRangeArtifactConstructor;
   readonly SketchArtifact: PikeletSketchArtifactConstructor;
   /** Build a WASM-backed SIMD scanner for a sketch artifact's resident tier. */
   createSketchScanner(artifact: PikeletSketchArtifact, options?: SketchScannerOptions): Promise<SketchScanner>;
@@ -648,22 +480,6 @@ export interface PikeletApi {
  */
 export interface NodePikeletApi extends PikeletApi {
   readonly NodeFileRangeSource: NodeFileRangeSourceConstructor;
-  /**
-   * Build a range-readable Search Artifact from a uint8 Pikelet snapshot.
-   * @deprecated The `.pikelet-range` profile is deprecated
-   * (spec/SEARCH_ARTIFACT_CONTRACT.md 9.2); build a `.pikelet-sketch`
-   * artifact instead. Readers stay supported for existing artifacts.
-   */
-  buildRangeArtifact(snapshot: Uint8Array | ArrayBufferLike, outPath: string, opts?: RangeArtifactBuildOptions): RangeArtifactBuildManifest;
-  /**
-   * Build a range-readable Search Artifact from a uint8 Pikelet snapshot file.
-   * @deprecated The `.pikelet-range` profile is deprecated
-   * (spec/SEARCH_ARTIFACT_CONTRACT.md 9.2); build a `.pikelet-sketch`
-   * artifact instead. Readers stay supported for existing artifacts.
-   */
-  buildRangeArtifactFile(snapshotPath: string, outPath: string, opts?: RangeArtifactBuildOptions): RangeArtifactBuildManifest;
-  /** Open a range-readable Search Artifact from a local file. */
-  openRangeArtifactFile(filePath: string, opts?: RangeArtifactOpenOptions): Promise<PikeletRangeArtifact>;
   /** Build a sketch Search Artifact from a uint8 Pikelet snapshot. */
   buildSketchArtifact(snapshot: Uint8Array | ArrayBufferLike, outPath: string, opts?: SketchArtifactBuildOptions): SketchArtifactBuildManifest;
   /** Build a sketch Search Artifact from a uint8 Pikelet snapshot file. */

@@ -22,7 +22,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const Pikelet = require('pikelet-wasm');
-const Artifact = require('pikelet-wasm/artifact');
+const Artifact = require('../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 // The full student evaluation is per-row and large; the evaluation segment

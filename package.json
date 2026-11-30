@@ -15,11 +15,6 @@
     "demo:data": "node scripts/make-demo-vectors.mjs",
     "demo:veyra": "node examples/one-file-search/web/veyra-corpus/fetch-veyra.mjs",
     "demo:veyra:reproduce": "npm run demo:veyra && node examples/one-file-search/web/public/reproduce-ablation.mjs",
-    "demo:artifact": "node examples/legacy/range-artifact-demo/demo.js --compact",
-    "demo:sketch": "node examples/legacy/range-artifact-demo/sketch_demo.js --compact",
-    "demo:artifact:browser:build": "vite build examples/legacy/range-artifact-demo/static",
-    "demo:artifact:browser": "vite preview examples/legacy/range-artifact-demo/static --host 127.0.0.1",
-    "build:pages-demo": "node examples/legacy/03-edge-docs-search/pages-ui/build.mjs",
     "test": "node test/run_tests.js && node test/model_c_loader.js && node test/sketch_profile.js && node test/sketch_staged.js && node test/sketch_row_integrity.js && node test/artifact_hardening.js && node test/complete_profile.mjs && node --import ./test/fetch-tripwire.mjs test/layered_profile.mjs && node test/node_transport.mjs && node --import ./test/fetch-tripwire.mjs test/build_encoder.mjs && node --import ./test/fetch-tripwire.mjs test/mcp_conformance.mjs && node --import ./test/fetch-tripwire.mjs test/journal.mjs && node --import ./test/fetch-tripwire.mjs test/ingestion/run.mjs && npm run test:types",
     "test:types": "tsc -p test/types/tsconfig.json",
     "test:browser": "node test/browser_smoke.js",
@@ -27,11 +22,8 @@
     "test:worker-web": "node test/test_worker_web_entry.js",
     "test:simd": "node test/simd_parity.js",
     "test:fuzz": "node test/fuzz_import.js",
-    "test:worker-example": "cd examples/legacy/03-edge-docs-search && npx wrangler deploy --dry-run --outdir ../../../.tmp-test-work/student-worker-distilled && cd ../../.. && node examples/legacy/03-edge-docs-search/test_worker.mjs",
-    "test:scaffold": "node scripts/test-scaffold-e2e.mjs",
-    "bench:range-storage": "node scripts/benchmark-range-storage.mjs",
     "pack:dry-run": "node scripts/pack-dry-run.mjs",
-    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run test:worker-example && npm run pack:dry-run"
+    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run pack:dry-run"
   },
   "engines": {
     "node": ">=18"

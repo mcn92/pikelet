@@ -44,8 +44,8 @@ export { httpRangeSource } from './sources.mjs';
 // in-memory lexical searcher over the segment bytes already assembled by
 // buildLexicalSegment, before the artifact is written to disk.
 export { openLexicalIndex } from './lexical.mjs';
-export { fuseCandidates, FUSION_DEFAULTS } from './fusion.mjs';
-import { fuseCandidates } from './fusion.mjs';
+export { fuseCandidates, FUSION_DEFAULTS, ENCODER_FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
+import { fuseCandidates, fusionDefaultsFor } from './fusion.mjs';
 export {
     KERNEL_LAYOUT, KERNEL_MAX_LAYERS, expectedBlobBytes, parseInlineTransformerEncoder,
     createInlineTransformerEmbedder, INLINE_TEST_VECTOR_TEXTS,
@@ -1288,6 +1288,10 @@ export async function openPikeletFile(input, options = {}) {
             ? Math.max(manifest.recommendedGap, Number(source.preferredGapBytes) || 0)
             : undefined;
 
+        // Fusion defaults for this pack's declared encoder (fusion.mjs
+        // ENCODER_FUSION_DEFAULTS); query({ fusion }) overrides them per call.
+        const packFusion = fusionDefaultsFor(encoderInfo?.model);
+
         // The one retrieval path behind query(): resident sketch scan plus BM25
         // candidates, exact rerank, rank fusion and phrase pinning. Calibration fits
         // on exactly this through __calibrationEvidence. excludeIds removes records
@@ -1309,6 +1313,10 @@ export async function openPikeletFile(input, options = {}) {
             if (!['hybrid', 'vector', 'lexical', 'augmented'].includes(retrieval)) {
                 throw new Error(`query() retrieval must be hybrid, vector, lexical, or augmented, got ${retrieval}`);
             }
+            if (queryOptions.fusion !== undefined && (queryOptions.fusion === null || typeof queryOptions.fusion !== 'object')) {
+                throw new Error('query() fusion must be an object of rrfK, lexicalWeight and guardMargin');
+            }
+            const fusion = queryOptions.fusion ? { ...packFusion, ...queryOptions.fusion } : packFusion;
             // An excluded record must not take a candidate slot on either
             // side, so both sources skip it before cutting to size — BM25
             // before its top-n sort (scored with the full corpus's term
@@ -1371,7 +1379,7 @@ export async function openPikeletFile(input, options = {}) {
                 fusedFull = lexicalHits.map((h) => byId.get(h.id)).filter(Boolean);
             } else if (retrieval !== 'augmented' && lexicalHits.length) {
                 const lexRank = new Map(lexicalHits.map((h, i) => [h.id, i]));
-                fusedFull = fuseCandidates(searched, lexicalHits.map((h) => h.id));
+                fusedFull = fuseCandidates(searched, lexicalHits.map((h) => h.id), fusion);
                 // One batched hydration for phrase pinning's candidates (top lexical hits)
                 // and coverage's (fusedFull's top few): over a range-read source each
                 // uncached hydrate() is a round trip, so the two stages share one. A record
@@ -1438,6 +1446,8 @@ export async function openPikeletFile(input, options = {}) {
                     metric: manifest.metric,
                     encoder: encoderInfo,
                     encoderVerified,
+                    // The fusion defaults query() applies (per encoder model).
+                    fusion: { ...packFusion },
                     corpusIntegrity,
                     fileBytes,
                     residentBytes: sketch.residentBytes + 8 * (recordCount + 1) + (pageTable ? pageTable.length : 0),

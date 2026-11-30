@@ -1,13 +1,14 @@
 # Pikelet — System Design
 
-**Scope:** The full Pikelet vector-search system as built today — the C++ HNSW
-backends, the WASM C ABI, the JavaScript wrapper, the native benchmarking addon,
-serialization, and the Cloudflare Worker reference deployments.
-**Last updated:** 2026-11-03 (constructor limits, the compaction seed, the
+**Scope:** The Pikelet vector-search engine as built today — the C++ HNSW
+backends, the WASM C ABI, the JavaScript wrapper, and serialization. The N-API
+benchmarking addon and the Cloudflare Worker reference deployments this
+document used to cover were archived in 0.16 (`archive/v0/`).
+**Last updated:** 2026-11-30 (0.16: native addon, Worker deployments and the range profile archived; 2026-11-03 for constructor limits, the compaction seed, the
 snapshot level checks; 2026-09-22 for symbol names, export inventory and
 compaction ordering; the ground-up read dates from 2026-07-19)
-**Status:** Reflects the current source tree under `packages/pikelet-wasm/` (`engine/`, `src/core/pikelet-core.js`,
-`native/`, `examples/legacy/reference-worker*`). This document was written from a ground-up
+**Status:** Reflects the current source tree under `packages/pikelet-wasm/` (`engine/`,
+`src/core/pikelet-core.js`). This document was written from a ground-up
 re-read of the code. It covers the engine and its wrappers only; the
 `.pikelet` artifact formats, the inline encoder, and grounding are
 specified in `spec/` and `complete/`.
@@ -31,12 +32,11 @@ specified in `spec/` and `complete/`.
 8. [ID Translation and Compaction](#8-id-translation-and-compaction)
 9. [Serialization Formats](#9-serialization-formats)
 10. [Build Pipeline (WASM and Native)](#10-build-pipeline-wasm-and-native)
-11. [Cloudflare Worker Deployment](#11-cloudflare-worker-deployment)
-12. [Configuration Reference](#12-configuration-reference)
-13. [Invariants](#13-invariants)
-14. [Limitations and Non-Goals](#14-limitations-and-non-goals)
-15. [Appendix A: WASM Export Inventory](#appendix-a-wasm-export-inventory)
-16. [Appendix B: Serialization Byte Layouts](#appendix-b-serialization-byte-layouts)
+11. [Configuration Reference](#11-configuration-reference)
+12. [Invariants](#12-invariants)
+13. [Limitations and Non-Goals](#13-limitations-and-non-goals)
+14. [Appendix A: WASM Export Inventory](#appendix-a-wasm-export-inventory)
+15. [Appendix B: Serialization Byte Layouts](#appendix-b-serialization-byte-layouts)
 
 ---
 
@@ -55,10 +55,9 @@ The engine provides two interchangeable HNSW backends behind one API:
   (float32 query against uint8 database), roughly 3.5× smaller than float32 at
   1536D with a modest recall-ceiling cost.
 
-A separate native Node N-API addon (`native/`) compiles the *same* two C++
-backend classes with AVX-512/AVX2/SSE2 SIMD. It is a benchmarking tool — it is not part
-of the shipped package — and exists to separate runtime overhead (WASM vs native)
-from graph quality (which is identical because the backend code is shared).
+The same two C++ backend headers also compile natively with AVX-512/AVX2/SSE2
+SIMD, for benchmarks only (section 10.2); nothing native ships. Graph quality
+is identical across builds because the backend code is shared.
 
 Pikelet is an index, not a database and not an embedding model. It stores
 vectors and graph edges only; metadata, persistence policy, and embedding are
@@ -94,23 +93,18 @@ the caller's responsibility.
 
 One sibling of `pikelet-core.js` is deliberately absent from the diagram
 above: `pikelet-artifact.js`, the Search Artifact layer. It implements the
-sketch (`.pikelet-sketch`) and deprecated range-readable (`.pikelet-range`)
-readers and builders in pure JS on top of a `read(offset, length)` source
+sketch (`.pikelet-sketch`) reader and builders in pure JS on top of a `read(offset, length)` source
 abstraction —
 it uses the WASM engine only optionally (the sketch scan kernel). Its
 behavioral contract is `spec/SEARCH_ARTIFACT_CONTRACT.md`, its sketch byte
 layout `spec/SKETCH_PROFILE.md`, and every entrypoint bundles it
-(`Pikelet.RangeArtifact` / `Pikelet.SketchArtifact`, backed by the
-frozen `PikeletRangeArtifact` / `PikeletSketchArtifact` classes). This document covers
-the engine below that line; the artifact layer is specified in `spec/`.
+(`Pikelet.SketchArtifact`, backed by the frozen `PikeletSketchArtifact` class).
+The range-readable `.pikelet-range` profile it also implemented was retired in
+0.16. This document covers the engine below that line; the artifact layer is
+specified in `spec/`.
 
-The native addon (`native/pikelet_napi.cpp`) replaces the *C ABI* layer with an
-N-API binding but reuses the identical backend layer — it `#include`s
-`float_hnsw.hpp` and `uint8_float_hnsw.hpp` directly.
-
-The same `IndexWrapper` abstraction (`packages/pikelet-wasm/engine/engine.cpp:44`) is used by both the
-WASM C ABI and the native addon (the native addon defines an equivalent wrapper
-pair in `pikelet_napi.cpp`). Backend choice is made once, at construction, from
+The `IndexWrapper` abstraction (`packages/pikelet-wasm/engine/engine.cpp:44`) sits
+under the WASM C ABI. Backend choice is made once, at construction, from
 the `quantized` flag, and dispatched through virtual calls thereafter — there is
 no per-call branching on a backend type.
 
@@ -141,8 +135,8 @@ Each backend's constructor calls `validate_config()` first: `dims` must be
 `level_mult = 1/ln(1)` infinite), `max_elements` positive, and
 `max_elements * dims` and `max_elements * M0` must fit `size_t` (32 bits on
 wasm32, where a wrapped product would size an undersized arena). A violation
-throws `std::invalid_argument`; `pikelet_init` returns `INVALID_HANDLE` and the
-N-API `Init` throws a `RangeError`. `Pikelet.create()` mirrors the dims bound
+throws `std::invalid_argument`; `pikelet_init` returns `INVALID_HANDLE`.
+`Pikelet.create()` mirrors the dims bound
 on the JS side.
 
 ### 3.2 Level assignment
@@ -327,7 +321,7 @@ the remainder.
   non-deterministic across runtimes; this is why it is opt-in (see §10).
 
 The native build compiles the widest kernel the host compiler exposes — AVX-512
-on capable hosts (not Windows; see §10.2), otherwise AVX2/SSE2 — and is the
+on capable hosts (see §10.2), otherwise AVX2/SSE2 — and is the
 fastest distance path; the shipped WASM SIMD128 build is the portable one.
 Recall is identical across all of them because they compute the same distances —
 only throughput differs.
@@ -504,7 +498,7 @@ then verifies the rebuilt map's size against the engine before trusting it.
 ## 9. Serialization Formats
 
 There are two nested layers: the backend blob and the JavaScript export
-envelope. The Worker persists the same package snapshot format.
+envelope.
 
 ### 9.1 Backend blobs
 
@@ -524,7 +518,7 @@ Byte layouts are in [Appendix B](#appendix-b-serialization-byte-layouts).
 > the `deleted_` flags — ghosts are written as ordinary vectors and come back
 > *live* on import, and `num_deleted_` resets to 0. The contract is: **compact
 > before export** if deletes must persist. The JS `export()` enforces this by
-> throwing when `ghostCount > 0`; the Worker's persist path compacts first.
+> throwing when `ghostCount > 0`.
 > (`float_hnsw.hpp:513`, `uint8_float_hnsw.hpp:660`.)
 
 ### 9.2 Statistics reconstruction (uint8)
@@ -642,157 +636,25 @@ scalar artifact when it is absent. Both engines compile from the same source, so
 `prepublishOnly` runs `build:all` first to keep the shipped SIMD and scalar
 artifacts in lockstep with the current `engine/`.
 
-### 10.2 Native (`native/binding.gyp`)
+### 10.2 Native builds of the backend headers
 
-node-gyp compiles `pikelet_napi.cpp` (which includes the same backend headers
-from `../src`) with `-O3 -std=c++17 -ffast-math -ftree-vectorize -march=native
--mavx2 -msse2 -fno-rtti` and `-DPIKELET_ENABLE_AVX512_SIMD
--DPIKELET_ENABLE_AVX2_SIMD -DPIKELET_ENABLE_SSE2_SIMD`. AVX-512 instructions
-come via `-march=native` and the kernels are compile-time gated on
-`__AVX512F__` (plus `__AVX512BW__` for uint8), so non-AVX-512 hosts fall back to
-AVX2 automatically. The macOS block defines the same macros; the Windows block
-does not define `PIKELET_ENABLE_AVX512_SIMD` and stays on AVX2/SSE2. Output:
-`native/build/Release/pikelet_native.node`.
-
-### 10.3 Native vs WASM divergence
-
-| | WASM | Native |
-|---|---|---|
-| Compiler | Emscripten | system clang/gcc/MSVC |
-| SIMD | SIMD128 (opt. relaxed) | AVX-512 + AVX2 + SSE2 (AVX-512 on capable non-Windows hosts) |
-| Boundary | C ABI + Emscripten heap | N-API |
-| Query result | caller buffers (`uint64` ids) | JS object `{ ids: Uint32Array, distances: Float32Array, count }` |
-| Exported surface | 22 C functions | ~15 N-API functions |
-| Backends | identical (`engine/*.hpp`) | identical (`engine/*.hpp`) |
-
-Because the backend code is shared, recall and graph structure are identical;
-the native build exists only to measure the runtime-overhead delta.
+The backend headers also compile natively, outside the package: the engine
+benchmarks and the pybind11 binding that ANN-Benchmarks and VIBE load
+(`benchmarks/engine/vibe/pikelet_py.cpp`) build them with
+`-DPIKELET_ENABLE_AVX512_SIMD -DPIKELET_ENABLE_AVX2_SIMD
+-DPIKELET_ENABLE_SSE2_SIMD` and the matching `-m` flags. The kernels are
+compile-time gated on `__AVX512F__` (plus `__AVX512BW__` for uint8), so a host
+without AVX-512 falls back to AVX2. CI's engine ISA sweep compiles the headers
+under each define combination, AVX-512 included, so no path stops compiling
+unnoticed. Recall and graph structure match the WASM build; only runtime
+overhead differs. (An N-API addon, `native/`, did this until 0.16; it is
+archived in `archive/v0/`.)
 
 ---
 
-## 11. Cloudflare Worker Deployment
+## 11. Configuration Reference
 
-Two reference Workers live under `examples/`. The first (`examples/legacy/reference-worker/`) is a
-full read/write reference; the second (`examples/legacy/03-edge-docs-search/`) is a
-hardened snapshot-first demo. The mental model for both is **snapshot search at
-the edge**, not a durable mutable database inside one isolate.
-
-**Ingress trust boundary (SSRF by construction):** deployed Workers never
-fetch caller-supplied URLs. Snapshot import accepts size-capped *bytes* in
-the request body; artifact and index data arrive as build-time bundled
-assets or Cloudflare bindings (`env.ASSETS`, R2) whose targets are fixed at
-deploy time. URL ingestion exists only in local, operator-driven tooling
-(the `pikelet --source <url>` crawler, benchmarks) where the
-operator controls both the URL and the machine. Keep it that way: a future
-"restore from URL" route on a deployed Worker is the moment scheme
-allowlisting, private/link-local IP rejection, redirect pinning, and
-response size caps become mandatory — the crawler in
-`packages/pikelet/src/ingest.mjs` already implements most of that list
-and is the model to copy.
-
-### 11.1 Request lifecycle
-
-Each isolate holds the active public `PikeletIndex` and a memoized restore
-promise. The index stays warm across requests within an isolate. On any
-non-trivial route, if `index` is null
-and a bucket is bound, the Worker lazily **restores from R2** before serving
-(`/health`, `/readiness`, `/reset_cache`, `/init`, `/import` skip auto-restore).
-(`examples/legacy/reference-worker/worker.js`, `restoreIndex()`.)
-
-### 11.2 Endpoints
-
-| Endpoint | Method | Body → Response | Admin? |
-|----------|--------|-----------------|--------|
-| `/health` | GET | — → status, dims, count, restore timings, read_only | no (public) |
-| `/readiness` | GET | — → loaded state + latest snapshot metadata/range inspection (no restore) | no (bearer once `API_KEY` set) |
-| `/search` | POST | `{query,k?,efSearch?,allowedIds?}` → `{neighbors,search_ms}` | no (public) |
-| `/stats` | GET | — → live/deleted counts, capacity, and structured memory | no (bearer once `API_KEY` set) |
-| `/init` | POST | `{dims,maxElements,M?,efConstruction?,efSearch?,vectors?}` → init result | yes |
-| `/add` | POST | `{vector}` → `{id,count}` | yes |
-| `/add_batch` | POST | `{vectors}` → `{inserted,ids,count}` | yes |
-| `/delete` | POST | `{id}` → boolean deletion result + deleted count | yes |
-| `/compact` | POST | — → compaction result (awaits persist) | yes |
-| `/export` | POST | — → compacted standard Pikelet snapshot | yes |
-| `/import` | POST | Pikelet snapshot → config-inferred restore | yes |
-| `/reset_cache` | POST | — → drops warm index, forces cold restore | yes |
-| `/search_debug` | POST | same body and response as `/search` (admin-gated legacy alias) | yes |
-
-Cross-cutting: `/health` and `/search` stay public, but admin routes now fail
-closed unless `API_KEY` is set or `ALLOW_INSECURE_ADMIN=1` is explicitly enabled
-for a local/demo deployment. Once `API_KEY` is set, `/stats`, `/readiness`, and
-admin routes require the bearer token. Also: optional per-IP sliding-window rate limiting
-(`RATE_LIMIT_RPM`, 60 s window, per-isolate so the effective global limit is
-`limit × isolates`); request-body caps for JSON (`MAX_JSON_BYTES`) and binary
-snapshot import (`MAX_SNAPSHOT_BYTES`); and opt-in CORS via `ALLOWED_ORIGIN`
-(unset => no `Access-Control-Allow-Origin` header).
-
-### 11.3 R2 persistence
-
-Snapshots are written under **timestamped, append-only keys**
-(`pikelet-index-<13-digit-ms>-<6-digit-seq>.pnck`); restore lists the prefix and
-picks the lexicographically greatest key across all R2 list pages (zero-padding
-makes string order match time order), with a fallback to a legacy fixed key.
-`/init`, `/import`, `/add`, and `/add_batch` persist snapshots when the index has
-no ghosts. `/delete` is intentionally cheap and leaves the soft-delete in warm
-memory; deletes become durable when an explicit `/compact` or `/export` compacts
-the index and writes a fresh snapshot. Without an R2 binding, the persist path
-still keeps the latest exported snapshot in isolate memory (`localSnapshot`), so
-`/reset_cache` → restore works bucket-less within an isolate after a persisted
-mutation. A production deployment should add an R2 lifecycle rule or delete
-superseded keys; retention is deliberately left to the application.
-
-The append-only scheme means a slow/late async write cannot clobber a newer
-snapshot under a shared key — restore always loads the newest. The durability
-boundary is R2; in-memory isolate state is a warm cache only.
-
-The stored object is the standard Pikelet v3 envelope. `inspectSnapshot()` reads
-its construction fields for readiness and `restore()` reconstructs the index on
-cold start. R2 custom metadata stores the full config, but for a v3 envelope
-snapshot only capacity and runtime `efSearch` policy are taken from it — the
-fixed construction fields come from the envelope itself. Only a legacy raw
-snapshot takes its full config from metadata, validated against the Worker
-limits.
-
-### 11.4 READ_ONLY mode
-
-`READ_ONLY` (`1/true/yes/on`) makes every admin route return `403`. The check is
-a single guard that runs **before** auth and rate limiting, immediately after
-the CORS preflight: `if (ADMIN_ROUTES.has(path) && isReadOnly(env)) return 403`.
-`/search`, `/stats`, `/health`, `/readiness` remain available. This is the
-recommended posture for a public, snapshot-backed search endpoint: publish the
-index out-of-band, deploy read-only, expose only search.
-(`examples/legacy/reference-worker/worker.js`, `ADMIN_ROUTES` / `isReadOnly()`.)
-
-### 11.5 ID mapping
-
-The Worker uses the public API and does not maintain a second mapping layer.
-Stable external IDs live in `pikelet-core.js` and are serialized inside the v3
-snapshot envelope. Cold restore, compaction, and subsequent insertion therefore
-exercise the same mapping contract as Node and browser consumers.
-
-### 11.6 Semantic-search demo differences
-
-`examples/legacy/03-edge-docs-search/` is snapshot-first and read-oriented: it
-builds the index offline and **bundles four assets into the Worker script** as
-ES-module imports (`assets/docs-index.bin` snapshot, `assets/docs-student.bin`
-distilled encoder weights, `assets/docs-corpus.json`, `assets/docs-manifest.json`)
-— no R2 binding, no model API, no outbound requests. Query embedding runs
-locally through a 1.08 MB int8 distilled student encoder, which is validated
-against the manifest (dim, byte length, SHA-256) before the snapshot is restored
-with the manifest's `maxElements`/`efSearch`. It serves `/search` (GET
-`?q=&k=&ef=&source=` or POST, with source-filtered search via precomputed
-per-source ID sets fed to `searchFiltered`), plus `/health` (public) and a
-minimal UI; `/readiness` and `/reset_cache` are its admin routes, requiring
-`API_KEY` or `ALLOW_INSECURE_ADMIN`. Public search parameters are clamped
-(`k ≤ 8`, `ef` clamped to 10–400), it deploys with `READ_ONLY=1` by default,
-and it has no write endpoints. It uses the high-level `pikelet-core.js` API
-rather than raw WASM exports.
-
----
-
-## 12. Configuration Reference
-
-### 12.1 `Pikelet.create(opts)` — JS defaults (the effective ones)
+### 11.1 `Pikelet.create(opts)` — JS defaults (the effective ones)
 
 | Option | Default | Notes |
 |--------|---------|-------|
@@ -807,40 +669,26 @@ rather than raw WASM exports.
 
 Removed options (`compressed`, `varianceSample`) throw if passed.
 
-### 12.2 C ABI fallback defaults (direct-ABI callers only)
+### 11.2 C ABI fallback defaults (direct-ABI callers only)
 
 `M=12`, `ef_construction=75`, `ef_search=100`, `max_elements=100000`, and
 `seed=108`, applied only when a non-positive value reaches `pikelet_init`.
 Normal JS callers already pass these explicitly.
 
-### 12.3 Worker limits and env
-
-| Constant | Value | | Env var | Default | Purpose |
-|----------|-------|---|---------|---------|---------|
-| `MAX_RESULTS` | 100 | | `API_KEY` | required for admin routes unless `ALLOW_INSECURE_ADMIN=1` | bearer token |
-| `MAX_DIMS` | 4096 | | `ALLOWED_ORIGIN` | unset | opt-in CORS |
-| `MAX_EF` | 4096 | | `RATE_LIMIT_RPM` | 0 (off) | per-IP/min |
-| `MAX_M` | 128 | | `READ_ONLY` | off | reject admin routes |
-| `DEFAULT_MAX_ELEMENTS` | 5000 | | `MAX_ELEMENTS_LIMIT` | 5,000 (code fallback; example wrangler.toml sets 200,000) | capacity ceiling |
-| `DEFAULT_MAX_JSON_BYTES` | 1 MiB | | `MAX_JSON_BYTES` | 1 MiB | JSON body cap |
-| `DEFAULT_MAX_SNAPSHOT_BYTES` | 64 MiB | | `MAX_SNAPSHOT_BYTES` | 64 MiB | snapshot import/restore cap |
-| `RATE_LIMIT_WINDOW_MS` | 60000 | | | | |
-| | | | `ALLOW_INSECURE_ADMIN` | off | local/demo opt-in for unauthenticated admin routes |
-
-### 12.4 Build constants
+### 11.3 Build constants
 
 `MAX_HANDLES=64`, `INVALID_HANDLE=0xFFFFFFFF` (engine.cpp);
 `INITIAL_MEMORY=16MB`, `STACK_SIZE=64KB` (scripts/build-engine.mjs).
 
 ---
 
-## 13. Invariants
+## 12. Invariants
 
 - **I1 — Handle validity.** A handle is valid from `pikelet_init` until
   `pikelet_dispose`; range and null checks guard every ABI call. Max 64 live.
 - **I2 — Single-threaded.** All access to a WASM instance must be from one
-  thread; enforced by the WASM model, not the code. Each Worker isolate /
-  worker_thread needs its own instance.
+  thread; enforced by the WASM model, not the code. Each worker_thread or
+  Worker isolate needs its own instance.
 - **I3 — Insert ids are sequential and unique** within a handle (`count_++`),
   until compaction renumbers survivors (transparent through the JS id map).
 - **I4 — Capacity is hard.** Insert at `count == max_elements` returns
@@ -860,21 +708,18 @@ Normal JS callers already pass these explicitly.
 
 ---
 
-## 14. Limitations and Non-Goals
+## 13. Limitations and Non-Goals
 
 - **No metadata storage.** The index stores vectors + graph only. *Filtered*
   search exists (`searchFiltered`), but the caller supplies the allowed-id set
   and owns all id→metadata mapping.
 - **No server-side persistence in Node.** In-memory only; persistence is
-  `export()`/`import()` that the application drives. (The Worker adds R2.)
+  `export()`/`import()` that the application drives.
 - **No concurrency within an instance.** Single-threaded by design.
 - **No cross-handle / multi-index query merge.** Each handle is independent.
 - **No incremental serialization.** `export` writes the whole index.
-- **No automatic compaction.** The host (or Worker `/compact`) triggers it.
+- **No automatic compaction.** The host triggers it.
 - **No dimensionality reduction.** Vectors arrive at their final dimension.
-- **Worker isolates are independent.** No cross-isolate read-after-write
-  consistency; R2 is the only durability boundary and uses last-write-wins by
-  newest key.
 - **Backend code is duplicated, not shared.** float and uint8 backends repeat the
   graph algorithm; a change to HNSW logic must be made in both.
 - **Relaxed SIMD is non-deterministic** and therefore opt-in; the default build
@@ -915,10 +760,6 @@ Selected signatures:
 | `_pikelet_export` | `(handle, out_size_ptr)` → data_ptr / null |
 | `_pikelet_import` | `(handle, data_ptr, size)` → `0` / `-1` |
 | `_pikelet_sketch_scan` | `(sketches_ptr, scales_ptr, offsets_ptr, count, dims, query_ptr, metric, top_c, out_ids_ptr, out_dists_ptr)` → count written |
-
-The native N-API addon exposes an equivalent (smaller) surface; its
-`pikelet_query` returns `{ ids: Uint32Array, distances: Float32Array, count }`
-rather than writing into caller buffers.
 
 ---
 

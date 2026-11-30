@@ -8,9 +8,95 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
-## Unreleased
+## pikelet-wasm 0.16.0 / pikelet 0.16.0 — 2026-11-30
+
+Pikelet narrows to the `.pikelet` toolchain. The Cloudflare Worker
+scaffold (`pikelet create`, `rebuild`, Workers AI and student builds),
+the Docusaurus plugin and the retired `.pikelet-range` format leave both
+packages; packs built by earlier releases still open and serve. BGE-small
+becomes a built-in encoder (`compile --encoder-model
+BAAI/bge-small-en-v1.5`), and the reader fuses keyword and vector results
+with a weight chosen for the pack's encoder, which raises BGE packs'
+scores on the larger BEIR sets and leaves MiniLM packs' rankings
+unchanged. Queries on large packs get faster: rerank rows are verified in
+one batch, and mid-sized packs use the WASM SIMD scan (FiQA's median
+hybrid query from 88.9 to 14.1 ms). The journal gains standing notes,
+crawls check robots.txt on every redirect, and ingestion no longer stalls
+on long runs of spaces or brackets. MiniLM packs compile to the same
+bytes as under 0.15.0. Both packages move to 0.16.0 together, and
+`pikelet` requires `pikelet-wasm` ^0.16.0.
+
+### Compatibility
+
+0.16 narrows Pikelet to the `.pikelet` toolchain: `compile`, `query` and `mcp`, the
+layered-pack commands (`append`, `compact`, `rebase`), `journal` and
+`doctor`, plus the `pikelet-wasm` reader, builder and engine. The older
+workflows below are removed. Packs built by earlier releases, including
+Workers AI and student-encoder packs from the scaffold, still open,
+verify and serve.
+
+- **`pikelet create` and `pikelet rebuild` are removed**, with the
+  Cloudflare Worker scaffold they generated: the Worker, UI and
+  reindex-workflow templates, the `pikelet.config.json` format and its
+  schema, the Workers AI and student-encoder build modes, and the
+  student trainer (`tools/train_student.py`). Their flags (`--yes`,
+  `--no-deploy`, `--skip-abstention`, `--runtime`, `--mode`, `--artifact`,
+  `--model`, `--epochs`, `--student-model`, `--student-vectors`,
+  `--student-abstention`) are now unknown flags. A project scaffolded
+  by an earlier release keeps building with the `pikelet` 0.15 it pins. `pikelet` with
+  flags but no command used to start the scaffold; it now fails with
+  "No command given" and the command overview. To serve a corpus, compile
+  it (`pikelet compile`) and mount the file: over MCP, with `pikelet
+  query`, or from any static host through `pikelet-wasm/complete`.
+- **The Docusaurus plugin is removed** (`pikelet/docusaurus`, the
+  package's only export besides `package.json`). A Docusaurus site can
+  compile its docs folder with `pikelet compile` and serve the pack with
+  the `pikelet-wasm/complete` reader. Docusaurus folders remain a
+  supported compile source (route mapping, `{#custom-id}` anchors).
+- **The `.pikelet-range` format is retired from `pikelet-wasm`.** It was
+  deprecated in favour of the sketch index every `.pikelet` carries. Gone:
+  the `pikelet-wasm/artifact` export subpath, `Pikelet.RangeArtifact` on
+  every entry point, and on Node `Pikelet.buildRangeArtifact`,
+  `buildRangeArtifactFile` and `openRangeArtifactFile`, with their types
+  (`PikeletRangeArtifact`, `RangeArtifact*`). The engine API (`create`,
+  `add`, `search`, `export`, `restore`, ...) and the sketch artifact API
+  (`Pikelet.SketchArtifact`, `buildSketchArtifact*`,
+  `openSketchArtifactFile`, `createSketchScanner`) are unchanged.
+  Builders that imported the sketch helpers from the subpath get
+  `buildSketchArtifactBytes`, `exportSketchArtifact` and
+  `MAX_RECOMMENDED_RERANK` from `pikelet-wasm/complete/builder`, whose
+  `measureRecommendedRerank` no longer needs an `artifactModule`.
+- **Hybrid results from BGE-small packs are ordered differently.** Packs
+  whose encoder is `BAAI/bge-small-en-v1.5` now fuse with lexical weight
+  0.25 instead of 0.5 (see Added). MiniLM packs, including every pack
+  `compile` builds by default, rank exactly as before. Pass
+  `query(text, { fusion: { lexicalWeight: 0.5 } })` for the old order.
 
 ### Added
+
+- **`compile --encoder-model BAAI/bge-small-en-v1.5` builds a BGE-small
+  pack with no other flags.** The pinned u8 weights (36 MiB, MIT) download
+  into the model cache on first use and are checked against their digest
+  on every compile (`PIKELET_BGE_WEIGHTS_URL` names a mirror); the pack
+  declares BGE's 12-layer kernel layout and licence; queries get BGE's
+  retrieval prefix unless `--encoder-query-prefix` is given, and `""`
+  turns it off. Before, `--encoder-model` required `--encoder-weights`,
+  and even with them the declaration described MiniLM's 6-layer shape, so
+  the kernel refused the pack. BGE-small scores higher than MiniLM on the
+  larger BEIR sets: hybrid nDCG@10 0.744 against 0.546 on TREC-COVID,
+  0.400 against 0.374 on FiQA (at the fusion defaults below). Any other model still needs
+  `--encoder-weights`, and the error lists the built-in encoders.
+- **Fusion defaults follow the pack's encoder.** BM25 compensates less
+  for a stronger encoder: with BGE-small, lexical weight 0.25 beat 0.5 on
+  FiQA (nDCG@10 +0.010) and on TREC-COVID's judged documents (+0.023), and
+  was never worse on SciFact, NFCorpus or ArguAna, while MiniLM lost 0.039
+  on TREC-COVID at 0.25. The reader picks the defaults from the encoder
+  model the pack declares (a chain from its base), before a deferred
+  encoder loads, so existing BGE packs need no rebuild.
+  `pikelet-wasm/complete` exports `ENCODER_FUSION_DEFAULTS` and
+  `fusionDefaultsFor(model)`; `query()` takes an optional `fusion` object
+  (`rrfK`, `lexicalWeight`, `guardMargin`) merged over the defaults, and
+  `info().fusion` reports the defaults in force.
 
 - **Standing notes in the agent journal.** `write_note` takes
   `standing: true` for a note that binds all later work until it is
@@ -71,14 +157,6 @@ first.
 
 ### Fixed
 
-- **A student-mode `outDir` outside the project is refused instead of
-  deleted.** `create --mode student` and `rebuild` delete and recreate
-  `embedding.trainStudent.outDir` from `pikelet.config.json` before every
-  training run, and nothing kept it inside the project: `"outDir": "."`
-  deleted the whole project and `".."` its parent folder. The folder must
-  now resolve strictly inside the project, or the build stops with an error
-  naming the value before anything is removed. The scaffold and the
-  Docusaurus plugin write `"student"`, which is unaffected.
 - **The range-proof server stays inside its folder and survives bad
   requests** (`benchmarks/range-proof/dumb-server.mjs`, a benchmark tool,
   not part of either package). Its containment check compared paths

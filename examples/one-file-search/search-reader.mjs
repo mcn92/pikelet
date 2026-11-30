@@ -26,7 +26,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const Pikelet = require('pikelet-wasm');
-const { buildSketchArtifact } = require('pikelet-wasm/artifact');
+const { buildSketchArtifact } = require('../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 
 // Abstention scoring lives in abstention.mjs (shared with the one-file
 // reader); re-exported here for compatibility.

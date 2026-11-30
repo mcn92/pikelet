@@ -49,7 +49,7 @@ context of one corpus.
 An immutable package of bytes and metadata that declares a search contract.
 Current Pikelet artifacts are the complete `.pikelet` profile and the
 `.pikelet-sketch` index profile it embeds. `.pnck` snapshots (engine
-serialization) and the deprecated `.pikelet-range` profile predate the
+serialization) and the retired `.pikelet-range` profile predate the
 contract and cover fewer layers; see section 9.
 
 **Reader**  
@@ -415,14 +415,16 @@ Snapshots carry no integrity digests: readers validate them structurally
 committed hash. Identity as defined in 4.1 is not yet implemented for this
 profile; hosts that need integrity must hash the snapshot externally.
 
-### 9.2 Range Artifact Profile (`.pikelet-range`) — deprecated
+### 9.2 Range Artifact Profile (`.pikelet-range`) — retired
 
-**Status: deprecated (2026-08-28).** The sketch profile (9.3) supersedes this
-profile for every measured regime: depth-1 execution beat graph traversal
-~5x end-to-end over real networks at roughly a third of the artifact size
-(measured on SIFT1M over the production R2 bucket, 2026-08). Readers remain supported so existing
-`.pikelet-range` artifacts stay openable; producers should not emit new
-ones, and no further format revisions are planned.
+**Status: deprecated 2026-08-28; retired in Pikelet 0.16.** The sketch
+profile (9.3) supersedes this profile for every measured regime: depth-1
+execution beat graph traversal ~5x end-to-end over real networks at roughly
+a third of the artifact size (measured on SIFT1M over the production R2
+bucket, 2026-08). `pikelet-wasm` 0.16 no longer builds or reads it; the
+earlier reader and builder are kept in `archive/v0/`, and releases
+before 0.16 still open existing files. The section below is kept as the record of the
+format.
 
 The range artifact profile carries a range-readable Pikelet index that separates
 resident routing data from lazily materialized node records.

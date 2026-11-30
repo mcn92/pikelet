@@ -33,44 +33,18 @@ npx pikelet query "https://github.com/mcn92/pikelet/releases/download/knowledge-
 The CLI range-reads the Rust book pack from a GitHub release, checks it
 against the pinned identity after `#`, runs the query encoder from inside
 the file, and prints the top passages; it never downloads the whole pack.
-To build a `.pikelet` from your own folder, or scaffold a
-deployable search app instead:
+To build a `.pikelet` from your own folder:
 
 ```bash
 npx pikelet compile --source ./docs --out docs.pikelet
-npx pikelet create --name my-docs-search --source ./docs --no-deploy --yes
 ```
 
-## Legacy: the engine, directly
+## Archived examples
 
-Everything below predates the single-file `.pikelet` artifact and the MCP
-story above. These exercise `pikelet-wasm`'s raw HNSW engine or a live
-server managing its own vectors and embeddings — the model this project
-has moved away from as its product surface. They're kept because they're
-still exercised by real tests or npm scripts and remain useful reference
-for the low-level engine API, not because they demonstrate the current
-direction.
-
-- [`legacy/01-hello-pack/`](legacy/01-hello-pack/) — smallest bundled
-  browser fixture for `pikelet-wasm/web`; raw `.add()`/`.search()` on
-  hand-fed vectors. Backs `npm run test:browser`.
-- [`legacy/02-catalog-hydration/`](legacy/02-catalog-hydration/) — search
-  or a live server owns vectors; a catalog API hydrates live price and
-  inventory by id. Demonstrates the "search returns ids, app hydrates
-  state" pattern, pre-artifact.
-- [`legacy/03-edge-docs-search/`](legacy/03-edge-docs-search/) — a
-  Cloudflare Worker that restores a raw snapshot and embeds queries
-  locally with a bundled student encoder: the "six separate asset files
-  in a live server" shape `one-file-search`'s single artifact replaced.
-  Its assets and abstention goldens now live in
-  `test/fixtures/encoder-conformance/`, which is what `spec/` cites.
-- [`legacy/reference-worker/`](legacy/reference-worker/) — full
-  Cloudflare Worker reference: raw-vector `/search`/`/add` HTTP API, R2
-  snapshot restore, auth, rate limiting, admin routes. Covered by
-  `test/test_worker_features.js`.
-- [`legacy/range-artifact-demo/`](legacy/range-artifact-demo/) — earlier
-  `.pikelet-range` artifact demo and SIFT-shaped smoke harness. Wired into
-  `npm run demo:artifact`/`demo:sketch`.
-
-There is also a raw, no-bundler browser page at
-[`technical-demo.html`](technical-demo.html).
+The examples that predate the single-file `.pikelet`, which drive
+`pikelet-wasm`'s raw HNSW engine or a live server that manages its own
+vectors, are kept for reference in
+[`archive/v0/examples/`](../archive/v0/examples/). They are no longer
+built, tested or maintained. The smallest of them, the bundled browser
+page for `pikelet-wasm/web`, is now the `npm run test:browser` fixture in
+[`test/fixtures/hello-pack/`](../test/fixtures/hello-pack/).

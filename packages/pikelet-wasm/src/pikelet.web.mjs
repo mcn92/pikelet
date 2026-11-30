@@ -8,7 +8,7 @@ import loaderContract from './loader/pikelet-loader.js';
 import artifactContract from './artifact/pikelet-artifact.js';
 const { PikeletError, PIKELET_ERROR_CODES, pikeletError } = errorContract;
 const { createCachedModuleLoader } = loaderContract;
-const { PikeletRangeArtifact, PikeletSketchArtifact, createSketchScanner } = artifactContract;
+const { PikeletSketchArtifact, createSketchScanner } = artifactContract;
 let engineVariantPromise = null;
 
 function makeLoadError(message, error) {
@@ -72,7 +72,6 @@ async function loadWebEngine() {
 const Pikelet = createPikeletApi(loadWebEngine);
 export { PikeletError, PIKELET_ERROR_CODES };
 
-Pikelet.RangeArtifact = PikeletRangeArtifact;
 Pikelet.SketchArtifact = PikeletSketchArtifact;
 Pikelet.createSketchScanner = (artifact, options) => createSketchScanner(loadWebEngine, artifact, options);
 

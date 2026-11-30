@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const { PikeletSketchArtifact } = require('pikelet-wasm/artifact');
+const { PikeletSketchArtifact } = require('../../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 
 const DATA = path.join(here, '..', '..', '..', 'examples', 'static-wiki-pack', 'data-full');
 const SKETCH_PATH = path.join(DATA, 'wiki.pikelet-sketch');

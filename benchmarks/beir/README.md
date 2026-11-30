@@ -68,11 +68,11 @@ benchmarks/beir/
                            in-memory lexical index (complete/builder.mjs buildLexicalSegment) and a real
                            PikeletSketchArtifact from index.export(), fuses exactly as complete/index.mjs does
   query-F.mjs              config F: BM25 lexical only (retrieval: 'lexical')
-  encode-workers-ai.mjs    config I: BGE-small-en-v1.5 through the CLI's u8 kernel — the encoder
-                           `embedding.mode: "workers-ai"` (the CLI's DEFAULT mode) uses at build
-                           time -> vectors-{corpus,queries}-workersai.f32. Queries carry the
-                           asymmetric BGE prefix, passages do not. Measures the MODEL only, never
-                           a live Workers AI call (see the config I note below)
+  encode-workers-ai.mjs    config I: BGE-small-en-v1.5 through the CLI's u8 kernel and pinned
+                           blob (PINNED_ENCODERS) -> vectors-{corpus,queries}-workersai.f32.
+                           Queries carry the asymmetric BGE prefix, passages do not. The name
+                           is historical: the scaffold's removed workers-ai mode used this
+                           encoder at build time. Never a live Workers AI call
   encode-pikelet-arctic.mjs   Arctic-XS (Snowflake/snowflake-arctic-embed-xs) through the same production
                               embedChunksWithInlineTransformer/createInlineTransformerEmbedder paths as
                               encode-pikelet.mjs, driven by inlineEncoderDeclaration (cls pooling, query
@@ -130,7 +130,7 @@ python3.11 benchmarks/beir/score.py <dataset> E-oldrule
 node benchmarks/beir/query-F.mjs <dataset>
 python3.11 benchmarks/beir/score.py <dataset> F
 
-# I: the CLI's default embedding.mode (workers-ai / BGE-small), on the same
+# I: BGE-small through the CLI's kernel and pinned blob, on the same
 # retrieval logic as B-D. --vectors workersai writes run-<cfg>-workersai.json,
 # so the MiniLM baseline rows are never overwritten.
 node benchmarks/beir/encode-workers-ai.mjs <dataset>

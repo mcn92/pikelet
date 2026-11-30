@@ -5,15 +5,15 @@
 
 import Pikelet, { PikeletError, PIKELET_ERROR_CODES } from 'pikelet-wasm';
 import WebPikelet from 'pikelet-wasm/web';
+// The internal artifact module (no package export subpath), by path.
 import {
-  PikeletRangeArtifact as RangeArtifactCtor,
   PikeletSketchArtifact as SketchArtifactCtor,
   NodeFileRangeSource,
   buildSketchArtifactFile,
   exportSketchArtifact,
   parseUint8Snapshot,
   createSketchScanner,
-} from 'pikelet-wasm/artifact';
+} from '../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js';
 import type {
   PikeletIndex,
   PikeletSketchArtifact,
@@ -28,9 +28,9 @@ import type { FusionOptions, CompleteQueryResult } from 'pikelet-wasm/complete';
 
 // The entrypoints provide PikeletError / PIKELET_ERROR_CODES as named runtime
 // exports, but NOT the artifact classes — those are properties of the API
-// object (or named exports of pikelet-wasm/artifact). Importing the name only
-// yields a type; using it as a value must not compile.
-import { PikeletRangeArtifact as NotAValue } from 'pikelet-wasm';
+// object. Importing the name only yields a type; using it as a value must not
+// compile.
+import { PikeletSketchArtifact as NotAValue } from 'pikelet-wasm';
 
 function fusionSurface(): void {
   // fuseCandidates is generic over the hit type: it returns the caller's own
@@ -101,7 +101,7 @@ async function nodeSurface(): Promise<void> {
 }
 
 async function webSurface(): Promise<void> {
-  const artifact = await WebPikelet.RangeArtifact.open({
+  const artifact = await WebPikelet.SketchArtifact.open({
     async read(offset: number, length: number): Promise<Uint8Array> {
       void offset;
       return new Uint8Array(length);
@@ -111,13 +111,18 @@ async function webSurface(): Promise<void> {
   searched.results[0]?.distance.toFixed(3);
   await artifact.close();
 
+  // @ts-expect-error the .pikelet-range reader was retired in 0.16
+  WebPikelet.RangeArtifact;
+  // @ts-expect-error and so were the Node range builders
+  Pikelet.buildRangeArtifactFile;
+
   // @ts-expect-error the web surface has no Node file helpers
   WebPikelet.loadSnapshotFile;
 }
 
-async function artifactSubpath(): Promise<void> {
-  const source = new NodeFileRangeSource('artifact.pikelet-range');
-  const artifact = await RangeArtifactCtor.open(source);
+async function artifactModule(): Promise<void> {
+  const source = new NodeFileRangeSource('index.pikelet-sketch');
+  const artifact = await SketchArtifactCtor.open(source);
   await artifact.close();
 
   const parsed = parseUint8Snapshot(new Uint8Array(0));
@@ -148,8 +153,8 @@ void completeQueryResult;
 
 void nodeSurface;
 void webSurface;
-void artifactSubpath;
-// @ts-expect-error PikeletRangeArtifact is a type, not a value, on the entrypoints
+void artifactModule;
+// @ts-expect-error PikeletSketchArtifact is a type, not a value, on the entrypoints
 void NotAValue;
 void PikeletError;
 void PIKELET_ERROR_CODES;

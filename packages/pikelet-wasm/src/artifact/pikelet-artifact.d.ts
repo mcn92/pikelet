@@ -1,14 +1,12 @@
-// Types for the `pikelet-wasm/artifact` subpath: the engine-free CJS module
-// holding the Search Artifact readers, builders, and snapshot parser. Unlike
-// the entrypoints, this module DOES provide these as named exports.
+// Types for src/artifact/pikelet-artifact.js, the engine-free CJS module
+// holding the sketch artifact reader, builders, and snapshot parser. It is
+// internal (no package export subpath); unlike the entrypoints, it provides
+// these as named exports.
 
 import type {
   NodeFileRangeSourceConstructor,
-  PikeletRangeArtifactConstructor,
   PikeletSketchArtifact,
   PikeletSketchArtifactConstructor,
-  RangeArtifactBuildManifest,
-  RangeArtifactBuildOptions,
   SketchArtifactBuildManifest,
   SketchArtifactBuildOptions,
   SketchScanner,
@@ -50,7 +48,6 @@ export interface SketchRowSource {
   readonly offsets: Float32Array;
 }
 
-export declare const PikeletRangeArtifact: PikeletRangeArtifactConstructor;
 export declare const PikeletSketchArtifact: PikeletSketchArtifactConstructor;
 export declare const NodeFileRangeSource: NodeFileRangeSourceConstructor;
 
@@ -63,28 +60,6 @@ export declare function createSketchScanner(
   artifact: PikeletSketchArtifact,
   options?: SketchScannerOptions
 ): Promise<SketchScanner>;
-
-/**
- * @deprecated The `.pikelet-range` profile is deprecated
- * (spec/SEARCH_ARTIFACT_CONTRACT.md 9.2); build a `.pikelet-sketch`
- * artifact instead. Readers stay supported for existing artifacts.
- */
-export declare function buildRangeArtifact(
-  snapshot: Uint8Array | ArrayBufferLike,
-  outPath: string,
-  opts?: RangeArtifactBuildOptions
-): RangeArtifactBuildManifest;
-
-/**
- * @deprecated The `.pikelet-range` profile is deprecated
- * (spec/SEARCH_ARTIFACT_CONTRACT.md 9.2); build a `.pikelet-sketch`
- * artifact instead. Readers stay supported for existing artifacts.
- */
-export declare function buildRangeArtifactFile(
-  snapshotPath: string,
-  outPath: string,
-  opts?: RangeArtifactBuildOptions
-): RangeArtifactBuildManifest;
 
 export declare function buildSketchArtifact(
   snapshot: Uint8Array | ArrayBufferLike,

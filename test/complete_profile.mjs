@@ -33,7 +33,7 @@ import { groundQuery, groundingWords } from '../packages/pikelet-wasm/complete/g
 
 const require = createRequire(import.meta.url);
 const Pikelet = require('pikelet-wasm');
-const { exportSketchArtifact } = require('pikelet-wasm/artifact');
+const { exportSketchArtifact } = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 let passed = 0;
@@ -1608,6 +1608,15 @@ console.log('\nD. lexical segment and hybrid retrieval');
     // Two hits both at distance 0 are a genuine tie, not a lead: nothing to protect.
     const tied = [{ id: 10, distance: 0 }, { id: 11, distance: 0 }, { id: 12, distance: 0.9 }, { id: 13, distance: 0.95 }];
     check('guard does not fire when the top two are tied at 0', ids(fuseCandidates(tied, [13]))[0] === 13);
+    // Per-encoder defaults: BGE-small fuses with lexical weight 0.25, every
+    // other encoder (and none) with FUSION_DEFAULTS.
+    const { fusionDefaultsFor, ENCODER_FUSION_DEFAULTS } = await import('pikelet-wasm/complete');
+    const bgeFusion = fusionDefaultsFor('BAAI/bge-small-en-v1.5');
+    check('BGE-small fuses with lexical weight 0.25 and the default K and guard',
+        bgeFusion.lexicalWeight === 0.25 && bgeFusion.rrfK === FUSION_DEFAULTS.rrfK && bgeFusion.guardMargin === FUSION_DEFAULTS.guardMargin
+        && ENCODER_FUSION_DEFAULTS['BAAI/bge-small-en-v1.5'].lexicalWeight === 0.25);
+    check('MiniLM, an unknown model and no model get FUSION_DEFAULTS',
+        ['sentence-transformers/all-MiniLM-L6-v2', 'some/other-model', undefined, null].every((m) => fusionDefaultsFor(m) === FUSION_DEFAULTS));
     let threw = false;
     try { fuseCandidates(pool, [13], { rrfK: 0 }); } catch { threw = true; }
     check('invalid fusion options are rejected', threw);
@@ -1818,7 +1827,7 @@ console.log('inline encoder: the declared weight format is one the kernel runs')
     // recommendedRerank is a header hint. Up to the row count it would make
     // every query fetch, hash and rerank the whole vectors region, so the
     // reader caps the value it defaults to; an explicit rerank still wins.
-    const { PikeletSketchArtifact } = require('pikelet-wasm/artifact');
+    const { PikeletSketchArtifact } = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
     const qdata = new Uint8Array(COUNT * DIM);
     const scales = new Float32Array(COUNT).fill(1 / 255);
     const offsets = new Float32Array(COUNT);
@@ -1836,7 +1845,7 @@ console.log('inline encoder: the declared weight format is one the kernel runs')
     // compile's sweep used to fall back to the full row count when no rung
     // reached its recall target: a depth the reader above no longer honors
     // by default. It now stops at the same ceiling and says so.
-    const artifactModule = require('pikelet-wasm/artifact');
+    const artifactModule = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
     const { measureRecommendedRerank } = await import('../packages/pikelet-wasm/complete/builder.mjs');
     const sweepSketch = (count, tag) => {
         const q = new Uint8Array(count * DIM);
@@ -2273,7 +2282,7 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('a later append may not change the asserted declaration', /may not change it/.test(changed), changed.slice(0, 200));
 
     // Help is answered before a command runs, per command, and a bare
-    // `pikelet` prints the overview rather than starting the scaffold.
+    // `pikelet` prints the overview.
     console.log('help: an overview, and one page per command');
     const overview = cli([]);
     check('a bare pikelet prints the overview, leading with compile, query and mcp install',
@@ -2285,8 +2294,7 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('compile --help lists the flags compile takes', ['--license', '--golden-queries', '--calibration', '--sentence-windows']
         .every((flag) => cli(['compile', '--help']).includes(flag)));
 
-    // Mistyped commands and flags fail with a message instead of starting the
-    // scaffold's prompts or being ignored.
+    // Mistyped commands and flags fail with a message instead of being ignored.
     console.log('cli: unknown commands, short options, --version, --flag=value');
     const failure = (args) => {
         try { cli(args); return null; } catch (error) { return { status: error.status, stderr: String(error.stderr), stdout: String(error.stdout) }; }
@@ -2300,6 +2308,14 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     const stranger = failure(['frobnicate']);
     check('an unknown command with no near match names no guess',
         stranger && /Unknown command "frobnicate"\n/.test(stranger.stderr), JSON.stringify(stranger).slice(0, 200));
+    const noCommand = failure(['--source', docs]);
+    check('flags with no command fail and print the overview',
+        noCommand && noCommand.status !== 0 && /No command given/.test(noCommand.stderr) && /Commands:/.test(noCommand.stderr),
+        JSON.stringify(noCommand).slice(0, 200));
+    const removed = ['create', 'rebuild'].map((c) => failure([c]));
+    check('create and rebuild are no longer commands',
+        removed.every((r) => r && /Unknown command "(create|rebuild)"/.test(r.stderr)) && !/\n  create |\n  rebuild /.test(overview),
+        JSON.stringify(removed).slice(0, 300));
     const short = failure(['compile', '-o', path.join(tmp, 'never.pikelet'), '--source', docs]);
     check('a single-dash option is refused, not ignored',
         short && /Unknown option -o: pikelet's flags take two dashes/.test(short.stderr) && !fs.existsSync(path.join(tmp, 'never.pikelet')),
@@ -2382,6 +2398,19 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     const seenOptions = [];
     const spyOpen = (target, options) => { seenOptions.push(options); return openPikeletFile(target, options); };
     const once = await queryOnce(out, 'how do bees dance', { k: 1, openPikeletFile: spyOpen, httpRangeSource: () => { throw new Error('no URLs here'); }, readerOptions: { sketchScanner: false } });
+    // The pack's fusion defaults follow its encoder (MiniLM here), and a
+    // per-call fusion option is merged over them.
+    const fusionPack = await openPikeletFile(out);
+    check('a MiniLM pack reports FUSION_DEFAULTS as its fusion', JSON.stringify(fusionPack.info().fusion) === JSON.stringify(FUSION_DEFAULTS),
+        JSON.stringify(fusionPack.info().fusion));
+    const asDefault = await fusionPack.query('how do bees dance', { k: 5 });
+    const asExplicit = await fusionPack.query('how do bees dance', { k: 5, fusion: { lexicalWeight: FUSION_DEFAULTS.lexicalWeight } });
+    check('query({ fusion }) with the default values ranks as the default does',
+        JSON.stringify(asDefault.results.map((r) => r.id)) === JSON.stringify(asExplicit.results.map((r) => r.id)));
+    let badFusion = '';
+    try { await fusionPack.query('bees', { fusion: 0.25 }); } catch (e) { badFusion = e.message; }
+    check('a fusion option that is not an object is refused', /fusion must be an object/.test(badFusion), badFusion);
+    await fusionPack.close();
     check('queryOnce hands readerOptions to the reader open',
         once.sections?.[0]?.results?.length === 1 && seenOptions.length === 1 && seenOptions[0].sketchScanner === false,
         JSON.stringify(seenOptions));
