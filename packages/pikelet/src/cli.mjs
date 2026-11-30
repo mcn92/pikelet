@@ -1,5 +1,4 @@
-// pikelet CLI: argument parsing, create / compile / rebuild /
-// doctor commands, and the config the scaffold is generated from. The work
+// pikelet CLI: argument parsing, help, and the compile command. The work
 // happens in the sibling modules (see the module map in README / each file
 // header).
 
@@ -8,18 +7,15 @@ import fssync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import readline from 'node:readline/promises';
-import { stdin as input, stdout as output } from 'node:process';
-import { CONFIG_SCHEMA_URL, DEFAULT_CONFIG, MODEL_MAP, CliError, modelCacheDir, parsePositiveInt } from './common.mjs';
-import { writeProject, writeRuntimeModules, stageStudentInputs, wranglerToml, deployProject } from './scaffold.mjs';
-import { buildAssets, validateConfig } from './build.mjs';
+import { CONFIG_SCHEMA_URL, DEFAULT_CONFIG, CliError, modelCacheDir, parsePositiveInt } from './common.mjs';
+import { buildAssets } from './build.mjs';
 import { gitRepoName } from './git-source.mjs';
 
 export async function main(argv) {
   const parsed = parseArgs(argv.slice(2));
   // Help is answered before any command runs, so `mcp --help` prints help
   // instead of complaining that no pack was given. A bare `pikelet` prints
-  // the overview: the old interactive scaffold is `pikelet create`.
+  // the overview.
   const wantsHelp = parsed.flags.help || parsed.flags.h || parsed.positionals.includes('-h');
   if (parsed.positionals[0] === 'help' || wantsHelp) {
     const named = parsed.positionals[0] === 'help' ? parsed.positionals[1] : parsed.positionals[0];
@@ -35,10 +31,11 @@ export async function main(argv) {
     printHelp();
     return;
   }
-  // An unrecognised command is a mistake, not a request to scaffold: a typo
-  // used to fall through to create and stop at its "Project name:" prompt.
-  // Bare flags with no command still scaffold, as the old `npm create` did.
+  // An unrecognised command is a mistake: name the nearest one.
   const command = parsed.positionals[0];
+  if (command === undefined) {
+    throw new CliError(`No command given\n\n${HELP_OVERVIEW}`);
+  }
   if (command !== undefined && !COMMANDS.includes(command)) {
     const guess = closestCommand(command);
     throw new CliError(`Unknown command "${command}"${guess ? `. Did you mean "${guess}"?` : ''}\n\n${HELP_OVERVIEW}`);
@@ -128,12 +125,6 @@ export async function main(argv) {
     });
     return;
   }
-  // `pikelet create` is the canonical form; bare flags still scaffold for
-  // compatibility with the old `npm create` flow.
-  if (command === 'rebuild') {
-    await rebuildProject(process.cwd(), parsed.flags);
-    return;
-  }
   if (command === 'compile') {
     // `compile ./docs` is `compile --source ./docs`.
     const rest = parsed.positionals.slice(1);
@@ -147,7 +138,6 @@ export async function main(argv) {
     await compileArtifact(parsed.flags);
     return;
   }
-  await createProject(parsed.flags);
 }
 
 // `pikelet --help` is a short overview; `pikelet <command> --help` (or
@@ -169,13 +159,11 @@ Commands:
   rebase    Move a layer onto a different base
   journal   Create and read an agent's private journal
   doctor    Check that a web host serves packs correctly
-  create    Scaffold a Cloudflare Worker search project (the older workflow)
-  rebuild   Rebuild a scaffolded project's assets
 
 Run 'pikelet <command> --help' for a command's options, and
 'pikelet --version' for the version.`;
 
-const COMMANDS = ['compile', 'query', 'mcp', 'append', 'compact', 'rebase', 'journal', 'doctor', 'create', 'rebuild', 'help'];
+const COMMANDS = ['compile', 'query', 'mcp', 'append', 'compact', 'rebase', 'journal', 'doctor', 'help'];
 
 // Edit distance of at most 2 to a known command, for "Did you mean".
 function closestCommand(word) {
@@ -407,47 +395,6 @@ their own every 8 notes).`,
 Probes how a web host serves a pack: Range requests and 206 responses,
 cache-key ranges, HTTP/2, ETag and round-trip time. Exits 1 when a check
 fails.`,
-  create: `Usage:
-  pikelet create --name my-docs-search --source ./docs --no-deploy --yes
-
-Scaffolds a Cloudflare Worker search project from a folder or website, the
-workflow from before single-file packs. For a .pikelet file, use
-'pikelet compile'. With no flags, create asks for each answer.
-
-Options:
-  --name <dir>          Generated project directory
-  --source <path|url>   Local folder or website URL
-  --mode <mode>         Query embedding mode: workers-ai (default) or student.
-                        student distills a corpus-specific encoder at build
-                        time (needs Python with torch/transformers) and embeds
-                        queries inside the Worker with no AI binding.
-  --student-model <f>   Pre-trained PSTU model; skips training (--mode student)
-  --student-vectors <f> Teacher document vectors (.f32) matching --student-model
-  --student-abstention <f>  Calibrated abstention scorer for --student-model
-  --epochs <n>          Student training epochs (--mode student)
-  --skip-abstention     Train without the abstention scorer (--mode student)
-  --model <id>          bge-small-en-v1.5
-  --max-pages <n>       URL crawl cap
-  --include <glob>      Folder include glob, repeatable
-  --exclude <glob>      Folder exclude glob, repeatable
-  --include-url <pat>   URL-path include pattern ('*' wildcard), repeatable
-  --exclude-url <pat>   URL-path exclude pattern ('*' wildcard), repeatable;
-                        aggregate pages like mdBook's print.html are always
-                        excluded
-  --runtime snapshot|artifact
-                        artifact is deprecated: it serves the retired
-                        .pikelet-range profile; prefer the default snapshot
-                        runtime or 'compile' for a complete .pikelet
-  --artifact <file>     Deprecated with --runtime artifact: prebuilt
-                        .pikelet-range artifact
-  --deploy / --no-deploy
-  --yes
-  --force               Replace an existing target directory`,
-  rebuild: `Usage:
-  pikelet rebuild --yes
-
-Rebuilds the search assets of a project made with 'pikelet create', from
-its pikelet.config.json.`,
 };
 
 function printHelp(command) {
@@ -455,7 +402,7 @@ function printHelp(command) {
 }
 
 const BOOLEAN_FLAGS = new Set([
-  'deploy', 'yes', 'force', 'verbose', 'skip-abstention', 'skip-calibration',
+  'force', 'verbose', 'skip-calibration',
   'help', 'h', 'version',
   // query
   'json',
@@ -473,12 +420,11 @@ const BOOLEAN_FLAGS = new Set([
 // (`mcp --no-resolve-parents pack.pikelet` ate the pack path and mounted
 // nothing), and guessing boolean would silently ignore a typo.
 const VALUE_FLAGS = new Set([
-  'name', 'source', 'runtime', 'mode', 'artifact', 'out', 'license', 'model', 'epochs',
+  'name', 'source', 'out', 'license',
   'include', 'exclude', 'include-url', 'exclude-url', 'max-pages',
   'calibration', 'calibration-queries', 'golden-queries', 'git', 'git-rev', 'conversations', 'sentence-windows',
   'encoder-model', 'encoder-vocab', 'encoder-weights', 'encoder-pooling',
   'encoder-query-prefix', 'encoder-passage-prefix',
-  'student-model', 'student-vectors', 'student-abstention',
   // mcp
   'pack', 'shelf', 'client', 'server-name', 'journal',
   // append / compact / rebase (LAYERED_PROFILE.md 6)
@@ -495,7 +441,7 @@ export function parseArgs(args) {
   // which for append's --remove would drop deletions without a word.
   //
   // `source` collects like these, then collapses back to a string below for
-  // every command but append: compile and create read it as a string
+  // every command but append: compile reads it as a string
   // (`new URL(flags.source)`, `path.resolve(..., flags.source)`), while append
   // takes several. Leaving it out of this set kept only the last --source.
   const repeated = new Set(['include', 'exclude', 'include-url', 'exclude-url', 'pack', 'source',
@@ -527,10 +473,9 @@ export function parseArgs(args) {
     // Boolean flags take no value. A flag missing here silently swallows the
     // NEXT argument as its value: `--allow-drift --out x` set
     // allow-drift="--out" and left --out unset.
-    if (BOOLEAN_FLAGS.has(name) || name === 'no-deploy') {
+    if (BOOLEAN_FLAGS.has(name)) {
       if (inline !== undefined) throw new CliError(`--${name} takes no value`);
-      if (name === 'no-deploy') flags.deploy = false;
-      else flags[name] = true;
+      flags[name] = true;
       continue;
     }
     if (!VALUE_FLAGS.has(name)) throw new CliError(`Unknown flag --${name}\nNext: run pikelet --help for the flags each command takes`);
@@ -553,187 +498,6 @@ export function parseArgs(args) {
   return { flags, positionals };
 }
 
-async function createProject(flags) {
-  const answers = await resolveCreateOptions(flags);
-  const targetDir = path.resolve(process.cwd(), answers.name);
-  const replacing = fssync.existsSync(targetDir);
-  if (replacing) {
-    if (!flags.force) throw new CliError(`Target directory already exists: ${targetDir}\nNext: rerun with --force or choose --name`);
-    // --force replaces the project only after the new one has built, and
-    // never a directory the run itself depends on.
-    const within = (child, parent) => {
-      const rel = path.relative(parent, child);
-      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-    };
-    if (within(process.cwd(), targetDir)) {
-      throw new CliError(`Refusing --force: ${targetDir} is the current directory or contains it\nNext: choose a --name outside it`);
-    }
-    if (!/^https?:\/\//i.test(answers.source)) {
-      const sourceDir = path.resolve(process.cwd(), answers.source);
-      if (within(sourceDir, targetDir)) {
-        throw new CliError(`Refusing --force: the source ${sourceDir} is inside ${targetDir}, which --force would replace\nNext: move the source out or choose another --name`);
-      }
-      if (within(targetDir, sourceDir)) {
-        throw new CliError(`Refusing --force: ${targetDir} is inside the source ${sourceDir}, so the project being replaced would be ingested\nNext: remove ${targetDir} first or choose a --name outside the source`);
-      }
-    }
-  }
-
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pikelet-'));
-  try {
-    const config = makeConfig(answers);
-    await writeProject(tmpDir, config);
-    await stageStudentInputs(tmpDir, answers);
-    await buildAssets(tmpDir, config, { sourceBaseDir: targetDir });
-    await installProject(tmpDir, targetDir, replacing);
-    console.log(`Scaffolded ${targetDir}`);
-    console.log(`Rebuild: cd ${answers.name} && npm run reindex`);
-    if (answers.deploy) await deployProject(targetDir);
-  } catch (error) {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-    throw error;
-  }
-}
-
-// Move the built project into place. The old project (with --force) is set
-// aside first and restored if the move fails, so a failure at any point
-// leaves it intact. The build dir lives in os.tmpdir(), often another
-// filesystem than the target (WSL /tmp vs /mnt/c), where rename is EXDEV.
-async function installProject(builtDir, targetDir, replacing) {
-  const backup = replacing ? `${targetDir}.pikelet-old-${process.pid}` : null;
-  if (backup) await fs.rename(targetDir, backup);
-  try {
-    try {
-      await fs.rename(builtDir, targetDir);
-    } catch (err) {
-      if (err.code !== 'EXDEV') throw err;
-      await fs.cp(builtDir, targetDir, { recursive: true });
-      await fs.rm(builtDir, { recursive: true, force: true }).catch(() => {});
-    }
-  } catch (err) {
-    await fs.rm(targetDir, { recursive: true, force: true }).catch(() => {});
-    if (backup) await fs.rename(backup, targetDir);
-    throw err;
-  }
-  if (backup) await fs.rm(backup, { recursive: true, force: true });
-}
-
-async function resolveCreateOptions(flags) {
-  if (flags.yes && (!flags.name || !flags.source)) {
-    throw new CliError('--yes requires --name and --source');
-  }
-  const rl = flags.yes ? null : readline.createInterface({ input, output });
-  try {
-    const name = flags.name || await rl.question('Project name: ');
-    const source = flags.source || await rl.question('Path / URL: ');
-    const deploy = flags.deploy !== undefined
-      ? !!flags.deploy
-      : flags.yes ? false : /^y/i.test(await rl.question('Deploy to Cloudflare when done? (y/N) '));
-    if (!name || !source) throw new CliError('Project name and source are required');
-    assertSourceFilterFlags(flags, /^https?:\/\//i.test(source));
-    const mode = flags.mode || 'workers-ai';
-    if (!['workers-ai', 'student'].includes(mode)) {
-      throw new CliError(`--mode must be workers-ai or student, got ${mode}`);
-    }
-    if (mode !== 'student' && (flags['student-model'] || flags['student-vectors'] || flags['student-abstention'] || flags.epochs || flags['skip-abstention'])) {
-      throw new CliError('--student-model, --student-vectors, --student-abstention, --epochs and --skip-abstention require --mode student');
-    }
-    if (flags['student-model'] && !flags['student-vectors']) {
-      throw new CliError('--student-model requires --student-vectors so passage indexing uses matching teacher document vectors');
-    }
-    if (flags['student-vectors'] && !flags['student-model']) {
-      throw new CliError('--student-vectors requires --student-model');
-    }
-    return {
-      name,
-      source,
-      deploy,
-      mode,
-      studentModel: flags['student-model'] || null,
-      studentVectors: flags['student-vectors'] || null,
-      studentAbstention: flags['student-abstention'] || null,
-      epochs: flags.epochs ? parsePositiveInt(flags.epochs, '--epochs') : null,
-      skipAbstention: !!flags['skip-abstention'],
-      model: flags.model || 'bge-small-en-v1.5',
-      runtime: flags.runtime || (flags.artifact ? 'artifact' : 'snapshot'),
-      artifact: flags.artifact || null,
-      maxPages: parsePositiveInt(flags['max-pages'] || '500', '--max-pages'),
-      include: flags.include || ['**/*.{md,mdx,html,txt}'],
-      exclude: flags.exclude || ['**/node_modules/**', '**/.git/**', '**/dist/**', '**/build/**'],
-      includeUrl: flags['include-url'] || null,
-      excludeUrl: flags['exclude-url'] || null,
-    };
-  } finally {
-    rl?.close();
-  }
-}
-
-function makeConfig(options) {
-  const student = options.mode === 'student';
-  const model = student ? null : MODEL_MAP[options.model];
-  if (!student && !model) throw new CliError(`Unsupported --model ${options.model}. Supported: ${Object.keys(MODEL_MAP).join(', ')}`);
-  if (!['snapshot', 'artifact'].includes(options.runtime)) {
-    // 'complete' used to be accepted here and silently built a snapshot
-    // project: the generated Worker templates only serve the snapshot and
-    // artifact runtimes.
-    throw new CliError(options.runtime === 'complete'
-      ? 'The scaffold serves snapshot and artifact runtimes. To build a complete .pikelet artifact, run: pikelet compile --source <path|url> --out search.pikelet'
-      : `--runtime must be snapshot or artifact, got ${options.runtime}`);
-  }
-  const isUrl = /^https?:\/\//i.test(options.source);
-  const targetDir = path.resolve(process.cwd(), options.name);
-  const artifactPath = options.artifact
-    ? path.relative(targetDir, path.resolve(process.cwd(), options.artifact)) || '.'
-    : null;
-  return {
-    $schema: CONFIG_SCHEMA_URL,
-    version: 1,
-    name: path.basename(options.name),
-    source: isUrl
-      ? {
-          type: 'url',
-          url: options.source,
-          maxPages: options.maxPages,
-          ...(options.includeUrl ? { includeUrl: options.includeUrl } : {}),
-          ...(options.excludeUrl ? { excludeUrl: options.excludeUrl } : {}),
-        }
-      : { type: 'folder', path: path.relative(path.resolve(process.cwd(), options.name), path.resolve(process.cwd(), options.source)) || '.', include: options.include, exclude: options.exclude },
-    chunking: { ...DEFAULT_CONFIG.chunking },
-    embedding: student
-      ? {
-          mode: 'student',
-          studentModelPath: options.studentModel ? 'student-model.bin' : 'student/student-model.bin',
-          ...(options.studentVectors ? { teacherVectorsPath: 'docs-vectors.f32' } : {}),
-          ...(options.studentModel
-            ? {}
-            : {
-                trainStudent: {
-                  enabled: true,
-                  outDir: 'student',
-                  ...(options.epochs ? { epochs: options.epochs } : {}),
-                  ...(options.skipAbstention ? { skipAbstention: true } : {}),
-                },
-              }),
-          dims: 384,
-          prefixPolicy: { passage: '', query: '' },
-          pooling: 'mean',
-          normalize: true,
-        }
-      : { ...DEFAULT_CONFIG.embedding, buildModel: options.model, dims: model.dims },
-    index: { ...DEFAULT_CONFIG.index },
-    runtime: options.runtime === 'artifact'
-      ? { mode: 'artifact', storage: 'bundled', ...(artifactPath ? { artifactPath } : {}) }
-      : { ...DEFAULT_CONFIG.runtime },
-    validation: { ...DEFAULT_CONFIG.validation },
-  };
-}
-
-// The packaged inline MiniLM encoder inputs. vocab.txt ships in the tarball.
-// The weight blob is npmignored: a repo checkout has it in this directory,
-// and an installed package fetches it, digest-pinned, into the user model
-// cache on first use (resolveInlineEncoderInputs in complete-build.mjs). The
-// install directory may be read-only or purged (npx), so nothing is written
-// there.
 const INLINE_ENCODER_DIR = fileURLToPath(new URL('./inline-encoder/', import.meta.url));
 function defaultInlineWeightsPath() {
   const packaged = path.join(INLINE_ENCODER_DIR, 'encoder-weights.bin');
@@ -756,11 +520,6 @@ export async function compileArtifact(flags, { summary = true } = {}) {
   }
   if (flags.conversations && sourceFilters.length) {
     throw new CliError('--include, --exclude, --include-url, --exclude-url and --max-pages filter --source, not --conversations');
-  }
-  const unsupported = ['mode', 'runtime', 'artifact', 'deploy', 'student-model', 'student-vectors', 'student-abstention', 'epochs', 'skip-abstention', 'model']
-    .filter((name) => flags[name] !== undefined);
-  if (unsupported.length) {
-    throw new CliError(`compile does not take --${unsupported.join(', --')}: it always builds a complete kind-3 .pikelet with the inline transformer encoder`);
   }
   // compile no longer fits a calibration; these name what it used to do.
   if (flags['skip-calibration']) {
@@ -906,34 +665,6 @@ function displayPath(file) {
   return /[\s"'$`\\]/.test(shown) ? JSON.stringify(shown) : shown;
 }
 
-async function rebuildProject(projectDir, flags = {}) {
-  const configPath = path.join(projectDir, 'pikelet.config.json');
-  const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
-  applyRuntimeOverrides(config, projectDir, flags);
-  validateConfig(config);
-  await writeRuntimeModules(projectDir, config);
-  await fs.writeFile(path.join(projectDir, 'wrangler.toml'), wranglerToml(config));
-  await buildAssets(projectDir, config, { verbose: !!flags.verbose });
-  await fs.writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
-  console.log('Rebuilt Pikelet search assets.');
-}
-function applyRuntimeOverrides(config, projectDir, flags) {
-  if (!flags.runtime && !flags.artifact) return;
-  const runtime = flags.runtime || (flags.artifact ? 'artifact' : config.runtime?.mode || 'snapshot');
-  if (!['snapshot', 'artifact'].includes(runtime)) {
-    throw new CliError(runtime === 'complete'
-      ? 'The scaffold serves snapshot and artifact runtimes. To build a complete .pikelet artifact, run: pikelet compile --source <path|url> --out search.pikelet'
-      : `--runtime must be snapshot or artifact, got ${runtime}`);
-  }
-  if (runtime === 'artifact') {
-    const artifactPath = flags.artifact
-      ? path.relative(projectDir, path.resolve(process.cwd(), flags.artifact)) || '.'
-      : config.runtime?.artifactPath;
-    config.runtime = { mode: 'artifact', storage: 'bundled', ...(artifactPath ? { artifactPath } : {}) };
-  } else {
-    config.runtime = { ...DEFAULT_CONFIG.runtime };
-  }
-}
 // --include/--exclude are filesystem globs over a folder source;
 // --include-url/--exclude-url are '*'-wildcard URL-path patterns over a
 // crawl. Passing one family against the other source type used to be
@@ -947,8 +678,5 @@ function assertSourceFilterFlags(flags, isUrl) {
   }
 }
 
-// Re-exported for consumers that import the package internals (the Docusaurus
-// plugin imports these from ../src/cli.mjs).
-export { buildSearchAssets } from './build.mjs';
 export { fetchInlineEncoderWeights } from './complete-build.mjs';
 export { CliError } from './common.mjs';

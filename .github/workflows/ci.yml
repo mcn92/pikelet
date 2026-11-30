@@ -150,22 +150,3 @@ jobs:
       - run: npm test
         working-directory: packages/pikelet-wasm/native
 
-  scaffold-e2e:
-    # pikelet as a user runs it: scaffold (stub embeddings, no
-    # Cloudflare account), install the generated project, start its Worker
-    # with wrangler dev, query /search — for both runtimes. Installs the
-    # in-repo pikelet-wasm tarball into the generated project, and asserts
-    # the generated dependency range equals the scaffolder's own and is
-    # satisfied by the in-repo version. 0.3.0 shipped generated projects
-    # pinned to ^0.2.0 while building format-v3 artifacts, so every
-    # artifact-runtime project failed /search; nothing in CI ran one.
-    name: pikelet generated project (scaffold, wrangler dev, /search)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run test:scaffold

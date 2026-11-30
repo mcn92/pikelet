@@ -2273,7 +2273,7 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('a later append may not change the asserted declaration', /may not change it/.test(changed), changed.slice(0, 200));
 
     // Help is answered before a command runs, per command, and a bare
-    // `pikelet` prints the overview rather than starting the scaffold.
+    // `pikelet` prints the overview.
     console.log('help: an overview, and one page per command');
     const overview = cli([]);
     check('a bare pikelet prints the overview, leading with compile, query and mcp install',
@@ -2285,8 +2285,7 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('compile --help lists the flags compile takes', ['--license', '--golden-queries', '--calibration', '--sentence-windows']
         .every((flag) => cli(['compile', '--help']).includes(flag)));
 
-    // Mistyped commands and flags fail with a message instead of starting the
-    // scaffold's prompts or being ignored.
+    // Mistyped commands and flags fail with a message instead of being ignored.
     console.log('cli: unknown commands, short options, --version, --flag=value');
     const failure = (args) => {
         try { cli(args); return null; } catch (error) { return { status: error.status, stderr: String(error.stderr), stdout: String(error.stdout) }; }
@@ -2300,6 +2299,14 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     const stranger = failure(['frobnicate']);
     check('an unknown command with no near match names no guess',
         stranger && /Unknown command "frobnicate"\n/.test(stranger.stderr), JSON.stringify(stranger).slice(0, 200));
+    const noCommand = failure(['--source', docs]);
+    check('flags with no command fail and print the overview',
+        noCommand && noCommand.status !== 0 && /No command given/.test(noCommand.stderr) && /Commands:/.test(noCommand.stderr),
+        JSON.stringify(noCommand).slice(0, 200));
+    const removed = ['create', 'rebuild'].map((c) => failure([c]));
+    check('create and rebuild are no longer commands',
+        removed.every((r) => r && /Unknown command "(create|rebuild)"/.test(r.stderr)) && !/\n  create |\n  rebuild /.test(overview),
+        JSON.stringify(removed).slice(0, 300));
     const short = failure(['compile', '-o', path.join(tmp, 'never.pikelet'), '--source', docs]);
     check('a single-dash option is refused, not ignored',
         short && /Unknown option -o: pikelet's flags take two dashes/.test(short.stderr) && !fs.existsSync(path.join(tmp, 'never.pikelet')),

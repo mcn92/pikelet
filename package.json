@@ -22,7 +22,6 @@
     "test:worker-web": "node test/test_worker_web_entry.js",
     "test:simd": "node test/simd_parity.js",
     "test:fuzz": "node test/fuzz_import.js",
-    "test:scaffold": "node scripts/test-scaffold-e2e.mjs",
     "pack:dry-run": "node scripts/pack-dry-run.mjs",
     "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run pack:dry-run"
   },
