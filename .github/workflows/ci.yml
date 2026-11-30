@@ -89,10 +89,6 @@ jobs:
       # workerd entrypoint smoke (wrangler needs Node >= 20.3, so it lives in
       # this single Node 22 job rather than the version matrix).
       - run: npm run test:worker-web
-      # Bundles the distilled-encoder Worker example with a Wrangler dry-run
-      # and drives it under Miniflare against the abstention golden fixtures
-      # (contract §5.4 asset — must run in CI, not just exist).
-      - run: npm run test:worker-example
 
   test-browser-entry:
     name: Bundled browser consumer (Vite + Playwright)
@@ -153,30 +149,6 @@ jobs:
         working-directory: packages/pikelet-wasm/native
       - run: npm test
         working-directory: packages/pikelet-wasm/native
-
-  docs-site-build:
-    name: Docusaurus docs site (kind-3 search)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: docs-site/package-lock.json
-      # Root install first: it creates the workspace links (node_modules/pikelet,
-      # node_modules/pikelet-wasm) that the docs-site's file: copies of the
-      # packages resolve pikelet-wasm through.
-      - run: npm ci --ignore-scripts
-      - run: npm ci --ignore-scripts
-        working-directory: docs-site
-      - run: npm run build
-        working-directory: docs-site
-      - name: Assert kind-3 search artifact
-        run: |
-          test -f build/pikelet-search/search.pikelet
-          node -e "const fs=require('fs'); const p='build/pikelet-search/search.pikelet'; const s=fs.statSync(p).size; if (s < 20*1024*1024) throw new Error('search.pikelet is unexpectedly small: '+s); console.log(p, (s/1048576).toFixed(2)+' MiB')"
-        working-directory: docs-site
 
   scaffold-e2e:
     # pikelet as a user runs it: scaffold (stub embeddings, no

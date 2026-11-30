@@ -554,7 +554,7 @@ If you already have parquet, numpy, or another upstream format, convert it into 
 ### Reference Worker example
 
 This example predates the `.pikelet` artifact and lives under
-`examples/legacy/`; a pack mounted over HTTP Range needs no Worker at all. It
+`archive/v0/examples/legacy/`; a pack mounted over HTTP Range needs no Worker at all. It
 is still the reference for exposing the raw engine over HTTP, and the
 `/export`/`/import` contract below is still current, so it is documented here
 rather than removed.
@@ -572,7 +572,7 @@ When you run or deploy this example, it runs in your own Cloudflare environment:
 #### Run the Worker locally
 
 ```bash
-cd examples/legacy/reference-worker
+cd archive/v0/examples/legacy/reference-worker
 npx wrangler dev --port 8787 --var ALLOW_INSECURE_ADMIN:1
 ```
 
@@ -581,7 +581,7 @@ npx wrangler dev --port 8787 --var ALLOW_INSECURE_ADMIN:1
 #### Deploy the Worker to your own Cloudflare account
 
 ```bash
-cd examples/legacy/reference-worker
+cd archive/v0/examples/legacy/reference-worker
 wrangler r2 bucket create pikelet-indexes
 wrangler deploy
 ```
@@ -634,7 +634,7 @@ Do not assume that a Node.js `index.export()` snapshot is interchangeable with t
 node test/test_worker_features.js
 ```
 
-Starts a local `wrangler dev` instance against `examples/legacy/reference-worker` and runs a synthetic 1536D Worker/API integration test against it.
+Starts a local `wrangler dev` instance against `archive/v0/examples/legacy/reference-worker` and runs a synthetic 1536D Worker/API integration test against it.
 
 ### Sizing and tuning
 
@@ -694,5 +694,5 @@ The Worker `/import` route expects the Worker export format, not a raw local pac
 - [README.md](README.md) for what a `.pikelet` is and the engine API surface
 - [packages/pikelet/README.md](packages/pikelet/README.md) for the full CLI reference: `compile`, `mcp`, `append`, `compact`, `rebase`, `journal`, `create`, `doctor`
 - [spec/COMPLETE_PROFILE.md](spec/COMPLETE_PROFILE.md) for the artifact format, and [LAYERED_PROFILE.md](LAYERED_PROFILE.md) for layers and chains
-- [examples/legacy/reference-worker/README.md](examples/legacy/reference-worker/README.md) for the reference Worker deployment model
+- [examples/legacy/reference-worker/README.md](archive/v0/examples/legacy/reference-worker/README.md) for the reference Worker deployment model
 - [docs/architecture.md](docs/architecture.md) for the system design document
