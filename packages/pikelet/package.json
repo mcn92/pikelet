@@ -13,8 +13,6 @@
   "files": [
     "bin",
     "src",
-    "tools",
-    "schemas",
     "README.md",
     "NOTICE"
   ],

@@ -34,7 +34,7 @@ const config = JSON.parse(readFileSync(path.join(__dirname, 'config.json'), 'utf
 
 // --vectors <name> selects which encoder's vectors to score (default
 // "pikelet", the inline MiniLM). "workersai" scores the vectors
-// encode-workers-ai.mjs writes, so the CLI's default embedding.mode gets a
+// encode-workers-ai.mjs writes (BGE-small through the CLI's kernel) gets a
 // row on this ladder; the run is written to run-<cfg>-<name>.json so it
 // never overwrites the MiniLM baseline.
 const variantArg = process.argv.indexOf('--vectors');

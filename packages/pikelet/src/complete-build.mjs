@@ -4,7 +4,7 @@
 import fs from 'node:fs/promises';
 import fssync from 'node:fs';
 import path from 'node:path';
-import { sha256, loadCompleteModules, CliError, packBuildTimestamp, loadArtifactContract } from './common.mjs';
+import { sha256, loadCompleteModules, CliError, packBuildTimestamp, loadArtifactContract, modelCacheDir } from './common.mjs';
 import { publicChunk, ingestDeclaration, SENTENCE_WINDOWS_KIND } from './ingest.mjs';
 import { pickGoldenQueries, GOLDEN_K } from './goldens.mjs';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
@@ -140,9 +140,8 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
     ...(rowMapBytes ? [{ kind: 'rowmap', bytes: Buffer.from(rowMapBytes) }] : []),
   ], target);
   // A pack carries a calibration only when one is supplied prebuilt
-  // (encoder.calibrationPath: compile --calibration, the Docusaurus
-  // plugin's completeProfile.calibration); compile fits none, and the
-  // reader reports such a pack "unscored".
+  // (encoder.calibrationPath: compile --calibration); compile fits none,
+  // and the reader reports such a pack "unscored".
   const calibrationBytes = encoder.calibrationPath
     ? await fs.readFile(path.resolve(projectDir, encoder.calibrationPath))
     : unscored;
@@ -151,9 +150,7 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
   // then embedded by reassembling it; the evaluation segment feeds no
   // retrieval, so they stay true of the final bytes. The query encoder comes
   // from loadInlineEncoderKernel (the web glue), as for the build's own
-  // embedder: under the Docusaurus plugin this module runs through jiti's
-  // CJS transform, where the reader's default node glue fails with
-  // "require is not a function".
+  // embedder.
   const pack = await openPikeletFile(outPath, { createEncoder: await loadInlineEncoderKernel() });
   let picked;
   try {
@@ -214,9 +211,8 @@ const INLINE_WEIGHTS_URL = 'https://github.com/mcn92/pikelet/releases/download/i
 const INLINE_WEIGHTS_SHA256 = '3b14685a73bd7f30477be8dad89902b6e4bb55e49ec325c9e071c462cf89089b';
 const INLINE_WEIGHTS_PIN = { url: INLINE_WEIGHTS_URL, sha256: INLINE_WEIGHTS_SHA256, urlEnv: 'PIKELET_ENCODER_WEIGHTS_URL' };
 
-// Fetches a digest-pinned weight blob to weightsPath. The default pin is the
-// packaged MiniLM blob; create's build-time BGE encoder passes its own
-// (MODEL_MAP in common.mjs). The bytes land under a temporary name and are
+// Fetches a digest-pinned weight blob to weightsPath (by default the
+// packaged MiniLM blob). The bytes land under a temporary name and are
 // renamed into place, so an interrupted or concurrent download never leaves
 // a partial blob at weightsPath.
 async function fetchInlineEncoderWeights(weightsPath, pin = INLINE_WEIGHTS_PIN) {
@@ -238,6 +234,51 @@ async function fetchInlineEncoderWeights(weightsPath, pin = INLINE_WEIGHTS_PIN) 
   const partial = `${weightsPath}.${process.pid}.partial`;
   await fs.writeFile(partial, body);
   await fs.rename(partial, weightsPath);
+}
+
+// Encoders other than the packaged MiniLM that have a pinned u8 weight blob:
+// the kernel layout their blob fills, their licence and query prefix, and
+// where the blob is downloaded from (into modelCacheDir(), checked against
+// its digest on every use). BGE-small's blob is
+// examples/one-file-search/encoder-spike/export_encoder_blob.py --model
+// BAAI/bge-small-en-v1.5 --bits 8 at hfRevision, which reproduces the pinned
+// bytes; its vocabulary is the packaged bert-base-uncased WordPiece table.
+const PINNED_ENCODERS = Object.freeze({
+  'BAAI/bge-small-en-v1.5': Object.freeze({
+    model: 'BAAI/bge-small-en-v1.5',
+    hfRevision: '5c38ec7c405ec4b44b94cc5a9bb96e735b38267a',
+    license: 'mit',
+    dims: 384,
+    maxTokens: 512,
+    layout: Object.freeze({ V: 30522, P: 512, T: 2, D: 384, F: 1536, L: 12, B: 64, H: 12 }),
+    // BGE v1.5's retrieval instruction: applied to queries, not passages.
+    queryPrefix: 'Represent this sentence for searching relevant passages: ',
+    weights: Object.freeze({
+      file: 'bge-small-en-v1.5-u8.bin',
+      url: 'https://github.com/mcn92/pikelet/releases/download/build-encoder-bge-v1/bge-small-en-v1.5-u8.bin',
+      sha256: '3be1ede506f1826717a76593e6d614a15e15de8caa34fa209ab0089f0d613385',
+      urlEnv: 'PIKELET_BGE_WEIGHTS_URL',
+    }),
+  }),
+});
+
+// The cached blob for a PINNED_ENCODERS entry, downloaded when it is missing
+// and downloaded again when it fails its digest (a few hundred milliseconds
+// to check for 36 MiB), so a truncated or altered cache entry is replaced
+// rather than embedded with. Returns the blob's path.
+async function resolvePinnedEncoderWeights(model, log = () => {}) {
+  const entry = PINNED_ENCODERS[model];
+  if (!entry) throw new CliError(`No pinned weights for encoder ${model}`, 1);
+  const { weights } = entry;
+  const weightsPath = path.join(modelCacheDir(), weights.file);
+  let cached = null;
+  try { cached = await fs.readFile(weightsPath); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (cached && sha256(cached).toString('hex') === weights.sha256) return weightsPath;
+  log(cached
+    ? `Cached ${weights.file} fails its pinned digest; downloading it again`
+    : `Downloading ${model} encoder weights (${weights.file}) to ${path.dirname(weightsPath)}`);
+  await fetchInlineEncoderWeights(weightsPath, weights);
+  return weightsPath;
 }
 
 async function resolveInlineEncoderInputs(config, projectDir) {
@@ -272,4 +313,6 @@ export {
   INLINE_WEIGHTS_SHA256,
   fetchInlineEncoderWeights,
   resolveInlineEncoderInputs,
+  PINNED_ENCODERS,
+  resolvePinnedEncoderWeights,
 };

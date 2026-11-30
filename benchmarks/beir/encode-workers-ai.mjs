@@ -1,36 +1,22 @@
 #!/usr/bin/env node
-// Encode a BEIR dataset's corpus + test queries the way `embedding.mode:
-// "workers-ai"` does — BGE-small-en-v1.5 through the CLI's own build-time
-// encoder — so the CLI's DEFAULT mode gets a relevance number on the same
-// ladder as the inline MiniLM (B-F) and Arctic-XS (G-H) rows.
+// Encode a BEIR dataset's corpus + test queries with BGE-small-en-v1.5
+// through the CLI's own inline-transformer kernel and the pinned u8 blob
+// (PINNED_ENCODERS in packages/pikelet/src/complete-build.mjs): config I on
+// the ladder, next to the inline MiniLM (B-F) and Arctic-XS (G-H) rows.
 //
-// Why this is a separate script rather than a flag on encode-pikelet.mjs:
-// workers-ai is a SPLIT-ENCODER mode. The corpus is embedded locally at
-// build time with the inline-transformer kernel running the pinned u8 export
-// of BAAI/bge-small-en-v1.5 (MODEL_MAP's weights), while queries are
-// embedded at request time by Cloudflare's AI binding
-// (@cf/baai/bge-small-en-v1.5, the workersAiModel). Both halves are the same
-// upstream BGE-small-en-v1.5, which is the premise the whole mode rests on
-// and what `assertEncoderManifest` pins by name.
+// The file and output names keep "workers-ai" because this config began as
+// the scaffold's workers-ai mode, which embedded passages locally with this
+// blob and queries with Cloudflare's hosted copy of the same model. That mode
+// is gone; the vectors here are the kernel's for both halves, and existing
+// runs (--vectors workersai) stay comparable. Before 0.12.0 this script
+// encoded with transformers.js's ONNX export; kernel passage vectors scored
+// against live Workers AI query vectors gave SciFact nDCG@10 0.6991, against
+// 0.6992 before (0.12.0 CHANGELOG).
 //
-// WHAT THIS MEASURES, AND WHAT IT DOES NOT. This encodes BOTH halves
-// locally with the kernel, through embed.mjs's own embedChunks, so the
-// corpus vectors are the ones a real build produces. It does NOT exercise a
-// real `env.AI.run` call, so it cannot detect drift between Cloudflare's
-// hosted copy and the local u8 export — spec risk R1, which
-// `assertEncoderManifest` guards by NAME, not by value. Do not read these
-// rows as validating the Cloudflare call path. (Before 0.12.0 this script
-// encoded with transformers.js's ONNX export. The 0.12.0 CHANGELOG entry
-// records the switch: kernel passage vectors scored against live Workers AI
-// query vectors give SciFact nDCG@10 0.6991, against 0.6992 before.)
-//
-// The prefix policy is the contract: BGE v1.5 retrieval depends on an
-// asymmetric query-side instruction prefix and raw passages.
-// DEFAULT_CONFIG.embedding.prefixPolicy in the CLI is
-// { passage: '', query: DEFAULT_PREFIX } and encoder.workers-ai.js applies
-// manifest.prefixPolicy.query before calling the AI binding, so this script
-// applies exactly the same split. --no-prefix ablates it, the same way
-// ablate-query-prefix.mjs does for Arctic-XS.
+// BGE v1.5 retrieval depends on an asymmetric query-side instruction prefix
+// and raw passages, so queries get the registry's queryPrefix and passages
+// none. --no-prefix ablates it, the same way ablate-query-prefix.mjs does
+// for Arctic-XS.
 //
 // Usage: node benchmarks/beir/encode-workers-ai.mjs <dataset> [--no-prefix]
 // Reads:  work/<dataset>/records.jsonl, cache/<dataset>/queries.jsonl,
@@ -45,8 +31,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import os from 'node:os';
-import { DEFAULT_PREFIX, MODEL_MAP } from '../../packages/pikelet/src/common.mjs';
-import { embedChunks } from '../../packages/pikelet/src/embed.mjs';
+import { PINNED_ENCODERS, resolvePinnedEncoderWeights } from '../../packages/pikelet/src/complete-build.mjs';
+import { embedChunksWithInlineTransformer } from '../../packages/pikelet/src/embed.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -57,15 +43,14 @@ if (!dataset || dataset.startsWith('--')) {
   process.exit(1);
 }
 
-// The build model workers-ai mode actually uses, read from the CLI's own
-// MODEL_MAP rather than hardcoded, so this tracks the allowlist.
-const BUILD_MODEL = 'bge-small-en-v1.5';
-const model = MODEL_MAP[BUILD_MODEL];
+const BUILD_MODEL = 'BAAI/bge-small-en-v1.5';
+const model = PINNED_ENCODERS[BUILD_MODEL];
 if (!model) {
-  console.error(`MODEL_MAP has no ${BUILD_MODEL}; the CLI's allowlist changed — update this script.`);
+  console.error(`PINNED_ENCODERS has no ${BUILD_MODEL}; the CLI's registry changed — update this script.`);
   process.exit(1);
 }
 const DIM = model.dims;
+const VOCAB = path.join(__dirname, '..', '..', 'packages', 'pikelet', 'src', 'inline-encoder', 'vocab.txt');
 
 const workDir = path.join(__dirname, 'work', dataset);
 const cacheDir = path.join(__dirname, 'cache', dataset);
@@ -101,25 +86,28 @@ const queries = await readJsonl(path.join(cacheDir, 'queries.jsonl'));
 const testIds = testQueryIds();
 const testQueries = queries.filter((q) => testIds.has(q._id));
 
-// embed.mjs pools/normalizes from embeddingConfig; DEFAULT_CONFIG.embedding
-// sets mean + normalize true for this mode. The prefixes are applied below,
-// so the declaration's own prefixPolicy stays empty.
+// embed.mjs pools/normalizes from the embedding config: mean + normalize.
+// The prefixes are applied below, so the declaration's own prefixPolicy
+// stays empty.
 const POOLING = 'mean';
 const NORMALIZE = true;
+const weightsPath = await resolvePinnedEncoderWeights(BUILD_MODEL, (line) => console.error(line));
 const embedConfig = {
   embedding: {
-    mode: 'workers-ai',
-    buildModel: BUILD_MODEL,
+    mode: 'inline-transformer',
     dims: DIM,
     pooling: POOLING,
     normalize: NORMALIZE,
     prefixPolicy: { passage: '', query: '' },
   },
+  runtime: {
+    inlineEncoder: { model: model.model, license: model.license, maxTokens: model.maxTokens, layout: model.layout, vocabPath: VOCAB, weightsPath },
+  },
 };
 
 async function embedTexts(texts, label) {
   const t0 = performance.now();
-  const vectors = await embedChunks(texts.map((text) => ({ text })), embedConfig, (line) => console.error(`${label}: ${line}`), workDir);
+  const vectors = await embedChunksWithInlineTransformer(texts.map((text) => ({ text })), embedConfig, (line) => console.error(`${label}: ${line}`), workDir);
   if (vectors.length !== texts.length) {
     throw new Error(`${label}: expected ${texts.length} vectors, got ${vectors.length}`);
   }
@@ -133,7 +121,7 @@ async function embedTexts(texts, label) {
 
 // Passages raw, queries prefixed — the asymmetry is the contract.
 const passagePrefix = '';
-const queryPrefix = noPrefix ? '' : DEFAULT_PREFIX;
+const queryPrefix = noPrefix ? '' : model.queryPrefix;
 
 console.error(`encoding ${records.length} corpus records (passage prefix ${passagePrefix ? 'ENABLED' : 'none'})...`);
 const corpus = await embedTexts(records.map((r) => `${passagePrefix}${r.text}`), 'corpus');
@@ -147,13 +135,12 @@ writeFileSync(path.join(workDir, `vectors-queries-workersai${suffix}.f32`), Buff
 writeFileSync(path.join(workDir, `vectors-queries-workersai${suffix}.ids.json`), JSON.stringify({ ids: testQueries.map((t) => t._id), dim: DIM, count: testQueries.length }));
 writeFileSync(path.join(workDir, `encode-workers-ai${suffix}.json`), JSON.stringify({
   dataset,
-  mode: 'workers-ai',
+  mode: 'inline-transformer',
   build_model: BUILD_MODEL,
-  hf_model: model.hfModel,          // the upstream model behind the local weights
-  build_weights: model.weights.file, // what encoded these vectors, locally (u8 kernel)
+  hf_model: model.model,
+  hf_revision: model.hfRevision,
+  build_weights: model.weights.file, // what encoded these vectors (u8 kernel)
   build_weights_sha256: model.weights.sha256,
-  workers_ai_model: model.workersAiModel, // what would encode queries in production
-  measures_cloudflare_call: false,  // see the header note: model only, not the AI binding
   pooling: POOLING,
   normalize: NORMALIZE,
   passage_prefix: passagePrefix,

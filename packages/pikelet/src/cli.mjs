@@ -7,7 +7,7 @@ import fssync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG_SCHEMA_URL, DEFAULT_CONFIG, CliError, modelCacheDir, parsePositiveInt } from './common.mjs';
+import { DEFAULT_CONFIG, CliError, modelCacheDir, parsePositiveInt } from './common.mjs';
 import { buildAssets } from './build.mjs';
 import { gitRepoName } from './git-source.mjs';
 
@@ -564,7 +564,6 @@ export async function compileArtifact(flags, { summary = true } = {}) {
       : isUrl ? new URL(flags.source).hostname
       : singleFile ? path.basename(sourcePath).replace(/\.[^.]+$/, '') : path.basename(sourcePath));
   const config = {
-    $schema: CONFIG_SCHEMA_URL,
     version: 1,
     name,
     // Recorded in the artifact manifest (corpus.provenance.license) and
@@ -637,8 +636,7 @@ export async function compileArtifact(flags, { summary = true } = {}) {
   };
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pikelet-compile-'));
   try {
-    await buildAssets(tmpDir, config, { skipBundleSizeCheck: true, verbose: !!flags.verbose });
-    const manifest = JSON.parse(await fs.readFile(path.join(tmpDir, 'assets', 'manifest.json'), 'utf8'));
+    const manifest = await buildAssets(tmpDir, config, { verbose: !!flags.verbose });
     await fs.mkdir(path.dirname(outPath), { recursive: true });
     // copyFile, not rename: os.tmpdir() and the output may be different mounts.
     await fs.copyFile(path.join(tmpDir, 'assets', config.runtime.fileName), outPath);

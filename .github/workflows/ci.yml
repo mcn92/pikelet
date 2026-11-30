@@ -38,8 +38,8 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-      # test/build_encoder.mjs downloads create's 36 MiB build-time encoder
-      # blob once (pinned in packages/pikelet/src/common.mjs MODEL_MAP).
+      # test/build_encoder.mjs downloads the 36 MiB BGE-small encoder blob
+      # once (pinned in packages/pikelet/src/complete-build.mjs PINNED_ENCODERS).
       - uses: actions/cache@v4
         with:
           path: ~/.cache/pikelet/models
@@ -73,8 +73,8 @@ jobs:
           # artifacts (~/emsdk on the release machine).
           version: 5.0.0
           actions-cache-folder: emsdk-cache
-      # test/build_encoder.mjs downloads create's 36 MiB build-time encoder
-      # blob once (pinned in packages/pikelet/src/common.mjs MODEL_MAP).
+      # test/build_encoder.mjs downloads the 36 MiB BGE-small encoder blob
+      # once (pinned in packages/pikelet/src/complete-build.mjs PINNED_ENCODERS).
       - uses: actions/cache@v4
         with:
           path: ~/.cache/pikelet/models

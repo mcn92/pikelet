@@ -254,54 +254,13 @@ async function readChainMemberShellBytes(filePath, kind) {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PACKAGE_ROOT = path.resolve(__dirname, '..');
-const STUDENT_TRAINER = path.join(PACKAGE_ROOT, 'tools', 'train_student.py');
 const OWN_PACKAGE = JSON.parse(fssync.readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8'));
 const CLI_VERSION = OWN_PACKAGE.version;
-// The generated project must run its artifacts on a pikelet-wasm at least as
-// new as the one that built them (range artifact format revisions are not
-// readable by older readers), so it inherits this package's own range rather
-// than carrying a second hardcoded one that drifts.
-const PIKELET_WASM_RANGE = OWN_PACKAGE.dependencies['pikelet-wasm'];
-const DEFAULT_PREFIX = 'Represent this sentence for searching relevant passages: ';
-const CONFIG_SCHEMA_URL = 'https://raw.githubusercontent.com/mcn92/pikelet/main/packages/pikelet/schemas/v1/pikelet.config.schema.json';
+// Build defaults compile and append share: chunking and the HNSW index.
 const DEFAULT_CONFIG = Object.freeze({
   chunking: { targetTokens: 256, overlapPercent: 15 },
-  embedding: {
-    mode: 'workers-ai',
-    buildModel: 'bge-small-en-v1.5',
-    dims: 384,
-    prefixPolicy: { passage: '', query: DEFAULT_PREFIX },
-    pooling: 'mean',
-    normalize: true,
-  },
   index: { metric: 'cosine', quantized: true, M: 16, efConstruction: 200, efSearch: 120 },
-  runtime: { mode: 'snapshot', storage: 'bundled' },
   validation: { minRecallAt10: 0.98 },
-});
-const RANGE_ARTIFACT_MAGIC = 0x31415250;
-// workers-ai builds embed passages locally with the inline-transformer kernel
-// running a u8 export of the same model Workers AI serves for queries
-// (examples/one-file-search/encoder-spike/export_encoder_blob.py --model
-// BAAI/bge-small-en-v1.5 --bits 8 at hfRevision, which reproduces the pinned
-// bytes). Its vocabulary is the packaged bert-base-uncased WordPiece table.
-// Measured on BEIR scifact against live Workers AI query vectors: nDCG@10
-// 0.6991, against 0.6992 for the @xenova/transformers path it replaced.
-const MODEL_MAP = Object.freeze({
-  'bge-small-en-v1.5': {
-    dims: 384,
-    workersAiModel: '@cf/baai/bge-small-en-v1.5',
-    hfModel: 'BAAI/bge-small-en-v1.5',
-    hfRevision: '5c38ec7c405ec4b44b94cc5a9bb96e735b38267a',
-    license: 'mit',
-    maxInputTokens: 512,
-    layout: { V: 30522, P: 512, T: 2, D: 384, F: 1536, L: 12, B: 64, H: 12 },
-    weights: {
-      file: 'bge-small-en-v1.5-u8.bin',
-      url: 'https://github.com/mcn92/pikelet/releases/download/build-encoder-bge-v1/bge-small-en-v1.5-u8.bin',
-      sha256: '3be1ede506f1826717a76593e6d614a15e15de8caa34fa209ab0089f0d613385',
-      urlEnv: 'PIKELET_BGE_WEIGHTS_URL',
-    },
-  },
 });
 class CliError extends Error {
   constructor(message, exitCode = 1) {
@@ -309,10 +268,9 @@ class CliError extends Error {
     this.exitCode = exitCode;
   }
 }
-// The time stamped into a scaffolded project's manifest. SOURCE_DATE_EPOCH
-// (reproducible-builds.org: integer seconds since the epoch) pins it,
-// making the build byte-for-byte reproducible; unset, it is the current
-// time. A .pikelet goes through packBuildTimestamp below instead.
+// SOURCE_DATE_EPOCH (reproducible-builds.org: integer seconds since the
+// epoch) as an ISO time; unset, the current time. Packs go through
+// packBuildTimestamp below.
 function buildTimestamp() {
   const raw = process.env.SOURCE_DATE_EPOCH;
   if (raw === undefined || raw === '') return new Date().toISOString();
@@ -356,15 +314,9 @@ export {
   __filename,
   __dirname,
   PACKAGE_ROOT,
-  STUDENT_TRAINER,
   OWN_PACKAGE,
   CLI_VERSION,
-  PIKELET_WASM_RANGE,
-  DEFAULT_PREFIX,
-  CONFIG_SCHEMA_URL,
   DEFAULT_CONFIG,
-  RANGE_ARTIFACT_MAGIC,
-  MODEL_MAP,
   CliError,
   buildTimestamp,
   packBuildTimestamp,
