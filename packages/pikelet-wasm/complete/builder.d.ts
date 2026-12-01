@@ -32,7 +32,6 @@ export declare function canonicalJson(value: unknown): string;
 export declare const align16: (n: number) => number;
 
 /** Manifest profile strings and the header formatVersion each one implies. */
-export declare const PROFILE_V1: 'pikelet-complete-v1';
 export declare const PROFILE_V2: 'pikelet-complete-v2';
 export declare const FORMAT_VERSIONS: Record<string, number>;
 /** Corpus layout name for format 2 (per-record digests behind a page table). */
@@ -40,8 +39,6 @@ export declare const CORPUS_LAYOUT_V2: 'records-v2';
 export declare const DEFAULT_CORPUS_PAGE_RECORDS: number;
 
 export declare function buildQueryInterpSegment(kind: number, encoderBytes: Buffer | Uint8Array, calibrationBytes: Buffer | Uint8Array): Buffer;
-/** Corpus layout v1 (format 1): count + offsets + records, whole-segment integrity only. */
-export declare function buildCorpusSegmentFromBuffers(records: Array<Buffer | Uint8Array>): Buffer;
 /**
  * Corpus layout v2 (format 2): count, pageRecords, offsets, a page table of
  * SHA-256s over runs of record digests, one SHA-256 per record, then the
@@ -64,9 +61,9 @@ export declare function buildInlineTransformerEncoderSegment(input: {
   weightBytes: Buffer | Uint8Array;
 }): Buffer;
 /**
- * Writes the container. manifestFields.profile selects the header format
- * version (PROFILE_V1 -> 1 with a v1 corpus, PROFILE_V2 -> 2 with a
- * buildCorpusSegment() corpus); mismatches throw. Segments with a kind this
+ * Writes the container (header format version 2). manifestFields.profile is
+ * PROFILE_V2 with a buildCorpusSegment() corpus, or a layer profile;
+ * mismatches throw. Segments with a kind this
  * spec does not name must carry an explicit kindNumber (readers skip them).
  */
 export declare function assemblePikeletFile(

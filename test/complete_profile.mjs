@@ -8,12 +8,13 @@
 //      per-record and page-table tamper detection, structural rejection of
 //      hostile headers/tables, read budgets, truncation, unknown/duplicate
 //      segments, format-version bounds;
-//   B. the same corpus as a format-1 file: still opens, reports the
-//      transitional whole-segment integrity, and a record tamper is NOT
-//      detected there (the documented v1 stance);
-//   C. kind-1 (student-inline) artifact compiled from examples/03's committed
-//      assets: the 10 abstention goldens reproduce their labels, hydration
-//      round-trips the source corpus, and the compile is byte-deterministic.
+//   B. files from before 0.17 (format 1, a Pancake-era profile, the kind-1
+//      student encoder, a format-1 embedded sketch) are refused with a
+//      message saying to recompile;
+//   C. a real docs index from the encoder-conformance assets, host-encoded
+//      (kind 2) by the fixture's student model: hydration round-trips the
+//      source corpus, the compile is byte-deterministic, and the blob caches
+//      behave.
 //
 // Kind 3 (inline transformer) needs the 24 MiB weight blob and is covered by
 // examples/one-file-search/test-inline.mjs, not here.
@@ -24,12 +25,15 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
-    buildCorpusSegment, buildCorpusSegmentFromBuffers, buildQueryInterpSegment,
-    assemblePikeletFile, buildLexicalSegment, PROFILE_V1, PROFILE_V2, sha256, canonicalJson,
+    buildCorpusSegment, buildQueryInterpSegment,
+    assemblePikeletFile, buildLexicalSegment, PROFILE_V2, sha256, canonicalJson,
 } from 'pikelet-wasm/complete/builder';
 import { openPikeletFile, verifyHostEncoder, fuseCandidates, FUSION_DEFAULTS } from 'pikelet-wasm/complete';
 import { openLexicalIndex } from '../packages/pikelet-wasm/complete/lexical.mjs';
 import { groundQuery, groundingWords } from '../packages/pikelet-wasm/complete/grounding.mjs';
+// The encoder-conformance fixture's student model, used as a deterministic
+// host encoder (kind 2) for the docs-corpus pack in section C.
+import { loadStudentModel, embedTextWithStudent } from './fixtures/encoder-conformance/student-embedder.mjs';
 
 const require = createRequire(import.meta.url);
 const Pikelet = require('pikelet-wasm');
@@ -143,8 +147,7 @@ const CALIBRATION = Buffer.from(JSON.stringify({ kind: 'retrieval-signals-v1', a
 const EVALUATION = Buffer.from(JSON.stringify({ goldenQueries: [{ text: 'rec 17', expectedTopId: 17 }] }), 'utf8');
 
 function buildSynthetic({ profile = PROFILE_V2, declaration = kind2Declaration(), manifestPatch = null, extraSegments = [], name = 'synthetic' } = {}) {
-    const corpus = profile === PROFILE_V2 ? buildCorpusSegment(RECORDS, { pageRecords: PAGE_RECORDS })
-        : { bytes: buildCorpusSegmentFromBuffers(RECORDS), corpus: { records: COUNT } };
+    const corpus = buildCorpusSegment(RECORDS, { pageRecords: PAGE_RECORDS });
     const segments = [
         { kind: 'index', bytes: SKETCH },
         { kind: 'corpus', bytes: corpus.bytes },
@@ -367,7 +370,7 @@ const A = buildSynthetic();
     const magic = Buffer.from(A.bytes); magic[0] ^= 0x01;
     await rejects('bad magic is rejected', () => openPikeletFile(memorySource(magic), { encodeQuery: hostEncode }), /bad magic/);
     const v1Header = Buffer.from(A.bytes); v1Header.writeUInt32LE(1, 4);
-    await rejects('a format-1 header over a v2 manifest is rejected', () => openPikeletFile(memorySource(v1Header), { encodeQuery: hostEncode }), /unsupported profile/);
+    await rejects('a format-1 header over a v2 manifest is rejected', () => openPikeletFile(memorySource(v1Header), { encodeQuery: hostEncode }), /unsupported \.pikelet format version 1/);
     const bigManifest = Buffer.from(A.bytes); bigManifest.writeUInt32LE(17 * 1024 * 1024, 8);
     await rejects('an implausible manifest length is rejected before reading', () => openPikeletFile(memorySource(bigManifest), { encodeQuery: hostEncode }), /implausible/);
     const manySegs = Buffer.from(A.bytes); manySegs.writeUInt32LE(65, 12);
@@ -599,14 +602,6 @@ const A = buildSynthetic();
         await rejects('format 2: a host serving the genuine header to only one read cannot slip a forged header past the commitment',
             () => openPikeletFile(inconsistent, { encodeQuery: hostEncode }), /index header failed hash verification/);
     }
-    // Format 1 has no header commitment; the metric cross-check against the
-    // identity-verified manifest is the binding there.
-    const v1 = buildSynthetic({ profile: PROFILE_V1, name: 'v1metric' });
-    const v1layout = layoutOf(v1.bytes);
-    const v1flip = Buffer.from(v1.bytes);
-    v1flip.writeUInt32LE(0, v1layout.segments.index.offset + 12);
-    await rejects('format 1: a flipped index metric fails the manifest cross-check',
-        () => openPikeletFile(memorySource(v1flip), { encodeQuery: hostEncode }), /index metric l2 != manifest metric cosine/);
 }
 
 // Lazy vector rows: with a format-2 embedded sketch (the default build),
@@ -813,41 +808,78 @@ const A = buildSynthetic();
 }
 
 // ---------------------------------------------------------------------------
-// B. format 1 compatibility (whole-segment integrity only)
+// B. files from before 0.17 are refused with a recompile message
 // ---------------------------------------------------------------------------
-console.log('\nB. format-1 file (pikelet-complete-v1) compatibility');
+console.log('\nB. pre-0.17 files are refused');
 {
-    const B = buildSynthetic({ profile: PROFILE_V1, name: 'v1' });
-    const view = new DataView(B.bytes.buffer, B.bytes.byteOffset, B.bytes.byteLength);
-    check('builder writes header formatVersion 1 for the v1 profile', view.getUint32(4, true) === 1);
-    const search = await openPikeletFile(memorySource(B.bytes), { encodeQuery: hostEncode });
-    const info = search.info();
-    check('opens: format 1 / pikelet-complete-v1', info.formatVersion === 1 && info.profile === PROFILE_V1);
-    check('reports the transitional whole-segment integrity', info.corpusIntegrity === 'segment-sha256');
-    check('queries and hydrates', (await search.query('rec 17', { k: 1 })).results[0].title === 'rec 17');
-    await search.close();
-    // The documented v1 limitation: a record tamper is not detectable on
-    // the lazy read. Stated, not hidden.
-    const { segments } = layoutOf(B.bytes);
-    const offsetsAt = segments.corpus.offset + 4;
-    const r17 = segments.corpus.offset + Number(view.getBigUint64(offsetsAt + 8 * 17, true));
-    const tampered = Buffer.from(B.bytes);
-    const textAt = tampered.indexOf('carries', r17) + 1;
-    tampered[textAt] ^= 0x01;
-    const t = await openPikeletFile(memorySource(tampered), { encodeQuery: hostEncode });
-    const rec = await t.record(17);
-    check('format 1: a record tamper is NOT detected on hydration (transitional stance, spec 6)', rec.text.includes('c`rries'));
-    await t.close();
-    await rejects('a v2 manifest under a format-1 header is rejected', () => {
-        const bad = buildSynthetic({ profile: PROFILE_V1, name: 'v1bad', manifestPatch: (m) => { m.corpus.layout = 'records-v2'; } });
-        return openPikeletFile(memorySource(bad.bytes));
-    }, /carries corpus layout v1|records-v2/);
+    // Format 1: the header version says so before the manifest is read.
+    const v1 = Buffer.from(A.bytes);
+    v1.writeUInt32LE(1, 4);
+    await rejects('a format-1 header is refused, and told to recompile',
+        () => openPikeletFile(memorySource(v1), { encodeQuery: hostEncode }), /format version 1: .*before 0\.17; recompile/);
+    // Pancake-era profile string under a valid header and identity: the two
+    // strings have the same length, so the swap keeps every offset, and the
+    // identity is recomputed over the new manifest bytes.
+    const pancake = Buffer.from(A.bytes);
+    const { manifestBytes } = layoutOf(pancake);
+    const at = pancake.indexOf('pikelet-complete-v2', 64);
+    pancake.write('pancake-complete-v2', at, 'utf8');
+    sha256(pancake.subarray(64, 64 + manifestBytes)).copy(pancake, 24);
+    await rejects('a pancake-complete-v2 profile is refused, and told to recompile',
+        () => openPikeletFile(memorySource(pancake), { encodeQuery: hostEncode }), /unsupported profile pancake-complete-v2.*recompile/);
+    // Kind 1 (student-inline-v1) query interpretation.
+    const student = (() => {
+        const corpus = buildCorpusSegment(RECORDS, { pageRecords: PAGE_RECORDS });
+        return assemblePikeletFile({
+            profile: PROFILE_V2,
+            corpus: { ...corpus.corpus, provenance: null },
+            dim: DIM,
+            metric: 'cosine',
+            encoder: { kind: 'student-inline-v1' },
+            recommendedRerank: 40,
+        }, [
+            { kind: 'index', bytes: SKETCH },
+            { kind: 'corpus', bytes: corpus.bytes },
+            { kind: 'query-interp', bytes: buildQueryInterpSegment(1, Buffer.alloc(16), CALIBRATION) },
+            { kind: 'evaluation', bytes: EVALUATION },
+        ], path.join(tmp, 'student.pikelet'));
+    })();
+    await rejects('a kind-1 (student-inline-v1) pack is refused, and told to recompile',
+        () => openPikeletFile(student.outPath), /student-inline-v1 encoder: .*recompile/);
+    // Sketch format 1 (no per-row digests) inside an otherwise valid pack:
+    // the header commitment binds the sketch header, so rewrite both.
+    {
+        const { segments } = layoutOf(A.bytes);
+        const sketchV1 = Buffer.from(SKETCH);
+        sketchV1.writeUInt32LE(1, 4);
+        const corpus = buildCorpusSegment(RECORDS, { pageRecords: PAGE_RECORDS });
+        const built = assemblePikeletFile({
+            profile: PROFILE_V2,
+            corpus: { ...corpus.corpus, provenance: null },
+            dim: DIM,
+            metric: 'cosine',
+            encoder: { kind: 'external-transformers-v1', model: 'synthetic' },
+            recommendedRerank: 40,
+        }, [
+            { kind: 'index', bytes: sketchV1 },
+            { kind: 'corpus', bytes: corpus.bytes },
+            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify(kind2Declaration()), 'utf8'), CALIBRATION) },
+            { kind: 'evaluation', bytes: EVALUATION },
+        ], path.join(tmp, 'sketch-v1.pikelet'));
+        check('fixture: the rebuilt pack keeps the index segment', Boolean(segments.index));
+        await rejects('a pack whose embedded sketch is format 1 is refused',
+            () => openPikeletFile(built.outPath, { encodeQuery: hostEncode }), /Sketch artifact format 1 is no longer supported/);
+    }
+    // And the writer no longer produces one.
+    await rejects('the sketch builder refuses rowIntegrity: false',
+        async () => Pikelet.buildSketchArtifactBytes(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'encoder-conformance', 'assets', 'docs-index.bin')), { rowIntegrity: false }),
+        /rowIntegrity: false \(sketch format 1\) is no longer supported/);
 }
 
 // ---------------------------------------------------------------------------
-// C. kind-1 artifact from the committed encoder-conformance assets (format 2)
+// C. a real docs index (encoder-conformance assets), host-encoded (kind 2)
 // ---------------------------------------------------------------------------
-console.log('\nC. kind-1 student-inline artifact compiled from encoder-conformance assets');
+console.log('\nC. docs-corpus pack from the encoder-conformance assets, kind 2');
 {
     const fixtureDir = path.join(ROOT, 'test', 'fixtures', 'encoder-conformance');
     const assets = path.join(fixtureDir, 'assets');
@@ -861,6 +893,22 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         records.push(Buffer.from(JSON.stringify({ title: r.title, text: r.text, preview: r.preview, sourcePath: r.sourcePath, anchor: r.anchor }), 'utf8'));
     }
     const snapshot = fs.readFileSync(path.join(assets, 'docs-index.bin'));
+    // The index was embedded with the fixture's student model, so the same
+    // model as a host encoder reproduces its vectors; the declaration's test
+    // vectors pin it, and every open verifies against them.
+    const studentModel = loadStudentModel(fs.readFileSync(path.join(assets, 'docs-student.bin')));
+    const studentEncode = (text) => Float32Array.from(embedTextWithStudent(text, studentModel).vector);
+    const declaration = {
+        kind: 'external-transformers-v1',
+        model: 'encoder-conformance-student',
+        dim: sourceManifest.dim,
+        testVectors: ['how does compaction work', 'restore a snapshot', 'what is a ghost entry'].map((text) => ({
+            text,
+            embedding: Array.from(studentEncode(text), (v) => Number(v.toFixed(6))),
+            tolerance: 1e-3,
+        })),
+    };
+    const openDocs = (src, options = {}) => openPikeletFile(src, { encodeQuery: studentEncode, ...options });
     const compileDocs = (name) => {
         const { bytes: sketchBytes } = Pikelet.buildSketchArtifactBytes(snapshot, { recommendedRerank: 120 });
         const corpus = buildCorpusSegment(records);
@@ -869,13 +917,13 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
             corpus: { ...corpus.corpus, provenance: null },
             dim: sourceManifest.dim,
             metric: sourceManifest.metric,
-            encoder: { kind: 'student-inline-v1', ...sourceManifest.encoder },
+            encoder: { kind: declaration.kind, model: declaration.model },
             recommendedRerank: 120,
             sampleQueries: sourceManifest.sampleQueries || [],
         }, [
             { kind: 'index', bytes: Buffer.from(sketchBytes) },
             { kind: 'corpus', bytes: corpus.bytes },
-            { kind: 'query-interp', bytes: buildQueryInterpSegment(1, fs.readFileSync(path.join(assets, 'docs-student.bin')), fs.readFileSync(path.join(assets, 'docs-abstention.json'))) },
+            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify(declaration), 'utf8'), CALIBRATION) },
             { kind: 'evaluation', bytes: Buffer.from(JSON.stringify({ goldenQueries: goldens }), 'utf8') },
         ], path.join(tmp, `${name}.pikelet`));
     };
@@ -883,19 +931,12 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
     const second = compileDocs('docs-b');
     check('compile is byte-deterministic (same identity twice)', first.identity === second.identity
         && sha256(fs.readFileSync(first.outPath)).equals(sha256(fs.readFileSync(second.outPath))));
-    const search = await openPikeletFile(first.outPath);
+    const search = await openDocs(first.outPath);
     const info = search.info();
-    check('kind-1 opens as format 2 with per-record integrity', info.formatVersion === 2 && info.corpusIntegrity === 'per-record-sha256' && info.records === count);
-    check('inline student encoder needs no host verification (encoderVerified null)', info.encoderVerified === null);
+    check('docs pack opens as format 2 with per-record integrity', info.formatVersion === 2 && info.corpusIntegrity === 'per-record-sha256' && info.records === count);
+    check('the host encoder verified against the declaration\'s test vectors', info.encoderVerified === true);
     const evaluation = await search.evaluation();
-    check('evaluation carries the 10 abstention goldens', evaluation.goldenQueries.length === 10);
-    let reproduced = 0;
-    for (const fixture of evaluation.goldenQueries) {
-        const out = await search.query(fixture.text, { k: 5 });
-        if (out.matchQuality === fixture.expected && (fixture.expected !== 'none' || out.results.length === 0)) reproduced++;
-        else console.log(`    golden miss [${fixture.family}] "${fixture.text}": expected ${fixture.expected}, got ${out.matchQuality} (${out.results.length} results)`);
-    }
-    check('all 10 abstention goldens reproduce their labels', reproduced === 10, `${reproduced}/10`);
+    check('evaluation carries the 10 golden questions', evaluation.goldenQueries.length === 10);
 
     // options.blobCache: the resident index prefix (residentSha256) is
     // cached under its digest, so a second open reads it from the cache
@@ -925,14 +966,14 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         const idsOf = (out) => out.results.map((r) => r.id).join(',');
 
         const plainSrc = countingSource();
-        const plain = await openPikeletFile(plainSrc);
+        const plain = await openDocs(plainSrc);
         const openBytes = plainSrc.bytes;
         const expected = idsOf(await plain.query(probe, { k: 5 }));
         await plain.close();
 
         const cache = mapCache();
         const coldSrc = countingSource();
-        const cold = await openPikeletFile(coldSrc, { blobCache: cache });
+        const cold = await openDocs(coldSrc, { blobCache: cache });
         const coldBytes = coldSrc.bytes;
         await settle();
         const residentKey = [...cache.map.keys()][0];
@@ -942,7 +983,7 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         await cold.close();
 
         const warmSrc = countingSource();
-        const warm = await openPikeletFile(warmSrc, { blobCache: cache });
+        const warm = await openDocs(warmSrc, { blobCache: cache });
         const residentBytes = cache.map.get(residentKey).byteLength;
         check('blobCache: a warm open skips the resident read',
             warmSrc.bytes === openBytes - residentBytes, `${warmSrc.bytes} read, ${openBytes} - ${residentBytes} expected`);
@@ -957,12 +998,12 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         // pages that verify both. A later process asking the same question
         // reads none of them from the source.
         const plainQuerySrc = countingSource();
-        const plainQ = await openPikeletFile(plainQuerySrc);
+        const plainQ = await openDocs(plainQuerySrc);
         const plainOpenBytes = plainQuerySrc.bytes;
         await plainQ.query(probe, { k: 5 });
         const uncachedQueryBytes = plainQuerySrc.bytes - plainOpenBytes;
         await plainQ.close();
-        const infoReader = await openPikeletFile(countingSource());
+        const infoReader = await openDocs(countingSource());
         const plainInfo = infoReader.info();
         await infoReader.close();
         check('blobCache: the fixture verifies rows and records per read (so both are cacheable)',
@@ -972,7 +1013,7 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         check('blobCache: a query stores rows, records and digest pages',
             perQueryKeys.size > 5 && [...perQueryKeys].some((k) => k.length < 64), `${perQueryKeys.size} keys`);
         const againSrc = countingSource();
-        const again = await openPikeletFile(againSrc, { blobCache: cache });
+        const again = await openDocs(againSrc, { blobCache: cache });
         const againOpen = againSrc.bytes;
         const againIds = idsOf(await again.query(probe, { k: 5 }));
         check('blobCache: the same question in a later process reads nothing from the source',
@@ -983,7 +1024,7 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         const rowKey = [...perQueryKeys].find((k) => k.length < 64);
         cache.map.get(rowKey)[0] ^= 0xff;
         const rowSrc = countingSource();
-        const rowHeal = await openPikeletFile(rowSrc, { blobCache: cache });
+        const rowHeal = await openDocs(rowSrc, { blobCache: cache });
         const rowOpen = rowSrc.bytes;
         const rowIds = idsOf(await rowHeal.query(probe, { k: 5 }));
         check('blobCache: a corrupt row entry is a miss, deleted, and the row refetched',
@@ -997,7 +1038,7 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         // serves the prefix, and the verified bytes are stored again.
         cache.map.get(residentKey)[17] ^= 0xff;
         const healSrc = countingSource();
-        const healed = await openPikeletFile(healSrc, { blobCache: cache });
+        const healed = await openDocs(healSrc, { blobCache: cache });
         const healBytes = healSrc.bytes;
         await settle();
         check('blobCache: a corrupt entry is a miss, deleted and refetched',
@@ -1010,10 +1051,10 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
 
         // A truncated entry and a faulting cache are misses too.
         cache.map.set(residentKey, cache.map.get(residentKey).subarray(1));
-        const short = await openPikeletFile(countingSource(), { blobCache: cache });
+        const short = await openDocs(countingSource(), { blobCache: cache });
         check('blobCache: a wrong-length entry is a miss', idsOf(await short.query(probe, { k: 5 })) === expected);
         await short.close();
-        const faulty = await openPikeletFile(countingSource(), {
+        const faulty = await openDocs(countingSource(), {
             blobCache: { get: async () => { throw new Error('disk on fire'); }, put: async () => { throw new Error('disk on fire'); } },
         });
         check('blobCache: a cache whose get and put throw never fails an open', idsOf(await faulty.query(probe, { k: 5 })) === expected);
@@ -1023,7 +1064,7 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         const { diskBlobCache, defaultBlobCacheDir } = await import('../packages/pikelet-wasm/complete/blob-cache.node.mjs');
         const diskDir = path.join(tmp, 'blobs');
         const disk = diskBlobCache(diskDir);
-        const diskCold = await openPikeletFile(countingSource(), { blobCache: disk });
+        const diskCold = await openDocs(countingSource(), { blobCache: disk });
         await settle();
         await disk.flush();
         // This fixture's resident prefix is 22 KB, under SMALL_ENTRY_BYTES,
@@ -1037,7 +1078,7 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
         // treats a FileHandle left to garbage collection as an error, so
         // every instance here is closed.
         const diskWarmCache = diskBlobCache(diskDir);
-        const diskWarm = await openPikeletFile(diskWarmSrc, { blobCache: diskWarmCache });
+        const diskWarm = await openDocs(diskWarmSrc, { blobCache: diskWarmCache });
         const diskWarmBytes = diskWarmSrc.bytes;
         check('diskBlobCache: a second process-style open reads the prefix from disk',
             diskWarmBytes === openBytes - residentBytes && idsOf(await diskWarm.query(probe, { k: 5 })) === expected,
@@ -1166,29 +1207,6 @@ console.log('\nC. kind-1 student-inline artifact compiled from encoder-conforman
             defaultBlobCacheDir({ PIKELET_CACHE_DIR: '/x' }) === path.resolve('/x', 'blobs')
             && defaultBlobCacheDir({ XDG_CACHE_HOME: '/y' }) === path.join(path.resolve('/y'), 'pikelet', 'blobs'));
     }
-    // Abstention is fit at a fixed top-10 window (pikelet/src/calibrate.mjs
-    // K = min(10, candidates)), independent of the k a caller later passes
-    // to query(). The verdict for a given retrieval must not depend on k —
-    // a caller asking for k=1 should get the same matchQuality as k=20,
-    // since the underlying retrieval signals (d0, margin, mean10,
-    // coverage1) are windowed the same way regardless.
-    let kInvariant = 0;
-    for (const fixture of evaluation.goldenQueries) {
-        const verdicts = new Set();
-        for (const kk of [1, 2, 3, 5, 10, 20]) {
-            const out = await search.query(fixture.text, { k: kk });
-            verdicts.add(out.matchQuality);
-        }
-        if (verdicts.size === 1) kInvariant++;
-        else console.log(`    k-variance [${fixture.family}] "${fixture.text}": ${[...verdicts].join(', ')}`);
-    }
-    check('abstention verdict is invariant across k=1..20 for all 10 goldens', kInvariant === 10, `${kInvariant}/10`);
-    const abstainedFixture = evaluation.goldenQueries.find((f) => f.expected === 'none');
-    const hidden = await search.query(abstainedFixture.text, { k: 3 });
-    check('a none verdict withholds results by default', hidden.matchQuality === 'none' && hidden.results.length === 0);
-    const shown = await search.query(abstainedFixture.text, { k: 3, showAbstained: true });
-    check('showAbstained: true surfaces results under the same none verdict',
-        shown.matchQuality === 'none' && shown.confidence === hidden.confidence && shown.results.length === 3);
     const probe = await search.query('how does compaction work', { k: 3 });
     check('probe query hydrates records matching the source corpus', probe.results.length === 3 && probe.results.every((r) => {
         const src = corpusRaw[String(r.id)];

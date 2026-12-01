@@ -119,11 +119,14 @@ function exportSketchArtifact(index, outPath, options = {}) {
     // residentSha256 (and any identity that commits to the header) anchors
     // every lazily fetched row. The 2026-08-25 measurement chose the
     // defaults: 16 rows x 16-byte digests ride inside the reader's existing
-    // coalesced runs at ~0% latency cost. rowIntegrity:false emits v1.
-    const rowIntegrity = options.rowIntegrity !== false;
+    // coalesced runs at ~0% latency cost. Format 1 (rowIntegrity: false,
+    // no per-row digests) was dropped in 0.17.
+    if (options.rowIntegrity === false) {
+        throw pikeletError(PIKELET_ERROR_CODES.INVALID_ARGUMENT, 'rowIntegrity: false (sketch format 1) is no longer supported');
+    }
     const rowsPerBlock = options.rowsPerBlock || 16;
     const rowDigestBytes = options.rowDigestBytes || 16;
-    if (rowIntegrity) {
+    {
         if (!Number.isInteger(rowsPerBlock) || rowsPerBlock < 1 || rowsPerBlock > 4096) {
             throw pikeletError(PIKELET_ERROR_CODES.INVALID_ARGUMENT, 'rowsPerBlock must be an integer in [1, 4096]', { rowsPerBlock });
         }
@@ -152,20 +155,18 @@ function exportSketchArtifact(index, outPath, options = {}) {
     const sketchesEnd = sketchesOffset + count * sketchRowBytes;
     const microOffset = microDims ? sketchesEnd : 0;
     const tiersEnd = microDims ? microOffset + count * microRowBytes : sketchesEnd;
-    const numBlocks = rowIntegrity ? Math.ceil(count / rowsPerBlock) : 0;
-    const pageTableOffset = rowIntegrity ? tiersEnd : 0;
-    const residentEnd = rowIntegrity ? pageTableOffset + numBlocks * 32 : tiersEnd;
+    const numBlocks = Math.ceil(count / rowsPerBlock);
+    const pageTableOffset = tiersEnd;
+    const residentEnd = pageTableOffset + numBlocks * 32;
     const vectorsOffset = Math.ceil(residentEnd / 16) * 16;
-    const pageBytes = rowIntegrity ? rowsPerBlock * rowDigestBytes : 0;
-    const blockBytes = rowIntegrity ? pageBytes + rowsPerBlock * dim : 0;
-    const vectorsRegionBytes = rowIntegrity
-        ? (numBlocks - 1) * blockBytes + pageBytes + (count - (numBlocks - 1) * rowsPerBlock) * dim
-        : count * dim;
+    const pageBytes = rowsPerBlock * rowDigestBytes;
+    const blockBytes = pageBytes + rowsPerBlock * dim;
+    const vectorsRegionBytes = (numBlocks - 1) * blockBytes + pageBytes + (count - (numBlocks - 1) * rowsPerBlock) * dim;
     const fileBytes = vectorsOffset + vectorsRegionBytes;
 
     const out = Buffer.alloc(fileBytes);
     out.writeUInt32LE(SKETCH_MAGIC, 0);
-    out.writeUInt32LE(rowIntegrity ? 2 : 1, 4);
+    out.writeUInt32LE(2, 4);
     out.writeUInt32LE(SKETCH_KIND_U8, 8);
     out.writeUInt32LE(index.metric, 12);
     out.writeUInt32LE(dim, 16);
@@ -183,11 +184,9 @@ function exportSketchArtifact(index, outPath, options = {}) {
         out.writeUInt32LE(microBits, 128);
         out.writeUInt32LE(microOffset, 132);
     }
-    if (rowIntegrity) {
-        out.writeUInt32LE(rowsPerBlock, 168);
-        out.writeUInt32LE(rowDigestBytes, 172);
-        out.writeUInt32LE(pageTableOffset, 176);
-    }
+    out.writeUInt32LE(rowsPerBlock, 168);
+    out.writeUInt32LE(rowDigestBytes, 172);
+    out.writeUInt32LE(pageTableOffset, 176);
 
     for (let i = 0; i < count; i++) out.writeFloatLE(index.scales[i], scalesOffset + i * 4);
     for (let i = 0; i < count; i++) out.writeFloatLE(index.offsets[i], offsetsOffset + i * 4);
@@ -224,7 +223,7 @@ function exportSketchArtifact(index, outPath, options = {}) {
         }
     }
 
-    if (rowIntegrity) {
+    {
         // Interleaved vectors region: [digest page][rows] per block. Digest
         // pages are written first per block so the page hash (into the
         // resident page table) covers the final page bytes; unused digest
@@ -240,37 +239,33 @@ function exportSketchArtifact(index, outPath, options = {}) {
             }
             out.set(sha256Bytes(out.subarray(blockStart, blockStart + pageBytes)), pageTableOffset + b * 32);
         }
-    } else {
-        Buffer.from(index.qdata.buffer, index.qdata.byteOffset, count * dim).copy(out, vectorsOffset);
     }
 
     sha256Bytes(out.subarray(SKETCH_HEADER_BYTES, vectorsOffset)).copy(out, 56);
     sha256Bytes(out.subarray(vectorsOffset)).copy(out, 88);
     if (microDims) {
-        // Stage-1 hash: scales+offsets plus the micro segment (and, on v2,
-        // the page-hash table, so staged readers can verify rows during the
+        // Stage-1 hash: scales+offsets plus the micro segment and the
+        // page-hash table (so staged readers can verify rows during the
         // micro window) — exactly the bytes a staged open serves from,
         // verifiable before the full sketches arrive. The full resident hash
         // still covers everything.
         const stage1Parts = [
             out.subarray(SKETCH_HEADER_BYTES, sketchesOffset),
             out.subarray(microOffset, microOffset + count * microRowBytes),
+            out.subarray(pageTableOffset, pageTableOffset + numBlocks * 32),
         ];
-        if (rowIntegrity) stage1Parts.push(out.subarray(pageTableOffset, pageTableOffset + numBlocks * 32));
         sha256Bytes(Buffer.concat(stage1Parts)).copy(out, 136);
     }
 
     const manifest = {
         format: 'pikelet-sketch-artifact',
-        formatVersion: rowIntegrity ? 2 : 1,
+        formatVersion: 2,
         sizeBytes: fileBytes,
         metric: index.metric === 1 ? 'cosine' : 'l2',
         graph: { count, dim },
         sketch: { sketchDims, sketchBits, pool, residentBytes: vectorsOffset },
         micro: microDims ? { microDims, microBits, microPool, stage1Bytes: sketchesOffset + count * microRowBytes } : null,
-        rowIntegrity: rowIntegrity
-            ? { rowsPerBlock, rowDigestBytes, blocks: numBlocks, pageTableBytes: numBlocks * 32, regionBytes: vectorsRegionBytes }
-            : null,
+        rowIntegrity: { rowsPerBlock, rowDigestBytes, blocks: numBlocks, pageTableBytes: numBlocks * 32, regionBytes: vectorsRegionBytes },
         addressing: { scalesOffset, offsetsOffset, sketchesOffset, vectorsOffset },
         recommendedRerank,
     };
@@ -373,8 +368,11 @@ class PikeletSketchArtifact {
             throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Not a Pikelet sketch artifact (bad magic)');
         }
         const version = view.getUint32(4, true);
-        if (version !== 1 && version !== 2) {
-            throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Unsupported sketch artifact version', { version });
+        if (version !== 2) {
+            // Format 1 (no per-row digests) was dropped in 0.17.
+            throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, version === 1
+                ? 'Sketch artifact format 1 is no longer supported; rebuild it with Pikelet 0.17 or later'
+                : 'Unsupported sketch artifact version', { version });
         }
         artifact.formatVersion = version;
         if (view.getUint32(8, true) !== SKETCH_KIND_U8) {
@@ -398,9 +396,9 @@ class PikeletSketchArtifact {
         artifact.microDims = view.getUint32(124, true);
         artifact.microBits = artifact.microDims ? view.getUint32(128, true) : 0;
         const microOffset = artifact.microDims ? view.getUint32(132, true) : 0;
-        artifact.rowsPerBlock = version >= 2 ? view.getUint32(168, true) : 0;
-        artifact.rowDigestBytes = version >= 2 ? view.getUint32(172, true) : 0;
-        const pageTableOffset = version >= 2 ? view.getUint32(176, true) : 0;
+        artifact.rowsPerBlock = view.getUint32(168, true);
+        artifact.rowDigestBytes = view.getUint32(172, true);
+        const pageTableOffset = view.getUint32(176, true);
         artifact.maxCacheBytes = resolveMaxCacheBytes(options.maxCacheBytes, 256 * artifact.dim, artifact.maxCacheBytes);
 
         const { metric, dim, count, sketchDims, sketchBits, vectorsOffset } = artifact;
@@ -414,10 +412,10 @@ class PikeletSketchArtifact {
             throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Invalid sketch encoding', { sketchBits, sketchDims });
         }
         const sketchRowBytes = (sketchDims * sketchBits) / 8;
-        // Version 2 interleaves a digest page ahead of each rowsPerBlock rows
-        // and stores a 32-byte-per-block page-hash table at the end of the
-        // resident prefix; the vectors region size follows from that geometry.
-        if (version >= 2) {
+        // A digest page sits ahead of each rowsPerBlock rows and a
+        // 32-byte-per-block page-hash table at the end of the resident
+        // prefix; the vectors region size follows from that geometry.
+        {
             const P = artifact.rowsPerBlock;
             const D = artifact.rowDigestBytes;
             if (!Number.isInteger(P) || P < 1 || P > 4096 || !Number.isInteger(D) || D < 8 || D > 32) {
@@ -433,9 +431,6 @@ class PikeletSketchArtifact {
                 || pageTableOffset + artifact.numBlocks * 32 > vectorsOffset) {
                 throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Sketch artifact page table layout is inconsistent', { pageTableOffset });
             }
-        } else {
-            artifact.numBlocks = 0;
-            artifact.vectorsRegionBytes = count * dim;
         }
         const expectVectors = artifact.vectorsRegionBytes;
         if (!Number.isSafeInteger(fileBytes) || !Number.isSafeInteger(expectVectors)
@@ -458,7 +453,7 @@ class PikeletSketchArtifact {
             }
         }
         artifact.microOffset = microOffset;
-        if (version >= 2) {
+        {
             // The page table must sit exactly at the end of the sketch tiers,
             // still inside the resident prefix residentSha256 covers.
             const tiersEnd = artifact.microDims ? microOffset + count * microRowBytes : sketchesOffset + count * sketchRowBytes;
@@ -469,9 +464,9 @@ class PikeletSketchArtifact {
         artifact.pageTableOffset = pageTableOffset;
 
         const verify = options.verify !== false;
-        // Per-row verification on format 2 follows the same switch as the
-        // resident hash: on by default, verify:false opts the whole open out.
-        artifact.verifyRows = version >= 2 && verify;
+        // Per-row verification follows the same switch as the resident
+        // hash: on by default, verify:false opts the whole open out.
+        artifact.verifyRows = verify;
         // Per-query pieces (digest pages and rows) use the same cache as the
         // resident prefix, but only where each read is verified on its own.
         artifact.blobCache = artifact.verifyRows && options.blobCache ? options.blobCache : null;
@@ -511,24 +506,24 @@ class PikeletSketchArtifact {
         // integrity contract. Result semantics differ between tiers, so the
         // tier is reported on every search result rather than hidden.
         artifact.tier = 'micro';
-        // On v2 the page-hash table joins the stage-1 wave (and its hash), so
-        // rows fetched during the micro window are verifiable too.
-        const pageTableBytes = version >= 2 ? artifact.numBlocks * 32 : 0;
+        // The page-hash table joins the stage-1 wave (and its hash), so rows
+        // fetched during the micro window are verifiable too.
+        const pageTableBytes = artifact.numBlocks * 32;
         const [affineBytes, microBytes, pageTableRead] = await Promise.all([
             readChecked(source, SKETCH_HEADER_BYTES, sketchesOffset - SKETCH_HEADER_BYTES, 'stage-1 affine', artifact.maxReadBytes),
             readChecked(source, microOffset, count * microRowBytes, 'stage-1 micro', artifact.maxReadBytes),
-            version >= 2 ? readChecked(source, pageTableOffset, pageTableBytes, 'stage-1 page table', artifact.maxReadBytes) : null,
+            readChecked(source, pageTableOffset, pageTableBytes, 'stage-1 page table', artifact.maxReadBytes),
         ]);
         if (affineBytes.byteLength !== sketchesOffset - SKETCH_HEADER_BYTES || microBytes.byteLength !== count * microRowBytes
-            || (version >= 2 && pageTableRead.byteLength !== pageTableBytes)) {
+            || pageTableRead.byteLength !== pageTableBytes) {
             throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Sketch artifact stage-1 read is truncated');
         }
         const affineCopy = new Uint8Array(affineBytes.byteLength);
         affineCopy.set(affineBytes);
         const microCopy = new Uint8Array(microBytes.byteLength);
         microCopy.set(microBytes);
-        const pageTableCopy = version >= 2 ? new Uint8Array(pageTableRead.byteLength) : null;
-        if (pageTableCopy) pageTableCopy.set(pageTableRead);
+        const pageTableCopy = new Uint8Array(pageTableRead.byteLength);
+        pageTableCopy.set(pageTableRead);
         if (verify) {
             const stage1 = new Uint8Array(affineCopy.byteLength + microCopy.byteLength + (pageTableCopy ? pageTableCopy.byteLength : 0));
             stage1.set(affineCopy, 0);
@@ -598,9 +593,7 @@ class PikeletSketchArtifact {
         if (this.microDims) {
             this.microSketches = new Uint8Array(residentCopy.buffer, microOffset - SKETCH_HEADER_BYTES, count * microRowBytes);
         }
-        if (this.formatVersion >= 2) {
-            this.pageTable = new Uint8Array(residentCopy.buffer, this.pageTableOffset - SKETCH_HEADER_BYTES, this.numBlocks * 32);
-        }
+        this.pageTable = new Uint8Array(residentCopy.buffer, this.pageTableOffset - SKETCH_HEADER_BYTES, this.numBlocks * 32);
         this.residentBytes = this.vectorsOffset;
     }
 
@@ -684,79 +677,10 @@ class PikeletSketchArtifact {
     }
 
     async fetchRows(ids, options = {}) {
-        if (this.formatVersion >= 2) return this._fetchRowsVerified(ids, options);
-        const defaultGap = this.source.preferredGapBytes === undefined ? 2048 : this.source.preferredGapBytes;
-        const gap = Math.max(0, options.gap === undefined ? defaultGap : options.gap);
-        const preferredParallelism = this.source.preferredParallelism === undefined ? 32 : this.source.preferredParallelism;
-        const requestedParallelism = options.parallelism === undefined ? preferredParallelism : options.parallelism;
-        const parallelism = requestedParallelism === 0 ? Infinity : Math.max(1, Math.trunc(requestedParallelism || 32));
-        const rows = new Map();
-        const missing = [];
-        for (const id of ids) {
-            if (rows.has(id)) continue;
-            if (!Number.isInteger(id) || id < 0 || id >= this.count) {
-                throw pikeletError(PIKELET_ERROR_CODES.INVALID_ARGUMENT, 'row id out of range', { id });
-            }
-            const cached = this.cachedRow(id);
-            if (cached !== undefined) rows.set(id, cached);
-            else {
-                rows.set(id, null);
-                missing.push(id);
-            }
-        }
-        if (!missing.length) return rows;
-        missing.sort((a, b) => a - b);
-        const dim = this.dim;
-        // Coalesced runs are split at maxRangeBytes (row-aligned) so no gap
-        // setting — or a bulk fetch of every row — turns into one unbounded
-        // read and allocation.
-        const maxRunRows = Math.max(1, Math.floor(Math.trunc(options.maxRangeBytes || MAX_COALESCED_RANGE_BYTES) / dim));
-        const ranges = [];
-        const pushRun = (startId, endId) => {
-            for (let piece = startId; piece < endId; piece += maxRunRows) {
-                ranges.push([piece, Math.min(piece + maxRunRows, endId)]);
-            }
-        };
-        let runStartId = missing[0];
-        let runEndId = missing[0] + 1;
-        for (let i = 1; i < missing.length; i++) {
-            const id = missing[i];
-            if (id * dim <= runEndId * dim + gap) {
-                runEndId = id + 1;
-            } else {
-                pushRun(runStartId, runEndId);
-                runStartId = id;
-                runEndId = id + 1;
-            }
-        }
-        pushRun(runStartId, runEndId);
-        const buffers = await mapLimit(ranges, parallelism, async ([startId, endId]) => {
-            const offset = this.vectorsOffset + startId * dim;
-            const length = (endId - startId) * dim;
-            const bytes = await readChecked(this.source, offset, length, 'row');
-            if (bytes.byteLength !== length) {
-                throw pikeletError(PIKELET_ERROR_CODES.SNAPSHOT_INVALID, 'Sketch artifact row read returned a truncated range', { offset, length });
-            }
-            this.rangeRequests++;
-            this.rangeBytes += length;
-            return { startId, endId, bytes };
-        });
-        for (const { startId, endId, bytes } of buffers) {
-            for (let id = startId; id < endId; id++) {
-                    // Copy each row out of the coalesced fetch buffer: a view
-                    // would pin the whole range in the LRU, so cacheBytes
-                    // would count dim bytes while retaining the full fetch.
-                    // (Explicit copy constructor — .slice() is unreliable here
-                    // because Node Buffers override it with view semantics.)
-                    const row = new Uint8Array(bytes.subarray((id - startId) * dim, (id - startId + 1) * dim));
-                if (rows.has(id)) rows.set(id, row);
-                this.cacheRow(id, row);
-            }
-        }
-        return rows;
+        return this._fetchRowsVerified(ids, options);
     }
 
-    // Format-2 row fetch: rows live in interleaved blocks
+    // Row fetch: rows live in interleaved blocks
     // [digest page][rowsPerBlock rows], so each needed block is fetched from
     // its page through the last needed row (the page rides inside the same
     // read), the page is verified against the resident page-hash table —

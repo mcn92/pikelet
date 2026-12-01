@@ -66,19 +66,34 @@ async function main() {
     const dim = 32, count = 500; // 500 rows -> partial last 16-row block
     const index = makeIndex(dim, count, 42);
     const opts = { sketchDims: 16, sketchBits: 8, recommendedRerank: 40 };
-    const v1Path = path.join(tmp, 'v1.pikelet-sketch');
     const v2Path = path.join(tmp, 'v2.pikelet-sketch');
-    const v1m = exportSketchArtifact(index, v1Path, { ...opts, rowIntegrity: false });
+    const wideBlocksPath = path.join(tmp, 'v2-64.pikelet-sketch');
     const v2m = exportSketchArtifact(index, v2Path, opts);
+    exportSketchArtifact(index, wideBlocksPath, { ...opts, rowsPerBlock: 64 });
 
     console.log('1. builder');
-    check('v1 manifest reports formatVersion 1, no rowIntegrity', v1m.formatVersion === 1 && v1m.rowIntegrity === null);
-    check('v2 manifest reports formatVersion 2 with 16-row/16-byte blocks',
+    check('the manifest reports formatVersion 2 with 16-row/16-byte blocks',
         v2m.formatVersion === 2 && v2m.rowIntegrity.rowsPerBlock === 16 && v2m.rowIntegrity.rowDigestBytes === 16
         && v2m.rowIntegrity.blocks === Math.ceil(count / 16));
-    const overhead = fs.statSync(v2Path).size - fs.statSync(v1Path).size;
-    check(`v2 overhead is digest pages + page table (+${overhead} bytes)`,
-        overhead > 0 && overhead <= v2m.rowIntegrity.blocks * (16 * 16 + 32) + 32);
+    // Against the same rows with no digests: header, affine table and
+    // sketches, aligned, then the bare rows.
+    const bare = Math.ceil((256 + count * 8 + count * 16) / 16) * 16 + count * dim;
+    const overhead = fs.statSync(v2Path).size - bare;
+    check(`the overhead is digest pages + page table (+${overhead} bytes)`,
+        overhead > 0 && overhead <= v2m.rowIntegrity.blocks * (16 * 16 + 32) + 16);
+    // Format 1 (no per-row digests) was dropped in 0.17: neither written
+    // nor read.
+    await rejects('builder refuses rowIntegrity: false (format 1)', async () => {
+        exportSketchArtifact(index, path.join(tmp, 'v1.pikelet-sketch'), { ...opts, rowIntegrity: false });
+    }, /rowIntegrity: false \(sketch format 1\) is no longer supported/);
+    {
+        const v1Bytes = fs.readFileSync(v2Path);
+        v1Bytes.writeUInt32LE(1, 4);
+        const v1Path = path.join(tmp, 'v1.pikelet-sketch');
+        fs.writeFileSync(v1Path, v1Bytes);
+        await rejects('reader refuses a format-1 header', () => PikeletSketchArtifact.openFile(v1Path),
+            /Sketch artifact format 1 is no longer supported/);
+    }
 
     // rowDigestBytes below 16 gives a second-preimage resistance of only
     // 2^(8*rowDigestBytes) hash evaluations — 2^64 at the old floor of 8,
@@ -91,18 +106,18 @@ async function main() {
         exportSketchArtifact(index, path.join(tmp, 'floor.pikelet-sketch'), { ...opts, rowDigestBytes: 16 }).rowIntegrity.rowDigestBytes === 16);
 
     console.log('2. parity and per-read verification (full open)');
-    const v1 = await PikeletSketchArtifact.openFile(v1Path);
+    const wide = await PikeletSketchArtifact.openFile(wideBlocksPath);
     const v2 = await PikeletSketchArtifact.openFile(v2Path);
     check('v2 opens with residentVerified and per-row geometry', v2.stats().residentVerified
         && v2.formatVersion === 2 && v2.rowsPerBlock === 16 && v2.rowDigestBytes === 16);
     let same = true;
     for (let q = 0; q < 12; q++) {
         const query = queryFor(index, q * 37 % count);
-        const a = (await v1.search(query, 10)).results;
+        const a = (await wide.search(query, 10)).results;
         const b = (await v2.search(query, 10)).results;
         if (JSON.stringify(a) !== JSON.stringify(b)) same = false;
     }
-    check('v1 and v2 return identical results for identical rows', same);
+    check('16-row and 64-row blocks return identical results for identical rows', same);
     const bulk = await v2.fetchRows(Array.from({ length: count }, (_, i) => i), {});
     check('bulk fetch of every row verifies and returns all rows (partial last block)', bulk.size === count
         && Buffer.from(bulk.get(count - 1)).equals(Buffer.from(index.qdata.subarray((count - 1) * dim, count * dim))));
@@ -113,7 +128,7 @@ async function main() {
         return v2.stats().rangeRequests - before;
     })();
     check('scattered blocks fetch as separate bounded runs', splitFetch === 3, `${splitFetch} runs`);
-    await v1.close();
+    await wide.close();
     await v2.close();
 
     console.log('3. tamper detection');
@@ -157,7 +172,7 @@ async function main() {
     // sketch's own chain only if the header hash is also rewritten — which
     // any container that commits to the header (the complete profile) pins.
     // Standalone, rewriting all three plus residentSha256 is the documented
-    // limit of a bare sketch file, same as v1.
+    // limit of a bare sketch file.
     // verify:false skips row verification.
     {
         const bytes = Buffer.from(raw);

@@ -1,8 +1,9 @@
 /**
  * pikelet-wasm/complete — reader for complete .pikelet artifacts
- * (spec/COMPLETE_PROFILE.md, profile pikelet-complete-v1). Opens any kind
- * (1 student-inline, 2 declared-external, 3 inline-transformer) from a file
- * path in Node or a range source anywhere.
+ * (spec/COMPLETE_PROFILE.md, profile pikelet-complete-v2). Opens either
+ * encoder kind (3 inline-transformer, the default; 2 host-supplied encoder)
+ * from a file path in Node or a range source anywhere. Files from before
+ * 0.17 (format 1, Pancake-era profiles, the student encoder) are refused.
  */
 
 /** A byte-range source: local file, HTTP, memory, or anything else. */
@@ -177,9 +178,9 @@ export interface CompleteQueryResult {
 export interface CompleteSearch {
   info(): {
     identity: string;
-    /** Container header formatVersion (1 or 2). */
+    /** Container header formatVersion (2). */
     formatVersion: number;
-    /** Manifest profile: 'pikelet-complete-v1' | 'pikelet-complete-v2'. */
+    /** Manifest profile: 'pikelet-complete-v2'. */
     profile: string;
     /**
      * Human-readable pack name from the identity-verified manifest
@@ -209,7 +210,6 @@ export interface CompleteSearch {
      * unverified; it resolves before the first query completes). While
      * deferred, `encoder` serves the identity-verified manifest declaration
      * with `deferred: true`, replaced by the full declaration on arrival.
-     * Kind 1: null (inline student encoder, nothing external to verify).
      */
     encoderVerified: boolean | null;
     /**
@@ -218,9 +218,9 @@ export interface CompleteSearch {
      */
     fusion: Readonly<Required<FusionOptions>>;
     /**
-     * 'per-record-sha256' on format 2 (each hydrated record verified on its
-     * own range read); 'segment-sha256' on format 1 (whole-segment digests
-     * only, lazy record reads not independently verifiable).
+     * 'per-record-sha256': each hydrated record is verified on its own range
+     * read ('per-record-sha256 (unverified by option)' with verifyRecords:
+     * false).
      */
     corpusIntegrity: string;
     fileBytes: number;

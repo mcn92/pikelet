@@ -16,13 +16,12 @@
 // offset, length, and count is validated — safe integer, within the header's
 // fileBytes and the source's size, under the per-open read budget — before a
 // read is issued or a buffer allocated, and every read must return exactly
-// the bytes asked for. Format 2 files (profile pikelet-complete-v2) carry
-// per-record corpus digests, so each hydrated record is verified on its own
-// range read; format 1 files verify eager segments whole and hydrate records
-// under the segment digest only (reported via info().corpusIntegrity).
+// the bytes asked for. Files carry per-record corpus digests (format 2,
+// profile pikelet-complete-v2), so each hydrated record is verified on its
+// own range read. Format 1, the Pancake-era profile strings and the
+// student-inline encoder kind were dropped in 0.17: such a file is refused
+// with a message saying it needs recompiling.
 
-import { loadStudentModel, embedTextWithStudent } from './student-embedder.mjs';
-import { computeMatchQuality, computePreSearchAbstention } from './student-abstention.mjs';
 import { createAbstentionScorer } from './retrieval-abstention.mjs';
 import { openLexicalIndex, openLexicalIndexLazy } from './lexical.mjs';
 import { groundQuery, GROUNDING_PASSAGES } from './grounding.mjs';
@@ -54,11 +53,9 @@ export {
 };
 
 // Supported container formats: header formatVersion -> manifest profile.
-export const SUPPORTED_PROFILES = Object.freeze({ 1: 'pikelet-complete-v1', 2: 'pikelet-complete-v2' });
-// Pre-rename profile strings: every pack published before 2026-09-12
-// (including live release assets) says "pancake-complete-vN". Readers accept
-// both spellings indefinitely; builds only write SUPPORTED_PROFILES.
-const LEGACY_PROFILES = Object.freeze({ 1: 'pancake-complete-v1', 2: 'pancake-complete-v2' });
+export const SUPPORTED_PROFILES = Object.freeze({ 2: 'pikelet-complete-v2' });
+// What a file from before 0.17 hears instead of a bare "unsupported".
+const RECOMPILE = 'it was built by a Pikelet release before 0.17; recompile it from its source';
 export const CORPUS_LAYOUT_V2 = 'records-v2';
 
 // Read budgets. Open-path reads (manifest, segment table, query-interp,
@@ -566,7 +563,9 @@ export async function openPikeletFile(input, options = {}) {
         }
         const formatVersion = headerView.getUint32(4, true);
         const profile = SUPPORTED_PROFILES[formatVersion];
-        if (!profile) throw new Error(`unsupported .pikelet format version ${formatVersion}`);
+        if (!profile) {
+            throw new Error(`unsupported .pikelet format version ${formatVersion}${formatVersion === 1 ? `: ${RECOMPILE}` : ''}`);
+        }
         const manifestBytes = headerView.getUint32(8, true);
         const segmentCount = headerView.getUint32(12, true);
         const fileBytes = u64(headerView, 16, 'header fileBytes');
@@ -610,9 +609,9 @@ export async function openPikeletFile(input, options = {}) {
         // passes asChainMember to accept one.
         const isLayerProfile = manifest?.profile === 'pikelet-layer-v1' && formatVersion === 2;
         const acceptLayer = isLayerProfile && options.asChainMember === true;
-        if (!manifest || typeof manifest !== 'object'
-            || (manifest.profile !== profile && manifest.profile !== LEGACY_PROFILES[formatVersion] && !acceptLayer)) {
-            throw new Error(`unsupported profile ${manifest?.profile} for format version ${formatVersion}`);
+        if (!manifest || typeof manifest !== 'object' || (manifest.profile !== profile && !acceptLayer)) {
+            const legacy = typeof manifest?.profile === 'string' && manifest.profile.startsWith('pancake-');
+            throw new Error(`unsupported profile ${manifest?.profile} for format version ${formatVersion}${legacy ? `: ${RECOMPILE}` : ''}`);
         }
         if (!Array.isArray(manifest.segments) || manifest.segments.length !== segmentCount) {
             throw new Error('.pikelet manifest segment list disagrees with the header segment count');
@@ -718,47 +717,31 @@ export async function openPikeletFile(input, options = {}) {
             throw new Error('.pikelet manifest corpus.records is implausible');
         }
         const layout = manifest.corpus.layout;
-        const perRecord = formatVersion >= 2;
-        if (perRecord && layout !== CORPUS_LAYOUT_V2) {
+        if (layout !== CORPUS_LAYOUT_V2) {
             throw new Error(`.pikelet format ${formatVersion} requires corpus layout ${CORPUS_LAYOUT_V2}, manifest says ${layout}`);
         }
-        if (!perRecord && layout !== undefined) {
-            throw new Error(`.pikelet format 1 carries corpus layout v1, manifest says ${layout}`);
+        const pageRecords = manifest.corpus.pageRecords;
+        if (!Number.isSafeInteger(pageRecords) || pageRecords < 1 || pageRecords > MAX_PAGE_RECORDS) {
+            throw new Error('.pikelet manifest corpus.pageRecords is implausible');
         }
-        let pageRecords = 0;
-        let pages = 0;
-        let offsetsAt;
-        let tablesBytes;
-        let recordDigestsAt = 0;
-        let recordsAt;
-        if (perRecord) {
-            pageRecords = manifest.corpus.pageRecords;
-            if (!Number.isSafeInteger(pageRecords) || pageRecords < 1 || pageRecords > MAX_PAGE_RECORDS) {
-                throw new Error('.pikelet manifest corpus.pageRecords is implausible');
-            }
-            pages = Math.ceil(declaredRecords / pageRecords);
-            if (manifest.corpus.pages !== pages || !isSha256Hex(manifest.corpus.pageTableSha256)
-                || manifest.corpus.recordDigest !== 'sha256') {
-                throw new Error('.pikelet manifest corpus integrity block is inconsistent');
-            }
-            offsetsAt = 8;
-            tablesBytes = offsetsAt + 8 * (declaredRecords + 1) + 32 * pages;
-            recordDigestsAt = tablesBytes;
-            recordsAt = recordDigestsAt + 32 * declaredRecords;
-        } else {
-            offsetsAt = 4;
-            tablesBytes = offsetsAt + 8 * (declaredRecords + 1);
-            recordsAt = tablesBytes;
+        const pages = Math.ceil(declaredRecords / pageRecords);
+        if (manifest.corpus.pages !== pages || !isSha256Hex(manifest.corpus.pageTableSha256)
+            || manifest.corpus.recordDigest !== 'sha256') {
+            throw new Error('.pikelet manifest corpus integrity block is inconsistent');
         }
+        const offsetsAt = 8;
+        const tablesBytes = offsetsAt + 8 * (declaredRecords + 1) + 32 * pages;
+        const recordDigestsAt = tablesBytes;
+        const recordsAt = recordDigestsAt + 32 * declaredRecords;
         if (!Number.isSafeInteger(recordsAt) || recordsAt > corpus.length) {
             throw new Error('.pikelet manifest corpus.records is implausible for the corpus segment');
         }
-        // Format 2 commits to the embedded sketch's 256-byte header
+        // The manifest commits to the embedded sketch's 256-byte header
         // (metric/dim/count and the sketch's residentSha256/vectorsSha256),
         // anchoring the sketch's own integrity chain to the identity; the
         // sketch's self-checks alone verify against fields an attacker who
         // rewrites the segment also controls.
-        if (perRecord && (!isSha256Hex(manifest.index?.headerSha256) || idx.length < SKETCH_HEADER_BYTES)) {
+        if (!isSha256Hex(manifest.index?.headerSha256) || idx.length < SKETCH_HEADER_BYTES) {
             throw new Error('.pikelet manifest carries no index header commitment (index.headerSha256)');
         }
 
@@ -783,12 +766,12 @@ export async function openPikeletFile(input, options = {}) {
                 }
                 return bytes;
             })(),
-            // Format 2's header commitment is checked inside open(), against
-            // the same bytes the sketch parses (see expectedHeaderSha256).
+            // The header commitment is checked inside open(), against the
+            // same bytes the sketch parses (see expectedHeaderSha256).
             PikeletSketchArtifact.open(windowSource(source, idx.offset, idx.length), {
                 maxReadBytes,
                 ...(options.blobCache ? { blobCache: options.blobCache } : {}),
-                ...(perRecord ? { expectedHeaderSha256: manifest.index.headerSha256 } : {}),
+                expectedHeaderSha256: manifest.index.headerSha256,
             }),
             readChecked(source, corpus.offset, tablesBytes, 'corpus tables', maxReadBytes, fileBytes),
             // Lexical index (kind 5, OPTIONAL). Small segments: eager
@@ -879,8 +862,7 @@ export async function openPikeletFile(input, options = {}) {
             throw new Error('.pikelet calibration must be a JSON object');
         }
 
-        // kind 1 (student-inline-v1): pure-JS inline encoder + feature-stream
-        // abstention. kind 2 (external-transformers-v1): the encoder is a
+        // kind 2 (external-transformers-v1): the encoder is a
         // pinned declaration the HOST must satisfy via options.encodeQuery,
         // verified against the declaration's test vectors before serving;
         // calibration scores retrieval signals + query text. kind 3
@@ -930,16 +912,7 @@ export async function openPikeletFile(input, options = {}) {
             };
         };
         if (qiKind === 1) {
-            const student = loadStudentModel(encoderBytes);
-            encoderInfo = { kind: 'student-inline-v1' };
-            embed = (text) => {
-                const embedded = embedTextWithStudent(text, student);
-                return { vector: toFloat32(embedded.vector, dim, 'inline student encoder'), embedded };
-            };
-            // Pre-search abstention skips the index entirely when it fires,
-            // exactly as the Worker does.
-            preScore = (context) => computePreSearchAbstention(context.embedded, calibrationJson);
-            scoreQuality = (hits, context) => computeMatchQuality(hits, context.embedded, calibrationJson);
+            throw new Error(`.pikelet uses the student-inline-v1 encoder: ${RECOMPILE}`);
         } else if (qiKind === 2) {
             let declaration;
             try { declaration = JSON.parse(decoder.decode(encoderBytes)); } catch (err) {
@@ -976,7 +949,7 @@ export async function openPikeletFile(input, options = {}) {
             scoreQuality = retrievalScorer();
         } else if (qiKind === 3) {
             // Kernels are reader-owned (spec 3.6) and load dynamically so
-            // kind-1/2 files never touch them; the node-only glue is hidden
+            // kind-2 files never touch them; the node-only glue is hidden
             // from bundlers, the web glue stays analyzable so browser builds
             // carry it. options.createEncoder overrides the loader.
             let createEncoder = options.createEncoder;
@@ -1144,13 +1117,13 @@ export async function openPikeletFile(input, options = {}) {
 
         // Corpus tables: cross-check the segment's own words, then the
         // offsets — monotonic, starting exactly where the tables end, ending
-        // inside the segment — and for layout v2 the page table's digest.
+        // inside the segment — and the page table's digest.
         const tablesView = viewOf(tables);
         const recordCount = tablesView.getUint32(0, true);
         if (recordCount !== declaredRecords) {
             throw new Error('.pikelet corpus count disagrees with manifest');
         }
-        if (perRecord && tablesView.getUint32(4, true) !== pageRecords) {
+        if (tablesView.getUint32(4, true) !== pageRecords) {
             throw new Error('.pikelet corpus page size disagrees with manifest');
         }
         const recordOffsets = new Float64Array(recordCount + 1);
@@ -1161,14 +1134,11 @@ export async function openPikeletFile(input, options = {}) {
             }
             recordOffsets[i] = value;
         }
-        let pageTable = null;
-        if (perRecord) {
-            pageTable = tables.slice(offsetsAt + 8 * (recordCount + 1), tablesBytes);
-            if (await sha256hex(pageTable) !== manifest.corpus.pageTableSha256) {
-                throw new Error('.pikelet corpus page table failed hash verification');
-            }
+        const pageTable = tables.slice(offsetsAt + 8 * (recordCount + 1), tablesBytes);
+        if (await sha256hex(pageTable) !== manifest.corpus.pageTableSha256) {
+            throw new Error('.pikelet corpus page table failed hash verification');
         }
-        const corpusIntegrity = perRecord ? (verifyRecords ? 'per-record-sha256' : 'per-record-sha256 (unverified by option)') : 'segment-sha256';
+        const corpusIntegrity = verifyRecords ? 'per-record-sha256' : 'per-record-sha256 (unverified by option)';
 
         // Per-page record-digest cache: a page is fetched (one read of
         // 32 * pageRecords bytes), verified against the page table, and kept
@@ -1214,7 +1184,7 @@ export async function openPikeletFile(input, options = {}) {
             return record;
         };
 
-        // One record's stored bytes, read and (on format 2) verified against
+        // One record's stored bytes, read and verified against
         // its per-record digest. hydrate() parses these; `compact` (6.3)
         // copies them verbatim through the chain's __recordBytes seam.
         const readRecordBytes = async (id) => {
@@ -1226,7 +1196,7 @@ export async function openPikeletFile(input, options = {}) {
             // With options.blobCache a verified record is keyed by its own
             // digest, so the digest comes first; another process may already
             // have fetched the record. Only verified reads use the cache.
-            const cacheable = perRecord && verifyRecords && options.blobCache;
+            const cacheable = verifyRecords && options.blobCache;
             let digest = null;
             if (cacheable) {
                 const page = Math.floor(id / pageRecords);
@@ -1236,7 +1206,7 @@ export async function openPikeletFile(input, options = {}) {
                 if (cached) return cached;
             }
             const bytes = await readChecked(source, corpus.offset + start, end - start, `corpus record ${id}`, maxRecordBytes, fileBytes);
-            if (perRecord && verifyRecords) {
+            if (verifyRecords) {
                 if (!digest) {
                     const page = Math.floor(id / pageRecords);
                     const at = 32 * (id - page * pageRecords);
@@ -1455,13 +1425,11 @@ export async function openPikeletFile(input, options = {}) {
                     // True only after a full vectors pass (verifyIndexVectors
                     // at open, or verifyVectors() later).
                     vectorsVerified: sketch.vectorsVerified === true,
-                    // 'per-row-sha256' when the embedded sketch is format 2
-                    // (every rerank row verified on its own read against the
-                    // identity-anchored page-hash table); 'segment-sha256'
-                    // for format-1 sketches, where rows are committed but
-                    // unverified until a full vectors pass.
-                    indexRowIntegrity: sketch.formatVersion >= 2 && sketch.verifyRows !== false
-                        ? 'per-row-sha256' : 'segment-sha256',
+                    // Every rerank row is verified on its own read against
+                    // the identity-anchored page-hash table, unless the
+                    // caller opened with verification off.
+                    indexRowIntegrity: sketch.verifyRows !== false
+                        ? 'per-row-sha256' : 'per-row-sha256 (unverified by option)',
                     // 'engine' once a WASM scan kernel serves the resident
                     // scan (auto-staged or injected); 'js' before staging
                     // resolves and forever if it fails or was disabled.
@@ -1712,8 +1680,8 @@ export async function openPikeletFile(input, options = {}) {
                     // The base's own encoder, for `append` (6.1): a kind-3 base carries the
                     // teacher, so a pack can compile its own successors with no download.
                     // Resolving it here, not in the producer, makes substituting a different
-                    // encoder impossible. Null for kinds that cannot embed passages: kind 1
-                    // (query encoder only) and kind 4 (a layer, which inherits).
+                    // encoder impossible. Null for kinds that cannot embed passages: kind 2
+                    // (the host's encoder) and kind 4 (a layer, which inherits).
                     async passageEmbedder() {
                         assertOpen();
                         if (qiKind !== 3 || !resolveEmbedder) return null;

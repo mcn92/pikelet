@@ -232,26 +232,6 @@ export function buildLexicalSegment(texts) {
   };
 }
 
-// Corpus layout v1 (format 1, profile pikelet-complete-v1): count + offsets +
-// records, integrity by whole-segment digest only. Kept for producing
-// format-1 files (compatibility fixtures, readers that predate format 2);
-// new artifacts use buildCorpusSegment() below.
-export function buildCorpusSegmentFromBuffers(records) {
-  const count = records.length;
-  const prefix = 4 + 8 * (count + 1);
-  const total = prefix + records.reduce((sum, b) => sum + b.length, 0);
-  const out = Buffer.alloc(total);
-  out.writeUInt32LE(count, 0);
-  let cursor = prefix;
-  for (let id = 0; id < count; id++) {
-    out.writeBigUInt64LE(BigInt(cursor), 4 + 8 * id);
-    out.set(records[id], cursor); // set(), not copy(): records may be plain Uint8Arrays
-    cursor += records[id].length;
-  }
-  out.writeBigUInt64LE(BigInt(cursor), 4 + 8 * count);
-  return out;
-}
-
 // Corpus layout v2 (format 2, profile pikelet-complete-v2): per-record
 // integrity that a reader can check on the single range read that hydrates
 // a record, without fetching the rest of the segment (contract 4.1 / 7):
@@ -442,12 +422,10 @@ function selfQueriesFromSnapshot(graph, maxQueries) {
   return queries;
 }
 
-// Container format version follows the profile string: pikelet-complete-v1
-// files carry corpus layout v1 and header version 1; pikelet-complete-v2
+// Container format version follows the profile string: pikelet-complete-v2
 // files carry corpus layout records-v2 (buildCorpusSegment) and header
-// version 2, so readers that predate per-record integrity reject them
-// explicitly instead of misreading the corpus tables.
-export const PROFILE_V1 = 'pikelet-complete-v1';
+// version 2. Format 1 (pikelet-complete-v1, corpus layout v1 without
+// per-record digests) was dropped in 0.17.
 export const PROFILE_V2 = 'pikelet-complete-v2';
 // A layer is a complete-profile container under formatVersion 2 with its own
 // manifest profile string (LAYERED_PROFILE.md 4.1). A reader that predates the
@@ -455,37 +433,34 @@ export const PROFILE_V2 = 'pikelet-complete-v2';
 // existing "unsupported profile" error, which is the intended behavior: a layer
 // opened alone would silently serve a fraction of a corpus.
 export const PROFILE_LAYER = 'pikelet-layer-v1';
-export const FORMAT_VERSIONS = { [PROFILE_V1]: 1, [PROFILE_V2]: 2, [PROFILE_LAYER]: 2 };
+export const FORMAT_VERSIONS = { [PROFILE_V2]: 2, [PROFILE_LAYER]: 2 };
 
 export function assemblePikeletFile(manifestFields, segments, outPath) {
   const formatVersion = FORMAT_VERSIONS[manifestFields.profile];
   if (!formatVersion) {
-    throw new Error(`manifest.profile must be ${PROFILE_V1} or ${PROFILE_V2}, got ${manifestFields.profile}`);
+    throw new Error(`manifest.profile must be ${PROFILE_V2} or ${PROFILE_LAYER}, got ${manifestFields.profile}`);
   }
   const isLayer = manifestFields.profile === PROFILE_LAYER;
   const layout = manifestFields.corpus?.layout;
   // A tombstone-only layer (4.1) carries a corpus object with records 0 and
   // MUST omit the layout fields, because it has no corpus segment to describe.
   const tombstoneOnlyLayer = isLayer && manifestFields.corpus?.records === 0;
-  if (formatVersion === 2 && !tombstoneOnlyLayer && layout !== CORPUS_LAYOUT_V2) {
+  if (!tombstoneOnlyLayer && layout !== CORPUS_LAYOUT_V2) {
     throw new Error(`${manifestFields.profile} requires manifest.corpus from buildCorpusSegment() (layout ${CORPUS_LAYOUT_V2})`);
   }
   if (tombstoneOnlyLayer && layout !== undefined) {
     throw new Error('a tombstone-only layer must omit corpus.layout');
   }
-  if (formatVersion === 1 && layout !== undefined) {
-    throw new Error(`${PROFILE_V1} carries corpus layout v1 (buildCorpusSegmentFromBuffers); got layout ${layout}`);
-  }
   if (!Number.isInteger(manifestFields.corpus?.records) || manifestFields.corpus.records < 0) {
     throw new Error('manifest.corpus.records must be a non-negative integer');
   }
-  // Format 2 additionally commits to the embedded sketch's 256-byte header
+  // The manifest commits to the embedded sketch's 256-byte header
   // under the identity. The header carries the sketch's metric/dim/count and
   // its residentSha256 / vectorsSha256, so anchoring the header anchors the
   // sketch's own integrity chain to the complete identity without forcing a
   // whole-segment read at open (the index segment stays lazy).
   let indexCommitment;
-  if (formatVersion >= 2 && !tombstoneOnlyLayer) {
+  if (!tombstoneOnlyLayer) {
     const index = segments.find((s) => s.kind === 'index');
     if (!index || index.bytes.length < 256) {
       throw new Error('index segment must carry a 256-byte sketch header');
