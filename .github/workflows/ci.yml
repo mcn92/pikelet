@@ -90,7 +90,19 @@ jobs:
       - name: Rebuild the inline-encoder kernels from encoder-spike/encoder.cpp
         run: npm run build:encoder
       - name: Committed WASM is byte-identical to the rebuild
+        id: drift
         run: git diff --exit-code --stat -- packages/pikelet-wasm/dist packages/pikelet-wasm/complete/encoder-kernels
+      # On drift, keep the rebuilt binaries so they can be compared with the
+      # committed ones (wasm-objdump, or a section-by-section diff).
+      - name: Upload the rebuilt binaries
+        if: failure() && steps.drift.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rebuilt-wasm
+          path: |
+            packages/pikelet-wasm/dist/
+            packages/pikelet-wasm/complete/encoder-kernels/
+          retention-days: 14
       - run: npm test
       - run: npm run test:simd
       # workerd entrypoint smoke (wrangler needs Node >= 20.3, so it lives in
