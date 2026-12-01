@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Retrieval-level verdict for the inline-transformer simulation: run the
-// 200 wiki eval queries through pancake-wiki.pancake three ways — the
+// 200 wiki eval queries through wiki.pikelet three ways — the
 // pack's shipped teacher embeddings, the fp32 re-encode, and the
 // block-u8 fake-quantized six-layer forward — and compare recall@10
 // against exact ground truth.
@@ -28,7 +28,7 @@ const sources = [
 ];
 
 for (const [label, vecFor] of sources) {
-    const search = await openPikeletFile(path.join(here, '..', 'pancake-wiki.pancake'), {
+    const search = await openPikeletFile(path.join(here, '..', 'wiki.pikelet'), {
         encodeQuery: async (text) => vecFor(evalQueries.findIndex((q) => q.text === text)),
     });
     let hits = 0;

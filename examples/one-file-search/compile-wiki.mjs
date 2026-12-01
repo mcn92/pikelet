@@ -5,14 +5,14 @@
 // is declared and verifiable, not embedded (contract section 4.4 mode 2);
 // the host executes it, exactly as the deployed wiki demo already does.
 //
-//   node compile-wiki.mjs                      # -> pancake-wiki.pancake (~535 MB)
-//   node compile.mjs --inspect pancake-wiki.pancake
+//   node compile-wiki.mjs                      # -> wiki.pikelet (~535 MB)
+//   node compile-wiki.mjs --inline-encoder     # -> wiki-inline.pikelet (the shelf pack)
+//   npx pikelet query wiki-inline.pikelet "how do volcanoes form"
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildQueryInterpSegment, buildCorpusSegment, buildLexicalSegment, assemblePikeletFile, PROFILE_V2 } from 'pikelet-wasm/complete/builder';
-import { inspect } from './compile.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The canonical pack layout is data-perm (k-means cluster order — a
@@ -103,13 +103,8 @@ async function buildInlineQueryInterp(packManifest) {
     declaration.copy(encoder, 12);
     vocab.copy(encoder, 12 + declaration.length);
     blob.copy(encoder, 12 + declaration.length + vocab.length);
-
-    const calibration = Buffer.from(JSON.stringify({
-        kind: 'retrieval-signals-v1',
-        asset: JSON.parse(fs.readFileSync(path.join(DATA, 'wiki-abstention.json'), 'utf8')),
-        vocabBloomBase64: fs.readFileSync(path.join(DATA, 'wiki-vocab.bloom')).toString('base64'),
-    }), 'utf8');
-    return buildQueryInterpSegment(3, encoder, calibration);
+    // No calibration argument: the builder writes the reserved region.
+    return buildQueryInterpSegment(3, encoder);
 }
 
 function buildWikiQueryInterp(packManifest) {
@@ -140,13 +135,7 @@ function buildWikiQueryInterp(packManifest) {
         testVectors,
     }), 'utf8');
 
-    const calibration = Buffer.from(JSON.stringify({
-        kind: 'retrieval-signals-v1',
-        asset: JSON.parse(fs.readFileSync(path.join(DATA, 'wiki-abstention.json'), 'utf8')),
-        vocabBloomBase64: fs.readFileSync(path.join(DATA, 'wiki-vocab.bloom')).toString('base64'),
-    }), 'utf8');
-
-    return buildQueryInterpSegment(2, encoderDeclaration, calibration);
+    return buildQueryInterpSegment(2, encoderDeclaration);
 }
 
 const packManifest = JSON.parse(fs.readFileSync(path.join(DATA, 'pack-manifest.json'), 'utf8'));
@@ -158,7 +147,6 @@ if (count !== packManifest.chunks) {
 const evaluationSegment = Buffer.from(JSON.stringify({
     packEvaluation: packManifest.evaluation,
     groundTruth: JSON.parse(fs.readFileSync(path.join(DATA, 'eval-gt.json'), 'utf8')),
-    abstentionProbes: JSON.parse(fs.readFileSync(path.join(DATA, 'wiki-abstention-probes.json'), 'utf8')),
 }), 'utf8');
 
 const inline = process.argv.includes('--inline-encoder');
@@ -187,7 +175,7 @@ const segments = [
     { kind: 'evaluation', bytes: evaluationSegment },
 ];
 
-const outPath = args[0] || path.join(here, inline ? 'pancake-wiki-inline.pancake' : 'pancake-wiki.pancake');
+const outPath = args[0] || path.join(here, inline ? 'wiki-inline.pikelet' : 'wiki.pikelet');
 const result = assemblePikeletFile({
     profile: PROFILE_V2,
     corpus: {

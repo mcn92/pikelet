@@ -16,7 +16,7 @@ import { openPikeletFile } from 'pikelet-wasm/complete';
 import { PikeletMcpClient } from '../../examples/mcp-knowledge-pack/mcp_client.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const packPath = path.resolve(process.argv[2] || path.join(ROOT, 'examples/one-file-search/pancake-wiki-inline.pancake'));
+const packPath = path.resolve(process.argv[2] || path.join(ROOT, 'examples/one-file-search/wiki-inline.pikelet'));
 const packDir = path.dirname(packPath);
 const packFile = path.basename(packPath);
 
@@ -83,7 +83,7 @@ async function main() {
       return sum + (m ? Number(m[2]) - Number(m[1]) + 1 : 0);
     }, 0);
     const section = Array.isArray(result?.results) ? result : result?.sections?.[0];
-    console.log(`matchQuality: ${section?.matchQuality}  confidence: ${section?.confidence?.toFixed(3)}`);
+    console.log(`grounding: uncovered ${JSON.stringify(section?.grounding?.uncovered ?? [])}`);
     for (const r of section?.results || []) {
       console.log(`  - record ${r.id}  (${r.title})  distance ${r.distance?.toFixed(4)}`);
       console.log(`    ${r.text.slice(0, 140).replace(/\n/g, ' ')}...`);

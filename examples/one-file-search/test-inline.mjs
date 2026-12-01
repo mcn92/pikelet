@@ -1,7 +1,11 @@
 #!/usr/bin/env node
-// Acceptance for the kind-3 artifact: open pancake-wiki-inline.pancake with
-// no host encoder and no ML runtime. If the large artifact is not present in
-// this ignored example directory, download the release asset first.
+// Acceptance for the kind-3 artifact: open the shelf's simple-wikipedia pack
+// with no host encoder and no ML runtime. The pack URL and identity come from
+// packs/packs.json, so this follows the shelf. If the pack is not present in
+// this ignored example directory, it is downloaded first.
+//
+//   node test-inline.mjs               # the shelf pack, identity pinned
+//   node test-inline.mjs some.pikelet  # a local build; identity reported, not pinned
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -15,10 +19,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // sketch); its eval ground truth is in permuted id space, matching the
 // artifact. data-full is the unpermuted source and its GT does not match.
 const DATA = path.join(here, '..', 'static-wiki-pack', 'data-perm');
-const pikeletPath = path.join(here, 'pancake-wiki-inline.pancake');
-const artifactUrl = 'https://github.com/mcn92/pikelet/releases/download/artifact-wiki-inline-v4/pancake-wiki-inline.pancake';
-const expectedIdentity = '1b180adf4c6cebb2dcd5615256df6a25dac5fda8738dbbc11d60af86046f97f3';
-const expectedBytes = 680029254;
+const shelf = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'packs', 'packs.json'), 'utf8'));
+const entry = shelf.packs.find((p) => p.name === 'simple-wikipedia');
+if (!entry) throw new Error('packs/packs.json has no simple-wikipedia entry');
+const localArg = process.argv[2];
+const pikeletPath = localArg ? path.resolve(localArg) : path.join(here, 'wiki-inline.pikelet');
+const artifactUrl = entry.url;
+const expectedIdentity = localArg ? null : entry.identity;
 const HEADER_BYTES = 64;
 
 let passed = 0;
@@ -77,11 +84,29 @@ async function download(url, outPath, redirects = 0) {
     await fs.promises.rename(tmpPath, outPath);
 }
 
+function readIdentity(filePath) {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        const header = Buffer.alloc(HEADER_BYTES);
+        const bytesRead = fs.readSync(fd, header, 0, HEADER_BYTES, 0);
+        if (bytesRead !== HEADER_BYTES || header.readUInt32LE(0) !== 0x31465350) {
+            throw new Error('not a .pikelet file (bad magic)');
+        }
+        return header.subarray(24, 56).toString('hex');
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
 async function ensureArtifact() {
+    if (localArg) {
+        if (!fs.existsSync(pikeletPath)) throw new Error(`${pikeletPath} not found`);
+        return;
+    }
     if (fs.existsSync(pikeletPath)) {
-        const stat = fs.statSync(pikeletPath);
-        if (stat.size === expectedBytes) return;
-        console.log(`local ${path.basename(pikeletPath)} has unexpected size ${stat.size}; re-downloading`);
+        const found = readIdentity(pikeletPath);
+        if (found === expectedIdentity) return;
+        console.log(`local ${path.basename(pikeletPath)} has identity ${found.slice(0, 12)}..., not the shelf's; re-downloading`);
         fs.rmSync(pikeletPath, { force: true });
     }
 
@@ -97,22 +122,10 @@ async function ensureArtifact() {
 
 await ensureArtifact();
 
-function readIdentity(filePath) {
-    const fd = fs.openSync(filePath, 'r');
-    try {
-        const header = Buffer.alloc(HEADER_BYTES);
-        const bytesRead = fs.readSync(fd, header, 0, HEADER_BYTES, 0);
-        if (bytesRead !== HEADER_BYTES || header.readUInt32LE(0) !== 0x31465350) {
-            throw new Error('not a .pikelet file (bad magic)');
-        }
-        return header.subarray(24, 56).toString('hex');
-    } finally {
-        fs.closeSync(fd);
-    }
-}
 
 const identity = readIdentity(pikeletPath);
-check('manifest identity matches release notes', identity === expectedIdentity, identity);
+if (expectedIdentity) check('manifest identity matches the shelf entry', identity === expectedIdentity, identity);
+else console.log(`local pack identity ${identity} (not pinned)`);
 
 const openStart = performance.now();
 const search = await openPikeletFile(pikeletPath);
@@ -121,7 +134,7 @@ const info = search.info();
 console.log(`opened ${path.basename(pikeletPath)} in ${(openMs / 1000).toFixed(1)}s: `
     + `${(info.fileBytes / 1048576).toFixed(0)} MiB, encoder ${info.encoder.kind}`);
 
-check('reader reports the same identity', info.identity === expectedIdentity, info.identity);
+check('reader reports the same identity', info.identity === identity, info.identity);
 check('opens with zero options (self-contained)', info.encoder.kind === 'inline-transformer-v1');
 const probe = await search.query('how do volcanoes form', { k: 5 });
 // The encoder opens lazily: until the first query forces (or the prefetch
@@ -133,14 +146,17 @@ check('declaration carries provenance once the encoder is loaded',
     loadedInfo.encoder.model === 'sentence-transformers/all-MiniLM-L6-v2'
     && loadedInfo.encoder.license === 'apache-2.0' && !!loadedInfo.encoder.attribution);
 check('inline encoder verified against its test vectors', loadedInfo.encoderVerified === true);
-check('natural-language query answers with hydrated results',
-    probe.matchQuality === 'strong' && probe.results.length === 5
-    && probe.results.every((r) => r.title && r.text && r.url),
-    `${probe.matchQuality}, ${probe.results.length} results`);
+check('natural-language query answers with hydrated, grounded results',
+    probe.results.length === 5
+    && probe.results.every((r) => r.title && r.text && r.url)
+    && probe.grounding && !probe.grounding.uncovered.includes('volcanoes'),
+    `${probe.results.length} results, uncovered ${JSON.stringify(probe.grounding?.uncovered)}`);
 
-const nonsense = await search.query('qzxv blorpt nym vex', { k: 5 });
-check('nonsense abstains or downgrades', nonsense.matchQuality !== 'strong',
-    `${nonsense.matchQuality} (${nonsense.confidence?.toFixed(3)})`);
+// Results always ship; grounding is what says a query's words are absent.
+const nonsense = await search.query('qzxv blorpt', { k: 5 });
+check('nonsense words are reported uncovered',
+    ['qzxv', 'blorpt'].every((w) => nonsense.grounding?.uncovered.includes(w)),
+    JSON.stringify(nonsense.grounding));
 
 const evaluation = await search.evaluation();
 check('artifact carries evaluation ground truth',

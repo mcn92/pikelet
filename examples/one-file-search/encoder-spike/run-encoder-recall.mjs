@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Full-stack acceptance for the inline encoder: WordPiece (JS) -> six-layer
 // fused-u8 forward (WASM) -> mean-pool + normalize -> recall@10 through
-// pancake-wiki.pancake against exact ground truth. The fake-quant torch
+// wiki.pikelet against exact ground truth. The fake-quant torch
 // simulation measured 82.4% for this exact weight encoding; matching it
 // means the WASM path is the simulation, realized.
 
@@ -45,7 +45,7 @@ function encode(text) {
 const evalQueries = JSON.parse(fs.readFileSync(path.join(DATA, 'eval-queries.json'), 'utf8'));
 const groundTruth = JSON.parse(fs.readFileSync(path.join(DATA, 'eval-gt.json'), 'utf8'));
 
-const search = await openPikeletFile(path.join(here, '..', 'pancake-wiki.pancake'), {
+const search = await openPikeletFile(path.join(here, '..', 'wiki.pikelet'), {
     encodeQuery: async (text) => encode(text),
 });
 let hits = 0;

@@ -18,6 +18,7 @@ live (`git log --follow <path>`).
 | `benchmarks/engine/benchmark_native.js`, `benchmark_dbpedia_50k_full.js` | Benchmarks that need the N-API addon |
 | `packages/pikelet/src/calibrate.mjs`, `packages/pikelet-wasm/complete/retrieval-abstention.mjs` | The fitted `matchQuality` model (`retrieval-signals-v1`): the fitter and the reader-side scorer, retired in 0.17 |
 | `scripts/calibration-harness.mjs` | Scored a pack's `matchQuality` against a labeled question set |
+| `examples/one-file-search/` | The docs-corpus spike: `compile.mjs` (a kind-1 student-encoder pack, refused by the 0.17 reader), the six-asset `search-reader.mjs` with its `abstention.mjs`, `demo.mjs`, `test.mjs`, `test-file.mjs`, the first browser page (`web/index.html`, `main.mjs`, the `ablation` page, `serve.mjs`, `test-browser.mjs`), and the per-category student-encoder experiments (`pilot-`/`eval-wiki-student.mjs`, `phase1-`/`eval-wiki-category.mjs`, `cluster-wiki.py`). Retired in 0.17 |
 | `benchmarks/beir/measure-inherited-fit.mjs`, `measure-bloom-pollution.mjs` | How an inherited fit and a chain's union vocabulary bloom held up under appends (LAYERED_PROFILE.md section 13) |
 
 The current product is the single-file `.pikelet` format and the `pikelet`

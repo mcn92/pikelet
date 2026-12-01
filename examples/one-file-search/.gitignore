@@ -1,6 +1,5 @@
-# Generated: node compile.mjs / npx vite build web. Whether a compiled
-# .pancake gets committed as the golden conformance fixture is an open
-# decision (spec/COMPLETE_PROFILE.md section 5).
+# Generated: node compile-wiki.mjs, test-inline.mjs downloads, and older
+# builds (*.pancake, web/dist/) from before 0.17.
 *.pancake
 *.pikelet
 *.tampered

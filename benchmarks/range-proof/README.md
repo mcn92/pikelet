@@ -15,7 +15,7 @@ and reports exactly how many bytes and HTTP range requests each step cost.
 node benchmarks/range-proof/proof.mjs [path/to/pack.pikelet]
 ```
 
-Defaults to `examples/one-file-search/pancake-wiki-inline.pancake` (the
+Defaults to `examples/one-file-search/wiki-inline.pikelet` (the
 648.5 MiB Simple English Wikipedia pack; build it first with `node
 examples/one-file-search/compile-wiki.mjs --inline-encoder` if it isn't
 present — needs `examples/static-wiki-pack/data-perm/` on disk). Prints,
@@ -70,7 +70,7 @@ subprocess, then drives it as an actual MCP client would — JSON-RPC 2.0
 over stdio (`initialize`, `tools/list`, `tools/call` with `list_packs` and
 `search`) — exactly what an agent framework's LLM tool caller does, not a
 direct call into the reader library. Reports each query's MCP response
-(matchQuality, confidence, cited records with snippets) next to the dumb
+(grounding, cited records with snippets) next to the dumb
 server's own range-request count and bytes for that call, pulled from the
 server's independent request log — so the "answer + citations" side and
 the "what actually went over the wire" side are shown from two different

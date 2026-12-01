@@ -343,6 +343,10 @@ from 46 to 26 at the cost of one correct answer; checking that every word of
 the answer appears in the passages (gate `support`) cut them to 30 but cost
 seven. The pack's own `matchQuality` didn't help: this copy of the pack
 predates the relevance calibrator and rated all 100 questions "strong".
+(Pikelet 0.17 removed `matchQuality`. The `verdict` gate in `rag_score.mjs`
+and the `matchQuality` columns in `pack_coverage.mjs` and
+`pack_rag_retrieve.mjs` record these pre-0.17 measurements; under 0.17 those
+fields read as undefined.)
 
 The kernel gives the same reply as torch on all 100 top-3 items (prompt
 reading 38 tokens/s, so a 561-token prompt takes 14.6 s; generation 21

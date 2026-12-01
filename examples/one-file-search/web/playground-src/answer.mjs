@@ -170,7 +170,7 @@ async function ask(question, { skipCheck = false } = {}) {
             els.anyway.hidden = true;
             els.stats.textContent = 'Searching the pack…';
             const t0 = performance.now();
-            const out = await search.query(question, { k: 5, showAbstained: true });
+            const out = await search.query(question, { k: 5 });
             searchMs = performance.now() - t0;
             const top = out.results.slice(0, PASSAGES);
             showPassages(top);

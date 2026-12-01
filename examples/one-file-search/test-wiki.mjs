@@ -2,9 +2,11 @@
 // Scale acceptance for the wiki .pikelet (456k chunks, kind-2 external
 // encoder). The 200 eval queries' precomputed MiniLM embeddings act as the
 // host encoder, so the whole container path — manifest verify, embedded
-// sketch at offset, corpus hydration, retrieval-signal abstention — is
-// exercised without loading a model. Pass bar: reproduce the pack
+// sketch at offset, corpus hydration, grounding — is exercised without
+// loading a model. Pass bar: reproduce the pack
 // fp32 augmented recall@10 at the recommended rerank (0.960).
+//
+//   node compile-wiki.mjs && node test-wiki.mjs [wiki.pikelet]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +16,7 @@ const here = path.dirname(new URL(import.meta.url).pathname);
 // data-perm: the pack's canonical cluster-ordered layout; its eval ground
 // truth is in permuted id space, matching artifacts compiled from it.
 const DATA = path.join(here, '..', 'static-wiki-pack', 'data-perm');
-const pikeletPath = path.join(here, 'pancake-wiki.pancake');
+const pikeletPath = process.argv[2] ? path.resolve(process.argv[2]) : path.join(here, 'wiki.pikelet');
 
 let passed = 0;
 let failed = 0;
@@ -59,7 +61,6 @@ check('encoder declaration pins model + test vectors',
 // against the pack's exact-brute-force ground truth.
 const t0 = performance.now();
 let hits10 = 0;
-let answered = 0;
 for (let i = 0; i < evalQueries.length; i++) {
     // augmented: lexical candidates join the exact rerank, distance order —
     // the mode this exact-NN metric measures (RRF-ordered hybrid trades
@@ -67,22 +68,20 @@ for (let i = 0; i < evalQueries.length; i++) {
     const out = await search.query(evalQueries[i].text, { k: 10, retrieval: 'augmented' });
     const truth = new Set(groundTruth[i]);
     for (const r of out.results) if (truth.has(r.id)) hits10++;
-    if (out.matchQuality !== 'none') answered++;
 }
 const queryMs = (performance.now() - t0) / evalQueries.length;
 const recall = hits10 / (evalQueries.length * 10);
 console.log(`  recall@10 over ${evalQueries.length} queries: ${(recall * 100).toFixed(1)}% `
     + `(fp32 reference 96.0% augmented at the recommended C=200); mean ${queryMs.toFixed(0)} ms/query`);
 check('recall@10 reproduces the pack evaluation (>= 0.95)', recall >= 0.95, recall.toFixed(4));
-check('in-domain queries are answered, not abstained', answered >= evalQueries.length * 0.95,
-    `${answered}/${evalQueries.length}`);
 
 // Hydration sanity: top hit for a title query resolves to a real record.
 const sample = await search.query(evalQueries[0].text, { k: 3 });
 check('hydrated records carry title/url/text', sample.results.length === 3
     && sample.results.every((r) => r.title && r.url && r.text));
 
-// Abstention: nonsense embedding routed through the retrieval-signal scorer.
+// Nonsense: a random embedding still returns neighbours (results always
+// ship); grounding is what reports the query's words absent.
 const noise = new Float32Array(dim);
 let state = 99;
 for (let d = 0; d < dim; d++) {
@@ -92,10 +91,11 @@ for (let d = 0; d < dim; d++) {
 let norm = 0;
 for (let d = 0; d < dim; d++) norm += noise[d] * noise[d];
 for (let d = 0; d < dim; d++) noise[d] /= Math.sqrt(norm);
-vectorFor.set('zzqx blorptt nym vex', noise);
-const nonsense = await search.query('zzqx blorptt nym vex', { k: 10 });
-check('nonsense query abstains or downgrades', nonsense.matchQuality !== 'strong',
-    `got ${nonsense.matchQuality} (${nonsense.confidence?.toFixed(3)})`);
+vectorFor.set('zzqx blorptt', noise);
+const nonsense = await search.query('zzqx blorptt', { k: 10 });
+check('nonsense words are reported uncovered',
+    ['zzqx', 'blorptt'].every((w) => nonsense.grounding?.uncovered.includes(w)),
+    JSON.stringify(nonsense.grounding));
 
 await search.close();
 console.log(`\nWiki .pikelet acceptance: ${passed} passed, ${failed} failed`);

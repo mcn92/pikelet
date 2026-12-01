@@ -86,7 +86,7 @@ wiki eval queries) -> six-layer fused-u8 WASM forward (encoder.cpp over the
   and embedding table costs one nine over 42 GEMVs — final-embedding
   cosine mean 0.999867 / min 0.999392 vs fp32.
 - End to end (run-encoder-recall.mjs): recall@10 = 82.4% through
-  pancake-wiki.pancake vs exact ground truth — identical to the torch
+  wiki.pikelet vs exact ground truth — identical to the torch
   fake-quant simulation, 0.4 points under the fp32 teacher (82.8%).
   Mean encode 12.5 ms/query single thread, ~20x faster than the current
   JS sketch scan (273 ms).

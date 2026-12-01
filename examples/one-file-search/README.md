@@ -1,5 +1,22 @@
 # One-file search
 
+A search engine as a single static file: corpus, index, query encoder and
+evaluation compiled into one content-addressed `.pikelet`
+(`spec/COMPLETE_PROFILE.md`), served from a plain static host over HTTP
+range requests, with no backend and no separate search service.
+
+```js
+import { openPikeletFile } from 'pikelet-wasm/complete';
+const search = await openPikeletFile('wikipedia.pikelet');   // or an HTTP range source
+const out = await search.query('how do volcanoes form');
+// { results: [{ title, text, url, distance, ... }],
+//   grounding: { covered: [...], uncovered: [...], ... } }
+```
+
+`grounding.uncovered` lists the query's words that the best-matching passage
+does not contain. Results always ship; an asked-for word in `uncovered` means
+that passage does not establish it.
+
 ## Live browser demo
 
 Open:
@@ -16,10 +33,10 @@ https://pub-6da2384a3bca4a44b2b2fa29a94cc811.r2.dev/wikipedia.pikelet
 ```
 
 The pack is a 648.5 MiB `.pikelet` file with 456,153 records, an embedded
-MiniLM query encoder, semantic and lexical retrieval, integrity metadata,
-and calibration data from an earlier release. There is no `/search`, `/embed`, `/query`, or
-`/api` backend; the browser reads byte ranges from that one URL and the
-playground shows the range requests as they happen.
+MiniLM query encoder, semantic and lexical retrieval, and integrity metadata.
+There is no `/search`, `/embed`, `/query`, or `/api` backend; the browser
+reads byte ranges from that one URL and the playground shows the range
+requests as they happen.
 
 To rebuild the playground from this checkout:
 
@@ -37,146 +54,90 @@ If you paste a different pack URL into the playground, that host must support
 request headers while exposing `Accept-Ranges`, `Content-Length`,
 `Content-Range`, and `ETag`.
 
-A search engine as a single static file. This example compiles the five
-Search Artifact components — corpus, index, encoder, evaluation,
-calibration — into one content-addressed `.pikelet`
-(`spec/COMPLETE_PROFILE.md`), and serves natural-language queries from it
-in Node and in the browser over HTTP range requests, with no backend and
-no separate search service.
+## Querying a pack on a static host from Node
 
 ```bash
-node compile.mjs                      # encoder-conformance assets -> pikelet-docs.pikelet (1.4 MiB)
-node compile.mjs --inspect pikelet-docs.pikelet
-node test-file.mjs                    # the file proves itself (goldens live inside it)
-npx vite build web                    # build the browser page
-node serve.mjs                        # http://127.0.0.1:8790 — search in the browser
-node test-browser.mjs                 # Chromium acceptance (needs playwright chromium)
+node remote-demo.mjs "who was the first person on the moon"
 ```
 
-```js
-import { openPikeletFile } from 'pikelet-wasm/complete';
-const search = await openPikeletFile('pikelet-docs.pikelet');   // or a range source
-const out = await search.query('how do workers restore snapshots');
-// { matchQuality: 'strong', confidence: 0.94, results: [{ title, text, sourcePath, ... }] }
-```
+mounts the wiki pack straight from a GitHub release asset and prints, per
+query, the range reads and bytes it cost. The first query pays for the
+lexical posting lists its words need; later queries reuse them.
 
 ## Wiki scale
 
-The live demo uses the current kind-3 inline Simple English Wikipedia pack:
-456,153 records in a 648.5 MiB `wikipedia.pikelet`. The file carries the
-corpus, semantic sketch, lexical index, inline MiniLM query encoder,
-integrity commitments, and calibration data; the browser mounts it over
-HTTP Range without downloading the whole file.
-
-The `compile-wiki.mjs` notes below describe the older wiki-scale compiler and
-historical kind-2 layout kept in this example for acceptance testing.
-
-The same container compiles the Simple English Wikipedia pack (456,153
-chunks, `examples/static-wiki-pack/data-full`) into a 512 MiB
-`pancake-wiki.pancake` — the profile's first kind-2 artifact: the MiniLM
-encoder is *declared* with verification vectors (contract section 4.4
-mode 2) rather than embedded, and calibration is the pack's
-retrieval-signal abstention model, bloom vocabulary included.
+`compile-wiki.mjs` compiles the Simple English Wikipedia pack
+(`examples/static-wiki-pack`, 456,153 chunks) into one `.pikelet`:
 
 ```bash
-node compile-wiki.mjs                 # data-perm -> pancake-wiki.pancake
-node compile.mjs --inspect pancake-wiki.pancake
-node test-wiki.mjs                    # 200 eval queries vs exact ground truth
+node compile-wiki.mjs --inline-encoder   # data-perm -> wiki-inline.pikelet (MiniLM inside the file)
+node compile-wiki.mjs                    # data-perm -> wiki.pikelet (MiniLM declared, host-run)
+node test-wiki.mjs                       # 200 eval queries vs exact ground truth (wiki.pikelet)
 ```
 
 compile-wiki builds from `data-perm` — the pack's canonical layout
 (k-means cluster-ordered rows, 192-dim 2:1-pooled sketch) — and warns
 loudly if only the unpermuted `data-full` source is present: building
 from it forfeits the layout and, historically, embedded a rejected
-96-dim sketch geometry that cost ~12 points of recall (the 82.8% era).
-At this scale the reader auto-stages the engine's SIMD scan kernel in the
-background (`info().residentScan` flips to `'engine'`), cutting mean query
-time from ~540 ms on the pure-JS scan to ~110 ms; results are identical
-either way, and the JS scan keeps serving if staging fails.
+96-dim sketch geometry that cost ~12 points of recall. At this scale the
+reader auto-stages the engine's SIMD scan kernel in the background
+(`info().residentScan` flips to `'engine'`), cutting mean query time from
+~540 ms on the pure-JS scan to ~110 ms; results are identical either way,
+and the JS scan keeps serving if staging fails.
 
-## Inline wiki artifact
+Without `--inline-encoder` the MiniLM encoder is *declared* with
+verification vectors (contract section 4.4 mode 2) rather than embedded,
+and the host supplies query embeddings; `test-wiki.mjs` supplies the eval
+queries' precomputed ones, so it runs without loading a model.
 
-The kind-3 inline transformer artifact is published as a GitHub release asset
-and mirrored to R2 for the live browser demo, not committed to git. Run one
-command; if the 649 MiB file is missing locally, the test downloads it into
-this ignored directory, verifies the manifest identity, and runs the
-self-contained query path:
+## Inline wiki acceptance
 
 ```bash
-node test-inline.mjs
+node test-inline.mjs                 # the shelf's simple-wikipedia pack
+node test-inline.mjs some.pikelet    # a local build
 ```
 
-Expected manifest identity:
+With no argument, the test takes the pack URL and identity from the
+`simple-wikipedia` entry in `packs/packs.json`, downloads the pack into this
+ignored directory if it is missing, and checks the identity. It then opens
+the pack with zero options, verifies the inline encoder against its test
+vectors, and checks hydration and grounding. If the local `data-perm` eval
+query files are present (permuted id space, matching the pack), it also runs
+the full 200-query augmented-recall sweep (gate: >= 94%).
 
-```text
-1b180adf4c6cebb2dcd5615256df6a25dac5fda8738dbbc11d60af86046f97f3
+## The Veyra ablation
+
+Three packs built from one small synthetic corpus, differing in a single
+record: the full pack says the Tovash project is housed in Chamber 17, the
+ablated pack has that record removed, and the chamber43 pack says Chamber 43.
+
+```bash
+npm run demo:veyra                                        # fetch and SHA-256-verify the packs
+node examples/one-file-search/web/public/reproduce-ablation.mjs
 ```
 
-If the local `data-perm` eval query files are present (permuted id space,
-matching the artifact), the same command also runs the full 200-query
-augmented-recall sweep (gate: >= 94%). Otherwise it runs the release-artifact
-smoke, provenance, identity, abstention, and embedded-evaluation checks.
+prints each pack's top passage and `grounding.uncovered` for the same
+question. See [docs/veyra-ablation.md](../../docs/veyra-ablation.md) and
+`web/veyra-corpus/README.md` for the source and rebuild recipe.
 
 ## Files
 
-- `compile.mjs` — assembles a `.pikelet` per the spec: 64 B header,
-  canonical-JSON manifest (its SHA-256 is the artifact identity), segment
-  table, and four segments — the index is an embedded `.pikelet-sketch`,
-  the corpus is an offsets table + JSON records (one range read per
-  hydration), encoder+calibration share one query-interpretation segment,
-  and the evaluation segment carries the golden queries. `--inspect`
-  verifies every digest.
-- `pikelet-file-reader.mjs` — now a shim over the published reader at
-  `pikelet-wasm/complete` (`complete/index.mjs` in this repo).
-  Environment-neutral: Node opens a path, the browser passes an HTTP range
-  source. Verifies the manifest identity and eager segments at open; the
-  sketch tier and corpus records stay lazy. Kind-1 files use a pure-JS
-  query path; kind-3 files load the reader-owned inline-transformer module
-  and WASM kernels from `packages/pikelet-wasm/complete/encoder-kernels/` (rebuilt and synced by
-  `encoder-spike/build-encoder.sh`).
-- `web/` — the browser host: an input box over the reader, showing per-query
-  range requests and bytes. `serve.mjs` is the entire hosting requirement:
-  static files + `Range` support. `web/ablation.html` is a two-panel
-  ablation demo (same question against a full pack and one missing/
-  contradicting a record) — `npm run demo:veyra` fetches its packs first
-  (see `web/veyra-corpus/README.md` for the source and rebuild recipe).
-- `web/playground-src/` / `web/playground-dist/` - the public live
-  playground source and built static output. The default pack URL points at
-  the R2-hosted Wikipedia pack above.
-- `search-reader.mjs`, `demo.mjs`, `test.mjs` — the original composition
-  spike over the legacy `03-edge-docs-search` Worker's six separate asset
-  files (now in `test/fixtures/encoder-conformance/`), kept as the
-  reference the one-file reader is tested against.
-- `abstention.mjs` — calibration scoring shared by both readers (extracted
-  from 03's worker.js).
-- `../../packages/pikelet-wasm/complete/builder.mjs` (`pikelet-wasm/complete/builder`) — shared
-  container assembly (canonical JSON, header + table layout, streamed
-  writes, the recall-vs-C rerank sweep) used by both compilers.
-- `compile-wiki.mjs` / `test-wiki.mjs` — the wiki-scale compiler and its
-  acceptance gate (see "Wiki scale" above).
+- `pikelet-file-reader.mjs`, `sources.mjs` — shims over the published reader
+  (`pikelet-wasm/complete`) and its HTTP range source, imported the way a
+  consumer would.
+- `remote-demo.mjs` — the static-host query demo above.
+- `compile-wiki.mjs`, `test-wiki.mjs`, `test-inline.mjs` — the wiki-scale
+  compiler and its acceptance tests.
+- `web/playground-src/`, `web/playground-dist/` — the live playground's
+  source and built static output.
+- `web/public/` — `reproduce-ablation.mjs` and `veyra.mcp.json` (mount the
+  Veyra packs in an MCP client).
+- `web/veyra-corpus/` — the Veyra corpus generator and pack fetcher.
+- `encoder-spike/` — builds the inline MiniLM encoder's WASM kernels
+  (`npm run build:encoder`).
+- `decoder-spike/` — a text-generation spike on the same integer kernel; a
+  showcase, not part of either package.
 
-- `test-inline.mjs` - downloads the published kind-3 inline wiki artifact
-  when needed and verifies the zero-option natural-language query path.
-
-## What the acceptance tests establish
-
-- `test-file.mjs` (15 checks): the golden queries come from the file's own
-  evaluation segment — the artifact carries its conformance fixtures — and
-  all 10 reproduce their labels; hydrated results byte-match the source
-  corpus; the one-file reader returns identical results to the six-asset
-  spike; a tampered segment fails its digest on read.
-- `test-browser.mjs` (6 checks, real Chromium): the page opens the file
-  over HTTP ranges, verifies the resident hash, answers a docs question
-  with hydrated results and calibrated confidence, abstains on an
-  out-of-domain query, and provably fetches by range rather than
-  downloading the file.
-
-## Numbers (docs corpus: 208 chunks, 384D)
-
-- File: 1.40 MiB total — encoder 1.15 MiB, corpus 147 KiB, index 99 KiB,
-  evaluation 4.5 KiB.
-- Open: ~23 KiB resident (sketch tier + corpus offsets) plus the encoder;
-  browser cold open is a handful of range requests.
-- Query: sketch scan + source-tuned parallel rerank row reads + parallel
-  hydration; single-digit-millisecond embeds for kind 1, encoder-dominated
-  latency for kind 3.
+The original docs-corpus spike (a student-encoder pack, its six-asset
+reader, and the first browser page) was retired in 0.17 and is in
+`archive/v0/examples/one-file-search/`.

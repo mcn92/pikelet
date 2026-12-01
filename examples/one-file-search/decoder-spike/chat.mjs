@@ -110,7 +110,7 @@ function pick(logits) {
 // With a pack: search it, print the sources, and return the grounded prompt,
 // or null when the names check finds a name or number no passage contains.
 async function packPrompt(question) {
-  const { results } = await pack.query(question, { k: K, showAbstained: true });
+  const { results } = await pack.query(question, { k: K });
   results.forEach((r, i) => process.stderr.write(`[${i + 1}] ${r.title}\n`));
   const shown = new Set(results.flatMap((r) => toks(r.text)).map((t) => t.toLowerCase()));
   const missing = names(question).filter((t) => !shown.has(t.toLowerCase()));

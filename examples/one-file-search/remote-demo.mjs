@@ -71,7 +71,7 @@ for (const [i, question] of questions.entries()) {
     const used = { requests: requests - before.requests, bytes: bytes - before.bytes };
     totals.push(used);
 
-    console.log(`matchQuality: ${out.matchQuality}   confidence: ${out.confidence?.toFixed(3)}`);
+    console.log(`grounding: uncovered ${JSON.stringify(out.grounding?.uncovered ?? [])}`);
     for (const r of out.results) {
         console.log(`  - ${r.title}  (${r.sourcePath || r.url || ''})`);
     }

@@ -472,9 +472,7 @@ async function runQuery() {
     const before = { ...stats };
     const t0 = performance.now();
     try {
-        // showAbstained: results always ship, as pikelet mcp returns them;
-        // the wiki pack's old calibration would otherwise withhold some.
-        const out = await search.query(text, { k: 5, showAbstained: true });
+        const out = await search.query(text, { k: 5 });
         const ms = performance.now() - t0;
         const usedReq = stats.requests - before.requests;
         const usedBytes = stats.bytes - before.bytes;
@@ -691,7 +689,7 @@ async function runAblationPanel(url, question, badgeEl, answerEl, recordEl) {
         // The nearest passage is shown even when the fact is gone, as an
         // agent would receive it; grounding is what says it does not
         // answer. k: 5 so the best-matching passage can be named.
-        const out = await packSearch.query(question, { k: 5, showAbstained: true });
+        const out = await packSearch.query(question, { k: 5 });
         badgeEl.innerHTML = groundingHtml(out);
         if (out.results.length === 0) {
             answerEl.textContent = 'No results.';
@@ -717,7 +715,7 @@ async function runFullPanel(question) {
         fullPackAnswerCache.set(question, (async () => {
             const source = httpRangeSource(`${VEYRA_BASE}/veyra.pikelet`);
             const packSearch = await openPikeletFile(source);
-            return packSearch.query(question, { k: 5, showAbstained: true });
+            return packSearch.query(question, { k: 5 });
         })());
     }
     ablationEls.fullBadge.innerHTML = '';
