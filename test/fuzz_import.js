@@ -19,14 +19,23 @@
  *   - Zero-length and minimal payloads
  *   - Valid snapshot followed by post-search to verify index is still usable
  *
- * Usage:
- *   node test/fuzz_import.js [--rounds N] [--seed N]
+ * A case passes only if the input is rejected with a PikeletError carrying
+ * a rejection code, or accepted into an index that then works. Any other
+ * error (a WebAssembly trap, an abort, INTERNAL_INVARIANT) fails it.
  *
- * Exit code 0 = no crashes or hangs. Non-zero = failure.
+ * Usage:
+ *   node test/fuzz_import.js [--rounds N] [--seed N] [--timeout-s N]
+ *
+ * The cases run in a child process with a deadline (default 300 s): import
+ * is synchronous, so a hang can only be caught from outside.
+ *
+ * Exit code 0 = every case passed. 1 = a case failed; 2 = the harness threw;
+ * 3 = deadline exceeded (a hang); 4 = the process died on a signal.
  */
 
 'use strict';
 
+const { spawnSync } = require('node:child_process');
 const Pikelet = require('pikelet-wasm');
 
 // ─── PRNG (seeded xoshiro128** for reproducibility) ─────────────────────────
@@ -96,20 +105,45 @@ function extractWasmPayload(exported) {
     return exported.slice(20);
 }
 
+// The element count the engine payload's own header claims, as the import
+// path reads it (v1 headers at offset 12, v0 at 8); 0 if unreadable.
+const RAW_V1_MAGICS = new Set([FLOAT_MAGIC, UINT8_MAGIC]);
+function payloadCount(wasmBytes) {
+    if (wasmBytes.length < 16) return 0;
+    const view = new DataView(wasmBytes.buffer, wasmBytes.byteOffset, wasmBytes.byteLength);
+    return RAW_V1_MAGICS.has(view.getUint32(0, true))
+        ? view.getUint32(12, true)
+        : view.getUint32(8, true);
+}
+
+// Wraps an engine payload in a v3 envelope the way export() does: one
+// identity mapping per element the payload claims, nextExtId = count. The
+// envelope must be consistent with the payload, or the JS envelope check
+// rejects every case before the engine's deserializer sees a byte (which is
+// what an earlier version of this harness did: it wrote zero mappings, so no
+// mutation ever reached the C++ parser). A count too large to map is left
+// unmapped; that mismatch is the JS check's job to reject.
+const MAX_WRAPPED_MAPPINGS = 1 << 16;
 function wrapInEnvelope(wasmBytes, dim, quantized) {
-    const mappingCount = 0;
+    const claimed = payloadCount(wasmBytes);
+    const mappingCount = claimed <= MAX_WRAPPED_MAPPINGS ? claimed : 0;
     const headerSize = 32;
-    const result = new Uint8Array(headerSize + wasmBytes.length);
+    const wasmOffset = headerSize + mappingCount * 8;
+    const result = new Uint8Array(wasmOffset + wasmBytes.length);
     const view = new DataView(result.buffer);
     view.setUint32(0, PIKELET_MAGIC, true);
     view.setUint32(4, 3, true); // version
     view.setUint32(8, dim, true);
     view.setUint32(12, 1, true); // cosine
     view.setUint32(16, quantized ? 1 : 0, true);
-    view.setUint32(20, 0, true); // nextExtId
+    view.setUint32(20, mappingCount, true); // nextExtId
     view.setUint32(24, mappingCount, true);
     view.setUint32(28, wasmBytes.length, true);
-    result.set(wasmBytes, headerSize);
+    for (let i = 0; i < mappingCount; i++) {
+        view.setUint32(headerSize + i * 8, i, true);     // internal id
+        view.setUint32(headerSize + i * 8 + 4, i, true); // external id
+    }
+    result.set(wasmBytes, wasmOffset);
     return result;
 }
 
@@ -147,51 +181,105 @@ function ok(condition, label) {
     }
 }
 
+// What a clean rejection looks like. Bad data must surface as a PikeletError
+// carrying one of these codes. Anything else (a WebAssembly.RuntimeError from
+// a trap, an Emscripten abort, a TypeError, INTERNAL_INVARIANT) is a defect
+// in the reader and fails the run; counting it as "rejected" would let a
+// memory-safety crash pass as correct behaviour.
+const CODES = Pikelet.PIKELET_ERROR_CODES;
+const IMPORT_REJECTIONS = new Set([
+    CODES.SNAPSHOT_INVALID,
+    CODES.SNAPSHOT_CONFIG_MISMATCH,
+    CODES.SNAPSHOT_CAPACITY_EXCEEDED,
+    // Size fields near SIZE_MAX legitimately fail the allocation.
+    CODES.WASM_ALLOCATION_FAILED,
+]);
+const INPUT_REJECTIONS = new Set([
+    CODES.INVALID_VECTOR,
+    CODES.INVALID_ARGUMENT,
+    CODES.DIMENSION_MISMATCH,
+]);
+
+function describeError(e) {
+    if (!e || typeof e !== 'object') return String(e).slice(0, 120);
+    const code = e.code ? ` ${e.code}` : '';
+    return `${e.name || 'Error'}${code}: ${String(e.message).slice(0, 100)}`;
+}
+
+function isRejection(e, codes) {
+    return e instanceof Pikelet.PikeletError && codes.has(e.code);
+}
+
+// Passes when e is a clean rejection, fails (naming the error) otherwise.
+function expectRejection(label, e, codes) {
+    ok(isRejection(e, codes), isRejection(e, codes)
+        ? `${label}: rejected (${describeError(e)})`
+        : `${label}: failed with an unexpected error (${describeError(e)})`);
+}
+
+async function newIndex(dim, quantized) {
+    return Pikelet.create({
+        dim, maxElements: 1000, metric: 'cosine', quantized,
+        M: 8, efConstruction: 50, efSearch: 50,
+    });
+}
+
+// Import must either reject cleanly or leave a working index.
 async function tryImport(label, data, dim, quantized) {
-    let idx;
+    const idx = await newIndex(dim, quantized);
     try {
-        idx = await Pikelet.create({
-            dim, maxElements: 1000, metric: 'cosine', quantized,
-            M: 8, efConstruction: 50, efSearch: 50,
-        });
-        idx.import(data);
-        // If import succeeded, verify the index is still meaningfully functional.
-        const q = normalizedVec(dim);
-        const results = idx.search(q, Math.min(5, idx.count));
-        ok(Array.isArray(results), `${label}: search returns array after import`);
-        ok(idx.count >= 0 && Number.isInteger(idx.count), `${label}: count remains sane after import`);
-        ok(results.length <= idx.count, `${label}: result length bounded by count`);
-        if (idx.count > 0) {
-            const followUpId = idx.add(normalizedVec(dim));
-            ok(Number.isInteger(followUpId), `${label}: add works after import`);
-            const results2 = idx.search(q, Math.min(5, idx.count));
-            ok(Array.isArray(results2), `${label}: search still works after add`);
+        try {
+            idx.import(data);
+        } catch (e) {
+            expectRejection(label, e, IMPORT_REJECTIONS);
+            return;
         }
-    } catch (e) {
-        // Rejection is fine — that's the expected outcome for bad data
-        const msg = (e && e.message) ? e.message.slice(0, 60) : String(e).slice(0, 60);
-        ok(true, `${label}: rejected (${msg})`);
+        // Accepted: the index must now behave. Any throw from here on means
+        // import let through a snapshot the engine cannot use.
+        try {
+            const q = normalizedVec(dim);
+            const results = idx.search(q, Math.min(5, idx.count));
+            ok(Array.isArray(results), `${label}: search returns array after import`);
+            ok(idx.count >= 0 && Number.isInteger(idx.count), `${label}: count remains sane after import`);
+            ok(results.length <= idx.count, `${label}: result length bounded by count`);
+            if (idx.count > 0) {
+                let followUpId = null;
+                try {
+                    followUpId = idx.add(normalizedVec(dim));
+                } catch (e) {
+                    // A snapshot can legitimately arrive full.
+                    if (!(e instanceof Pikelet.PikeletError && e.code === CODES.INDEX_FULL)) throw e;
+                }
+                if (followUpId !== null) ok(Number.isInteger(followUpId), `${label}: add works after import`);
+                const results2 = idx.search(q, Math.min(5, idx.count));
+                ok(Array.isArray(results2), `${label}: search still works after add`);
+            }
+        } catch (e) {
+            ok(false, `${label}: accepted import, then failed (${describeError(e)})`);
+        }
     } finally {
-        if (idx) idx.dispose();
+        disposeOrFail(label, idx);
     }
 }
 
 async function mustReject(label, data, dim, quantized) {
-    let idx;
+    const idx = await newIndex(dim, quantized);
     try {
-        idx = await Pikelet.create({
-            dim, maxElements: 1000, metric: 'cosine', quantized,
-            M: 8, efConstruction: 50, efSearch: 50,
-        });
         idx.import(data);
-        const q = normalizedVec(dim);
-        const results = idx.search(q, Math.min(5, idx.count));
-        ok(false, `${label}: accepted malformed import (count=${idx.count}, results=${results.length})`);
+        ok(false, `${label}: accepted malformed import (count=${idx.count})`);
     } catch (e) {
-        const msg = (e && e.message) ? e.message.slice(0, 60) : String(e).slice(0, 60);
-        ok(true, `${label}: rejected (${msg})`);
+        expectRejection(label, e, IMPORT_REJECTIONS);
     } finally {
-        if (idx) idx.dispose();
+        disposeOrFail(label, idx);
+    }
+}
+
+// dispose() itself trapping is a defect too, not something to swallow.
+function disposeOrFail(label, idx) {
+    try {
+        idx.dispose();
+    } catch (e) {
+        ok(false, `${label}: dispose failed (${describeError(e)})`);
     }
 }
 
@@ -572,7 +660,7 @@ async function fuzzInputValidation() {
             idx.add(nanVec);
             ok(false, `${label}: accepted NaN vector`);
         } catch (e) {
-            ok(true, `${label}: rejected NaN vector`);
+            expectRejection(`${label}: NaN vector`, e, INPUT_REJECTIONS);
         }
 
         // Infinity vector — must be rejected
@@ -582,7 +670,7 @@ async function fuzzInputValidation() {
             idx.add(infVec);
             ok(false, `${label}: accepted Infinity vector`);
         } catch (e) {
-            ok(true, `${label}: rejected Infinity vector`);
+            expectRejection(`${label}: Infinity vector`, e, INPUT_REJECTIONS);
         }
 
         // Search with NaN query — must be rejected
@@ -590,7 +678,7 @@ async function fuzzInputValidation() {
             idx.search(nanVec, 3);
             ok(false, `${label}: accepted NaN search query`);
         } catch (e) {
-            ok(true, `${label}: rejected NaN search`);
+            expectRejection(`${label}: NaN search`, e, INPUT_REJECTIONS);
         }
 
         // Search with k > count
@@ -598,7 +686,7 @@ async function fuzzInputValidation() {
             const r = idx.search(normalizedVec(dim), 9999);
             ok(r.length <= idx.count, `${label}: k>count returns at most count results`);
         } catch (e) {
-            ok(true, `${label}: rejected k>count`);
+            expectRejection(`${label}: k>count`, e, INPUT_REJECTIONS);
         }
 
         idx.dispose();
@@ -626,73 +714,45 @@ async function fuzzQuantizedScaleCorruption(snapshot) {
     ];
 
     for (const p of poisonValues) {
-        // Poison all scales
-        {
-            const mutated = new Uint8Array(raw);
-            const mv = new DataView(mutated.buffer);
-            for (let i = 0; i < count; i++) {
-                mv.setFloat32(scalesOffset + i * 4, p.val, true);
-            }
-            const wrapped = wrapInEnvelope(mutated, snapshot.dim, snapshot.quantized);
-            const idx = await Pikelet.create({
-                dim: snapshot.dim, maxElements: 1000, metric: 'cosine', quantized: true,
-                M: 8, efConstruction: 50, efSearch: 50,
-            });
-            try {
-                idx.import(wrapped);
-                // Search must terminate — this is the key check
-                const q = normalizedVec(snapshot.dim);
-                const t0 = performance.now();
-                const results = idx.search(q, 5);
-                const elapsed = performance.now() - t0;
-                ok(elapsed < 5000, `scale=${p.desc}: search terminates (${elapsed.toFixed(0)}ms)`);
-                ok(Array.isArray(results), `scale=${p.desc}: search returns array`);
-                // Verify distances are finite (NaN distances indicate broken comparisons)
-                const allFinite = results.every(r => Number.isFinite(r.distance));
-                if (!allFinite) {
-                    ok(false, `scale=${p.desc}: search returned non-finite distances`);
-                } else {
-                    ok(true, `scale=${p.desc}: distances are finite`);
-                }
-            } catch (e) {
-                ok(true, `scale=${p.desc}: rejected`);
-            } finally {
-                idx.dispose();
-            }
-        }
+        await poisonQuantParams(snapshot, raw, scalesOffset, count, p, 'scale');
+        await poisonQuantParams(snapshot, raw, offsetsOffset, count, p, 'offset');
+    }
+}
 
-        // Poison all offsets
-        {
-            const mutated = new Uint8Array(raw);
-            const mv = new DataView(mutated.buffer);
-            for (let i = 0; i < count; i++) {
-                mv.setFloat32(offsetsOffset + i * 4, p.val, true);
-            }
-            const wrapped = wrapInEnvelope(mutated, snapshot.dim, snapshot.quantized);
-            const idx = await Pikelet.create({
-                dim: snapshot.dim, maxElements: 1000, metric: 'cosine', quantized: true,
-                M: 8, efConstruction: 50, efSearch: 50,
-            });
-            try {
-                idx.import(wrapped);
-                const q = normalizedVec(snapshot.dim);
-                const t0 = performance.now();
-                const results = idx.search(q, 5);
-                const elapsed = performance.now() - t0;
-                ok(elapsed < 5000, `offset=${p.desc}: search terminates (${elapsed.toFixed(0)}ms)`);
-                ok(Array.isArray(results), `offset=${p.desc}: search returns array`);
-                const allFinite = results.every(r => Number.isFinite(r.distance));
-                if (!allFinite) {
-                    ok(false, `offset=${p.desc}: search returned non-finite distances`);
-                } else {
-                    ok(true, `offset=${p.desc}: distances are finite`);
-                }
-            } catch (e) {
-                ok(true, `offset=${p.desc}: rejected`);
-            } finally {
-                idx.dispose();
-            }
+// Overwrites every per-row scale (or offset) with one poison value. Import
+// must reject cleanly or accept; if it accepts, search must terminate and
+// return finite distances.
+async function poisonQuantParams(snapshot, raw, fieldOffset, count, p, field) {
+    const label = `${field}=${p.desc}`;
+    const mutated = new Uint8Array(raw);
+    const mv = new DataView(mutated.buffer);
+    for (let i = 0; i < count; i++) {
+        mv.setFloat32(fieldOffset + i * 4, p.val, true);
+    }
+    const wrapped = wrapInEnvelope(mutated, snapshot.dim, snapshot.quantized);
+    const idx = await newIndex(snapshot.dim, true);
+    try {
+        try {
+            idx.import(wrapped);
+        } catch (e) {
+            expectRejection(label, e, IMPORT_REJECTIONS);
+            return;
         }
+        try {
+            // Search must terminate — this is the key check
+            const q = normalizedVec(snapshot.dim);
+            const t0 = performance.now();
+            const results = idx.search(q, 5);
+            const elapsed = performance.now() - t0;
+            ok(elapsed < 5000, `${label}: search terminates (${elapsed.toFixed(0)}ms)`);
+            ok(Array.isArray(results), `${label}: search returns array`);
+            // Non-finite distances indicate broken comparisons
+            ok(results.every(r => Number.isFinite(r.distance)), `${label}: distances are finite`);
+        } catch (e) {
+            ok(false, `${label}: accepted import, then failed (${describeError(e)})`);
+        }
+    } finally {
+        disposeOrFail(label, idx);
     }
 }
 
@@ -813,15 +873,43 @@ async function fuzzPostImportMutation(snapshot, label) {
 
 // ─── Main ───────────────────────────────────────────────────────────────────
 
+const WORKER_ENV = 'PIKELET_FUZZ_WORKER';
+
+// Reruns this file as a child with the same rounds and seed, and turns a
+// missed deadline or a death by signal into a failing exit code.
+function runUnderWatchdog(rounds, seed, timeoutS) {
+    const child = spawnSync(process.execPath,
+        [__filename, '--rounds', String(rounds), '--seed', String(seed)], {
+            stdio: 'inherit',
+            env: { ...process.env, [WORKER_ENV]: '1' },
+            timeout: timeoutS * 1000,
+            killSignal: 'SIGKILL',
+        });
+    if (child.error && child.error.code === 'ETIMEDOUT') {
+        console.error(`\nFAIL: no result within ${timeoutS} s; treating it as a hang (seed=${seed}, rerun with --seed ${seed})`);
+        process.exit(3);
+    }
+    if (child.error) throw child.error;
+    if (child.signal) {
+        console.error(`\nFAIL: harness died on ${child.signal} (seed=${seed}, rerun with --seed ${seed})`);
+        process.exit(4);
+    }
+    process.exit(child.status === null ? 1 : child.status);
+}
+
 async function main() {
     const args = process.argv.slice(2);
     let rounds = 100;
     let seed = Date.now() & 0xFFFFFFFF;
+    let timeoutS = 300;
 
     for (let i = 0; i < args.length; i++) {
         if (args[i] === '--rounds' && args[i + 1]) rounds = parseInt(args[i + 1], 10);
         if (args[i] === '--seed' && args[i + 1]) seed = parseInt(args[i + 1], 10);
+        if (args[i] === '--timeout-s' && args[i + 1]) timeoutS = parseInt(args[i + 1], 10);
     }
+
+    if (!process.env[WORKER_ENV]) return runUnderWatchdog(rounds, seed, timeoutS);
 
     rng = xoshiro128ss(seed);
     console.log(`Pikelet Import Fuzz Harness`);
