@@ -52,11 +52,14 @@ jobs:
       - run: npm run test:fuzz
 
   build-from-source:
-    # Rebuilds both engine variants from src/ with the pinned Emscripten
-    # toolchain and runs the suite against the fresh artifacts. This is the
-    # drift check: it fails loudly if the committed dist/ no longer matches
-    # what src/ produces, or if an emsdk change breaks patch_engine.py's
-    # exact-match patch of the minified glue.
+    # Rebuilds every shipped WASM binary from source with the pinned
+    # Emscripten toolchain: both engine variants (dist/) and the inline-encoder
+    # kernels (complete/encoder-kernels/). This is the drift check: the
+    # committed binaries are what npm publishes, and the build is
+    # reproducible, so the job fails if they differ by a byte from what the
+    # source produces. It also fails if an emsdk change breaks
+    # patch_engine.py's exact-match patch of the minified glue, and it runs
+    # the suite against the fresh build.
     name: Rebuild WASM from source (drift check)
     runs-on: ubuntu-latest
     steps:
@@ -84,6 +87,10 @@ jobs:
         run: npm run build:all
         env:
           EMCC: emcc
+      - name: Rebuild the inline-encoder kernels from encoder-spike/encoder.cpp
+        run: npm run build:encoder
+      - name: Committed WASM is byte-identical to the rebuild
+        run: git diff --exit-code --stat -- packages/pikelet-wasm/dist packages/pikelet-wasm/complete/encoder-kernels
       - run: npm test
       - run: npm run test:simd
       # workerd entrypoint smoke (wrangler needs Node >= 20.3, so it lives in
