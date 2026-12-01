@@ -170,3 +170,6 @@ benchmarks/beir/arctic-xs/
 # Compiled packs at the repo root (e.g. a scratch `pikelet compile` output).
 # Committed fixtures live under test/fixtures/ and are unaffected.
 /*.pikelet
+
+# c8 coverage output (npm run test:coverage)
+coverage/

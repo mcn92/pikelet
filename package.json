@@ -25,12 +25,14 @@
     "test:fuzz": "node test/fuzz_import.js --rounds 1000",
     "pack:dry-run": "node scripts/pack-dry-run.mjs",
     "test:tarball": "node scripts/test-tarball-install.mjs",
-    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run pack:dry-run && npm run test:tarball"
+    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run pack:dry-run && npm run test:tarball",
+    "test:coverage": "c8 npm test"
   },
   "engines": {
     "node": ">=18"
   },
   "devDependencies": {
+    "c8": "^12.0.0",
     "miniflare": "^4.20260409.0",
     "playwright": "^1.60.0",
     "typescript": "^7.0.2",

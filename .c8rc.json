@@ -1,0 +1,11 @@
+{
+  "all": false,
+  "include": ["packages/**"],
+  "exclude": [
+    "**/node_modules/**",
+    "packages/pikelet-wasm/dist/**",
+    "**/encoder-kernels/encoder*.mjs"
+  ],
+  "reporter": ["lcov", "text-summary"],
+  "reports-dir": "coverage"
+}

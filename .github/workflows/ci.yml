@@ -51,6 +51,36 @@ jobs:
       - run: npm test
       - run: npm run test:fuzz
 
+  # Coverage for SonarQube Cloud: npm test under c8 (V8 coverage across every
+  # test process, config in .c8rc.json), then the scanner, which reads
+  # sonar-project.properties and coverage/lcov.info. Node 24: Node 26's
+  # process.exit() can deadlock after WASM-heavy work, and coverage only
+  # needs one runtime. Fork pull requests get no secrets, so the job is
+  # skipped for them rather than failing on a missing token.
+  sonar:
+    name: Coverage and SonarQube Cloud scan
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the scanner uses blame to tell new code from old.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pikelet/models
+          key: pikelet-models-bge-small-en-v1.5-u8-3be1ede5
+      - run: npm ci --ignore-scripts
+      - run: npm run test:coverage
+      - uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   build-from-source:
     # Rebuilds every shipped WASM binary from source with the pinned
     # Emscripten toolchain: both engine variants (dist/) and the inline-encoder
