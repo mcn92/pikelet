@@ -11,6 +11,7 @@
     "build": "node scripts/build-engine.mjs",
     "build:scalar": "node scripts/build-all.mjs --scalar-only",
     "build:all": "node scripts/build-all.mjs",
+    "build:encoder": "bash examples/one-file-search/encoder-spike/build-encoder.sh",
     "bench": "node benchmarks/engine/run.js",
     "demo:data": "node scripts/make-demo-vectors.mjs",
     "demo:veyra": "node examples/one-file-search/web/veyra-corpus/fetch-veyra.mjs",
@@ -21,9 +22,10 @@
     "test:browser-encoder": "node test/browser_encoder.mjs",
     "test:worker-web": "node test/test_worker_web_entry.js",
     "test:simd": "node test/simd_parity.js",
-    "test:fuzz": "node test/fuzz_import.js",
+    "test:fuzz": "node test/fuzz_import.js --rounds 1000",
     "pack:dry-run": "node scripts/pack-dry-run.mjs",
-    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run pack:dry-run"
+    "test:tarball": "node scripts/test-tarball-install.mjs",
+    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run pack:dry-run && npm run test:tarball"
   },
   "engines": {
     "node": ">=18"

@@ -52,11 +52,14 @@ jobs:
       - run: npm run test:fuzz
 
   build-from-source:
-    # Rebuilds both engine variants from src/ with the pinned Emscripten
-    # toolchain and runs the suite against the fresh artifacts. This is the
-    # drift check: it fails loudly if the committed dist/ no longer matches
-    # what src/ produces, or if an emsdk change breaks patch_engine.py's
-    # exact-match patch of the minified glue.
+    # Rebuilds every shipped WASM binary from source with the pinned
+    # Emscripten toolchain: both engine variants (dist/) and the inline-encoder
+    # kernels (complete/encoder-kernels/). This is the drift check: the
+    # committed binaries are what npm publishes, and the build is
+    # reproducible, so the job fails if they differ by a byte from what the
+    # source produces. It also fails if an emsdk change breaks
+    # patch_engine.py's exact-match patch of the minified glue, and it runs
+    # the suite against the fresh build.
     name: Rebuild WASM from source (drift check)
     runs-on: ubuntu-latest
     steps:
@@ -84,6 +87,24 @@ jobs:
         run: npm run build:all
         env:
           EMCC: emcc
+      - name: Rebuild the inline-encoder kernels from encoder-spike/encoder.cpp
+        run: npm run build:encoder
+      # Content only: emcc writes .wasm files executable (0755) while git
+      # holds them as 100644, and a mode change is not drift.
+      - name: Committed WASM is byte-identical to the rebuild
+        id: drift
+        run: git -c core.fileMode=false diff --exit-code --stat -- packages/pikelet-wasm/dist packages/pikelet-wasm/complete/encoder-kernels
+      # On drift, keep the rebuilt binaries so they can be compared with the
+      # committed ones (wasm-objdump, or a section-by-section diff).
+      - name: Upload the rebuilt binaries
+        if: failure() && steps.drift.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rebuilt-wasm
+          path: |
+            packages/pikelet-wasm/dist/
+            packages/pikelet-wasm/complete/encoder-kernels/
+          retention-days: 14
       - run: npm test
       - run: npm run test:simd
       # workerd entrypoint smoke (wrangler needs Node >= 20.3, so it lives in
@@ -142,3 +163,29 @@ jobs:
           done
       - name: Report runner SIMD capability
         run: grep -o 'avx512[a-z]*\|avx2\|sse2' /proc/cpuinfo | sort -u | tr '\n' ' '; echo
+
+  install-from-tarballs:
+    # Packs both packages as publish does and installs the tarballs into an
+    # empty project outside the workspace, then loads every pikelet-wasm
+    # export and runs compile, query and the MCP server from that install.
+    # Every other job runs the workspace; this one runs what npm users get.
+    name: Install from packed tarballs (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      # The tarball leaves out the 24 MiB MiniLM blob; the installed CLI
+      # fetches it by pinned digest on its first compile, as a user's does.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pikelet/models
+          key: pikelet-models-minilm-inline-3b14685a
+      - run: npm ci --ignore-scripts
+      - run: npm run test:tarball
