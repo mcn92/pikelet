@@ -89,9 +89,11 @@ jobs:
           EMCC: emcc
       - name: Rebuild the inline-encoder kernels from encoder-spike/encoder.cpp
         run: npm run build:encoder
+      # Content only: emcc writes .wasm files executable (0755) while git
+      # holds them as 100644, and a mode change is not drift.
       - name: Committed WASM is byte-identical to the rebuild
         id: drift
-        run: git diff --exit-code --stat -- packages/pikelet-wasm/dist packages/pikelet-wasm/complete/encoder-kernels
+        run: git -c core.fileMode=false diff --exit-code --stat -- packages/pikelet-wasm/dist packages/pikelet-wasm/complete/encoder-kernels
       # On drift, keep the rebuilt binaries so they can be compared with the
       # committed ones (wasm-objdump, or a section-by-section diff).
       - name: Upload the rebuilt binaries
