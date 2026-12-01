@@ -594,4 +594,4 @@ console.log('journal: mcp install');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\nJournal conformance: ${passed} passed, ${failed} failed`);
-process.exit(failed > 0 ? 1 : 0);
+process.exitCode = failed > 0 ? 1 : 0;

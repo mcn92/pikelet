@@ -9,5 +9,10 @@ if (nodeWarning) console.error(nodeWarning);
 main(process.argv).catch((error) => {
   const code = Number.isInteger(error?.exitCode) ? error.exitCode : 2;
   console.error(error?.message || String(error));
-  process.exit(code);
+  // Exit on our own rather than through process.exit(): on Node 26,
+  // process.exit() can deadlock against a background V8 compile that is
+  // waiting for a GC. The unref'd timer forces the exit only if something
+  // still holds the event loop open.
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 1000).unref();
 });

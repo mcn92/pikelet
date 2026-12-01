@@ -115,6 +115,6 @@ async function main() {
   check('full-sketch tamper rejected at stage 2', s2rej && lateTamper.tier === 'micro');
 
   console.log(`Staged sketch conformance: ${passed} passed, ${failed} failed`);
-  if (failed) process.exit(1);
+  if (failed) process.exitCode = 1;
 }
 main().catch((e) => { console.error(e); process.exit(1); });

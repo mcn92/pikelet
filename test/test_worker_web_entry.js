@@ -106,7 +106,7 @@ async function main() {
 
   console.log(`\nPassed: ${passed}`);
   console.log(`Failed: ${failed}`);
-  process.exit(failed > 0 ? 1 : 0);
+  process.exitCode = failed > 0 ? 1 : 0;
 }
 
 main().catch(err => {

@@ -963,7 +963,7 @@ async function main() {
         for (const f of failures) console.log(`  - ${f}`);
     }
     console.log(`\n  seed=${seed} (rerun with --seed ${seed} to reproduce)`);
-    process.exit(failed > 0 ? 1 : 0);
+    process.exitCode = failed > 0 ? 1 : 0;
 }
 
 main().catch(e => {

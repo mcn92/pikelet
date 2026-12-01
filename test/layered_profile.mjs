@@ -3448,4 +3448,4 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
 }
 
 console.log(`\nLayered profile conformance: ${passed} passed, ${failed} failed`);
-process.exit(failed > 0 ? 1 : 0);
+process.exitCode = failed > 0 ? 1 : 0;

@@ -673,4 +673,4 @@ console.log('mcp install: checked paths, project-relative for Claude Code');
 }
 
 console.log(`\nMCP protocol conformance: ${passed} passed, ${failed} failed`);
-process.exit(failed > 0 ? 1 : 0);
+process.exitCode = failed > 0 ? 1 : 0;

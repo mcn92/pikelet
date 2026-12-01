@@ -570,4 +570,4 @@ check('a supported version gets no warning', nodeSupportWarning('24.22.1') === n
 check('an unsupported version gets one line naming the range', /Node 20\.20\.2 is unsupported.*>=22\.23\.4/.test(nodeSupportWarning('20.20.2') || '') && !nodeSupportWarning('20.20.2').includes('\n'));
 
 console.log(`\nNode transport: ${passed} passed, ${failed} failed`);
-process.exit(failed > 0 ? 1 : 0);
+process.exitCode = failed > 0 ? 1 : 0;

@@ -634,7 +634,7 @@ async function run() {
     }
 
     console.log(`\nSketch profile conformance: ${passed} passed, ${failed} failed`);
-    if (failed > 0) process.exit(1);
+    if (failed > 0) process.exitCode = 1;
 }
 
 run().catch((err) => {

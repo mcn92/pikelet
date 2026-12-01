@@ -28,6 +28,7 @@ jobs:
   test-committed-artifacts:
     name: Tests vs committed WASM (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +93,7 @@ jobs:
     # the suite against the fresh build.
     name: Rebuild WASM from source (drift check)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -144,6 +146,7 @@ jobs:
   test-browser-entry:
     name: Bundled browser consumer (Vite + Playwright)
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     # Playwright's image ships the three browsers and their system libraries.
     # Installing them on the runner (playwright install --with-deps) spent
     # 1 to 20 minutes in apt, depending on the Ubuntu mirror. The tag must
@@ -174,6 +177,7 @@ jobs:
     # including AVX-512, which runners may not execute.
     name: Engine ISA compile sweep
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -201,6 +205,7 @@ jobs:
     # Every other job runs the workspace; this one runs what npm users get.
     name: Install from packed tarballs (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:

@@ -3579,7 +3579,7 @@ async function main() {
     }
 
     console.log('');
-    process.exit(failed > 0 ? 1 : 0);
+    process.exitCode = failed > 0 ? 1 : 0;
 }
 
 main().catch(e => {
