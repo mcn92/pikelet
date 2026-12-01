@@ -1,18 +1,24 @@
 # Calibration: design notes
 
-`packages/pikelet/src/calibrate.mjs` fit the model behind a pack's
-`matchQuality` verdicts. `compile` no longer runs it (the next section says
-why); packs calibrated by 0.14.0 and earlier keep their fit, and the
-`pikelet-wasm` library still scores them with it. This page holds the
-reasoning and measurements behind that design, including the approaches
-that were tried and dropped. Release-visible changes are recorded in the
+`calibrate.mjs` fit the model behind a pack's `matchQuality` verdicts, and
+`retrieval-abstention.mjs` scored queries with it. `compile` stopped fitting
+in 0.15 and Pikelet 0.17 removed the verdict from the library, the CLI and
+the MCP server (the next section says why); both files are kept in
+`archive/v0/` for reference. Packs calibrated by 0.14.0 and earlier still
+carry their fit, and readers ignore it. This page holds the reasoning and
+measurements behind that design, including the approaches that were tried
+and dropped. Release-visible changes are recorded in the
 [CHANGELOG](../CHANGELOG.md).
 
 ## Why the verdict was dropped (2026-11)
 
-`pikelet mcp` and `pikelet query` no longer report `matchQuality`, and
-`compile` and `compact` no longer fit it; results carry their distances and
-`grounding` instead. Three measurements led there.
+`pikelet mcp` and `pikelet query` stopped reporting `matchQuality`, and
+`compile` and `compact` stopped fitting it; results carry their distances
+and `grounding` instead. Three measurements led there. In 0.17 the library
+followed: `query()` returns no `matchQuality` or `confidence`, a pre-0.15
+pack's `none` verdict no longer withholds its results, and layered chains
+lost the drift gate that kept an inherited fit valid
+(`LAYERED_PROFILE.md` 5.5).
 
 **A broad corpus breaks the fit.** A 1,377-article English Wikipedia pack
 (RAGPerf's text workload: its first 1,000 articles plus 377 articles that
@@ -63,9 +69,9 @@ knows nothing about was not tested.
 - **Signals.** Four topic features (`d0`, `margin`, `mean10`, `known_frac`)
   plus `coverage1`, the weighted fraction of the query's content words found
   in the best of the top retrieved passages. All are computed from the
-  reader's own retrieval (`__calibrationEvidence` in
-  `packages/pikelet-wasm/complete/index.mjs`), so the fit sees exactly the
-  evidence the reader scores at serve time.
+  reader's own retrieval (`__calibrationEvidence` in the reader, removed in
+  0.17), so the fit saw exactly the evidence the reader scored at serve
+  time.
 - **Target: relevance, not answerability.** Positives are verified on-topic
   template queries. Negatives are off-topic queries: the foreign bank plus
   gibberish. "none" means this pack does not cover the topic; "strong" means
@@ -121,7 +127,7 @@ scored on those sets plus the three regression sets in `test/relevance/`
   accepted (26), mostly as `weak`. On the held-out sets alone: 1 of 60
   hidden (18) and 11 of 32 accepted (11). Caps of 0.3 and 0.5 hid 4 and 7
   of 60 while accepting 7 and 5 of 32; 0.15 was chosen because hiding an
-  answer is the costlier error (the library withholds results under
+  answer is the costlier error (the library withheld results under
   `none` by default).
 
 What the gate does not do: questions on a covered topic that ask for a

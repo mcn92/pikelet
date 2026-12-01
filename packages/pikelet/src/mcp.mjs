@@ -447,7 +447,7 @@ function callListPacks(packs, mountFailures = [], mounting = []) {
       const info = mounted.search.info();
       // A chain's `records` is the cumulative row total across layers, which
       // counts tombstoned rows; `liveRecords` is what is searchable. The chain's
-      // own shape (depth, tombstones, inherited fit) is named rather than left for
+      // own shape (depth, tombstones) is named rather than left for
       // the model to infer.
       const isChain = Number.isInteger(info.layers) && info.layers > 1;
       return {

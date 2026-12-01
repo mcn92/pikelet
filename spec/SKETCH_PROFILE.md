@@ -115,9 +115,9 @@ download. The reference reader verifies `residentSha256` at open (default
 on, fail-closed when verification is requested but no crypto backend
 exists) and exposes `verifyVectors()` to check the vectors segment on
 demand, streamed in bounded chunks where the runtime provides a streaming
-hash. On **format 1** the hashes do not make individual range reads
+hash. On **format 1** the hashes did not make individual range reads
 verifiable — the transitional stance shared with the snapshot and range
-profiles. **Format 2** (section 2.4) closes that per-read: every fetched
+profiles; readers refuse format 1 since 0.17. **Format 2** (section 2.4) closes that per-read: every fetched
 row is verified against its digest page, and the page against the
 resident page-hash table, before it can influence a result. A bare v2
 file's chain still terminates in its own header, so an attacker who can
@@ -241,8 +241,8 @@ Mapping to the Search Artifact Contract's layers:
   segment; the vectors segment is the declared lazy segment. Result
   hydration is out of scope for v1 (corpus is an adjacent asset, as in the
   other transitional profiles).
-- **Identity (4.1):** format 1 is transitional — whole-segment hashes
-  only, as described in 2.1. Format 2 adds per-row commitments (2.4), so
+- **Identity (4.1):** format 1 was transitional — whole-segment hashes
+  only, as described in 2.1 — and is refused since 0.17. Format 2 adds per-row commitments (2.4), so
   every lazily fetched row is verified on its own read.
 - **Evaluation (4.6):** producers SHOULD ship recall-vs-C measurements as
   an adjacent asset and set `recommendedRerank`; this becomes a mandatory

@@ -36,7 +36,7 @@ npm run demo:veyra
 node examples/one-file-search/web/public/reproduce-ablation.mjs
 ```
 
-The script reproduces `matchQuality`, confidence, and retrieved evidence for the full, ablated, and Chamber 43 packs. The paired LLM-session results — declining to confirm the removed fact, answering Chamber 43 after the mutation, and declining without Veyra mounted — were run separately and are not scripted here.
+The script reproduced `matchQuality`, confidence, and retrieved evidence for the full, ablated, and Chamber 43 packs; since 0.17 it prints the top passage and `grounding.uncovered` instead (see the last section). The paired LLM-session results — declining to confirm the removed fact, answering Chamber 43 after the mutation, and declining without Veyra mounted — were run separately and are not scripted here.
 
 ## Packs compiled with 0.10 or later
 
@@ -47,6 +47,18 @@ full pack:     matchQuality: strong    grounding.uncovered: []
 ablated pack:  matchQuality: strong    grounding.uncovered: ["chamber", "housed"]
 ```
 
-The ablated pack still covers the Tovash project — its supervision and clearance records are there — so it is on topic and says so. The boundary around the removed fact moves to `grounding.uncovered`: no returned passage mentions a chamber, and the MCP `search` tool tells the model that an asked-for value in that list is not established. After 0.14.0, `pikelet mcp` reports only the grounding, and `compile` fits no verdict ([docs/calibration.md](calibration.md) explains why); the published packs keep theirs, which the `pikelet-wasm` library still returns.
+The ablated pack still covers the Tovash project — its supervision and clearance records are there — so it is on topic and says so. The boundary around the removed fact moves to `grounding.uncovered`: no returned passage mentions a chamber, and the MCP `search` tool tells the model that an asked-for value in that list is not established. After 0.14.0, `pikelet mcp` reports only the grounding, and `compile` fits no verdict ([docs/calibration.md](calibration.md) explains why).
+
+## Since 0.17
+
+0.17 removed the verdict from the library too: the published packs still carry their pre-0.10 fit, and readers ignore it. `reproduce-ablation.mjs` on the published packs now prints:
+
+```text
+full pack:      uncovered []          top passage: Registry: Tovash Location
+ablated pack:   uncovered ["tovash"]  top passage: Registry: Tovash Supervision
+chamber43 pack: uncovered []          top passage: Registry: Tovash Location
+```
+
+The ablated pack's grounding differs from the 0.10 rebuild above, and is the sharper signal. With the location record gone, the passage that covers the most of the question is *Registry: Corvane Location* ("The Corvane project is housed in Chamber 9"): it has `chamber`, `project` and `housed`, so grounding grades it and reports `tovash` uncovered. The only passage that mentions a chamber is about a different project, which is exactly what a model needs to see before citing it.
 
 ---

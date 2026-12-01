@@ -6,8 +6,9 @@ project and is licensed under the Apache License 2.0 (see `LICENSE`).
 **Status:** Not frozen. Format version 2 adds per-record corpus integrity
 (section 3.5), the host-encoder verification obligation for kind 2
 (section 3.6), the reader's bounded-read rules (section 4), and the CI
-conformance suite (section 5). Format-1 files
-remain readable; readers report which integrity stance a file carries.
+conformance suite (section 5). Since 0.17 readers refuse format 1, a
+format-1 embedded sketch, query-interpretation kind 1 and the Pancake-era
+profile strings, and the calibration region is reserved (section 3.6).
 **Profile of:** the Search Artifact Contract (`SEARCH_ARTIFACT_CONTRACT.md`, section 9.4)
 **File extension:** `.pikelet`
 **Magic:** `PSF1` (`0x31465350`, little-endian u32)
@@ -15,15 +16,16 @@ remain readable; readers report which integrity stance a file carries.
 ## 1. Purpose
 
 One file that is a search engine for one corpus. A complete artifact carries
-all five contract components — corpus, index, encoder, evaluation,
-calibration — under a single content-addressed identity, so that a reader
-can answer natural-language queries with hydrated, confidence-scored results
-using nothing but the file and byte-range reads against it.
+the contract's corpus, index, encoder and evaluation components under a
+single content-addressed identity, so that a reader can answer
+natural-language queries with hydrated, grounded results using nothing but
+the file and byte-range reads against it. (It carried a fifth, a fitted
+calibration, until 0.17; section 3.6.)
 
 The profile composes formats this repository has already frozen rather than
 inventing new ones: the index segment is a complete `.pikelet-sketch`
 artifact embedded verbatim, and the query-interpretation segment carries the
-existing student-encoder and calibration formats. The container contributes
+encoder. The container contributes
 identity, addressing, and the corpus layout — the three things the
 2026-08-13 composition spike (`examples/one-file-search/`) identified as
 missing between the components.
@@ -42,7 +44,8 @@ missing between the components.
 3. **One query-interpretation unit.** Encoder and calibration share a
    segment and a version, because calibration may consume the encoder's
    feature stream and hidden state, not only its output vector. They cannot
-   version independently.
+   version independently. (Since 0.17 the calibration region is reserved;
+   the segment layout is unchanged.)
 4. **Three query-interpretation kinds.** Kinds 1 and 2 were added
    2026-08-14 for the wiki-scale compile: inline student encoders (kind 1)
    and pinned external encoders with verification vectors (kind 2,
@@ -52,7 +55,8 @@ missing between the components.
    trade-off: each picks two of self-contained, small, and teacher-quality
    (kind 3 gives up small — its encoder bytes are ~24 MB; kind 1 gives up
    teacher quality; kind 2 gives up self-contained). A conforming reader
-   supports all three.
+   supports kinds 2 and 3; kind 1 was retired in 0.17 and readers MUST
+   refuse it.
 
 ## 3. File layout
 
@@ -71,7 +75,7 @@ All integers little-endian. All offsets absolute. Segments begin at
 | Offset | Type | Field | Notes |
 | ---: | --- | --- | --- |
 | 0 | u32 | magic | `0x31465350` (`PSF1`) |
-| 4 | u32 | formatVersion | `1` (corpus layout v1, profile `pikelet-complete-v1`) or `2` (corpus layout v2, profile `pikelet-complete-v2`); readers MUST reject other values |
+| 4 | u32 | formatVersion | `2` (corpus layout v2, profile `pikelet-complete-v2`); readers MUST reject other values, including `1` (corpus layout v1, profile `pikelet-complete-v1`, written through 0.4.0 and refused since 0.17) |
 | 8 | u32 | manifestBytes | length of the canonical manifest JSON (readers MUST reject > 16 MiB) |
 | 12 | u32 | segmentCount | number of segment-table entries |
 | 16 | u64 | fileBytes | total file size; MUST match |
@@ -92,14 +96,14 @@ fields:
 
 ```jsonc
 {
-  "profile": "pikelet-complete-v2",                    // "pikelet-complete-v1" for format-1 files
+  "profile": "pikelet-complete-v2",                    // readers MUST refuse pikelet-complete-v1 and pancake-complete-v1/-v2
   "corpus": {
     "records": 208,
     "provenance": { "source": "folder", "name": "docs", "license": "CC-BY-4.0" },  // contract 4.3; license set by compile --license, omitted otherwise; null in pre-0.7.0 files
     // OPTIONAL: how the records were made (LAYERED_PROFILE.md 6.1); written by compile since 0.9.2, absent before.
     // A layer appended to this base must chunk under it. Readers that do not append ignore it.
     "ingest": { "chunker": "pikelet-section-v1", "targetTokens": 256, "overlapPercent": 15, "minTokens": 25 },
-    // format 2 only (layout v2, section 3.5); absent on format 1:
+    // layout v2 (section 3.5):
     "layout": "records-v2",
     "pageRecords": 256,
     "pages": 1,
@@ -162,8 +166,7 @@ dim / count and its `residentSha256` / `vectorsSha256` — and through them
 the resident prefix and the lazy rows — to the artifact identity without a
 whole-segment read. On every format a reader MUST also cross-check the
 sketch header's metric, dim, and count against the identity-verified
-manifest; on format 1 (no header commitment) that cross-check is the only
-binding, and the residual gap is stated in section 6.
+manifest.
 
 ### 3.5 Corpus segment (kind 2)
 
@@ -184,9 +187,9 @@ of `[offsets[i], offsets[i+1])` — resident cost is the offsets array
 (`8*(count+1)` bytes, ~1.6 MB at 200k records). Readers MAY cache records;
 cache state MUST NOT change results.
 
-That is **layout v1**, carried by format-1 files: record reads are covered
-only by the whole-segment digest, so a lazily read record is not
-independently verifiable. **Layout v2** (format 2, manifest
+That was **layout v1**, carried by format-1 files and refused since 0.17:
+record reads were covered only by the whole-segment digest. **Layout v2**
+(format 2, manifest
 `corpus.layout: "records-v2"`) makes each record read range-verifiable per
 contract sections 4.1 and 7:
 
@@ -211,38 +214,32 @@ digest (after verifying that digest's page) before returning it; a mismatch
 MUST fail the hydration, not degrade it. Per-record reads stay one range
 read plus, per page touched, one small read.
 
-Format-2 files MUST use layout v2 and header `formatVersion` 2; format-1
-files MUST use layout v1 (no `corpus.layout`) and `formatVersion` 1. A
-reader MUST reject a manifest whose layout does not match its header
-version.
+Files MUST use layout v2 and header `formatVersion` 2. A reader MUST
+reject a manifest whose layout does not match its header version.
 
 ### 3.6 Query-interpretation segment (kind 3)
 
 ```
 [0, 4)    u32 version          shared encoder+calibration version
-[4, 8)    u32 kind             1 = student-inline-v1, 2 = external-transformers-v1,
-                               3 = inline-transformer-v1, 4 = inherited-v1 (layers
-                               only; LAYERED_PROFILE.md 4.5)
+[4, 8)    u32 kind             2 = external-transformers-v1, 3 = inline-transformer-v1,
+                               4 = inherited-v1 (layers only; LAYERED_PROFILE.md 4.5);
+                               1 = student-inline-v1 is refused since 0.17
 [8, 12)   u32 encoderBytes
 [12, 16)  u32 calibrationBytes
 [16, ...) encoder              per kind, below
-[...]     calibration          UTF-8 JSON, per kind
+[...]     calibration          reserved (below)
 ```
 
-**kind 1 — student-inline-v1:** encoder bytes are a distilled student model
-(loadStudentModel format); calibration is the student abstention model,
-which consumes the encoder's feature stream. Fully self-contained, pure-JS
-execution.
+**kind 1 — student-inline-v1 (retired in 0.17):** encoder bytes were a
+distilled student model and the calibration region its abstention model.
+Readers MUST refuse it, telling the user to recompile from source.
 
 **kind 2 — external-transformers-v1:** the contract's section 4.4 mode 2
 (pinned external encoder). The encoder bytes are a UTF-8 JSON *declaration*
 pinning the model (id, pooling, normalization policy, max tokens) and
 carrying verification test vectors — query texts with their expected
 embeddings at a declared tolerance — so a host-supplied encoder can be
-checked against the artifact before serving. Calibration is a
-retrieval-signal abstention model (distance signals plus a corpus-vocabulary
-bloom filter, base64-embedded) that scores query text and hits without
-touching the encoder internals. A reader without a host encoder for the
+checked against the artifact before serving. A reader without a host encoder for the
 declared model MUST surface the artifact as requiring one, not fall back
 silently. A reader given a host encoder MUST run it against every
 verification vector before serving the first query — dimension equal to
@@ -279,25 +276,25 @@ artifact as data. The encoder bytes are three length-prefixed regions:
 
 Weights are data; the kernels that execute them ship with the READER, never
 inside the artifact (a reader MUST NOT execute code from artifact bytes —
-contract section 7). Calibration is the same retrieval-signal model as
-kind 2. A reader without transformer kernels for the declared layout MUST
+contract section 7). A reader without transformer kernels for the declared layout MUST
 surface the artifact as unsupported. The token-embedding table occupies a
 contiguous region of the blob; a future revision of this kind will declare
 its offsets so readers can leave it lazy (range-read per token id,
 sketch-style) instead of resident — v1 readers load the blob whole.
 
-In all kinds, encoder and calibration are loaded together and verified
-together under the shared version. A reader that cannot evaluate the
-calibration MUST report results as uncalibrated rather than inventing
-confidence (contract section 4.7). The calibration MAY be empty
-(`{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}`);
-the reference compiler writes it empty for every pack after 0.14.0, and a
-reader reports such a pack's `matchQuality` as `unscored`.
+**The calibration region is reserved.** Through 0.16 it could hold a
+fitted `retrieval-signals-v1` model (distance signals plus a
+corpus-vocabulary bloom filter) that scored each query into a
+`matchQuality` verdict. Since 0.17 a reader MUST NOT interpret the region,
+whatever it holds, and verifies it only as part of the segment digest. A
+producer writes `{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}`,
+the bytes the reference compiler has written since 0.15, so pack
+identities did not change when the verdict was removed.
 
 ### 3.7 Evaluation segment (kind 4)
 
 UTF-8 JSON: golden queries with expected top-k ids (packs compiled by
-0.14.0 and earlier also carry match-quality labels), recall-vs-C measurements for the embedded sketch geometry, and
+0.14.0 and earlier also carry match-quality labels, unused since 0.17), recall-vs-C measurements for the embedded sketch geometry, and
 teacher/student fidelity metrics. The golden queries double as the
 conformance fixtures for readers (section 5).
 
@@ -387,7 +384,7 @@ refuse to layer a member that carries a row map.
 
 `open(source)`:
 
-1. Read header (64 bytes); check magic, version `1` or `2`, sane counts
+1. Read header (64 bytes); check magic, version `2`, sane counts
    (`manifestBytes` ≤ 16 MiB, 1 ≤ `segmentCount` ≤ 64, `fileBytes` a safe
    integer equal to the source size when the source reports one).
 2. Read manifest + segment table; verify `manifestSha256`; parse; verify
@@ -397,16 +394,16 @@ refuse to layer a member that carries a row map.
 3. Read the query-interpretation segment and verify its digest. A reader
    MAY defer a large kind-3 encoder region instead of reading it at open
    (the reference reader defers above 4 MiB): it reads the 16-byte
-   segment header and the calibration region eagerly, fetches the full
-   segment before the first query needs the encoder (prefetching in the
-   background by default), verifies the whole-segment digest then, and
-   MUST byte-compare the header and calibration slices it used at open
-   against the verified segment before any query result is returned — a
+   segment header eagerly, fetches the full segment before the first
+   query needs the encoder (prefetching in the background by default),
+   verifies the whole-segment digest then, and MUST byte-compare the
+   header it used at open against the verified segment before any query
+   result is returned — a
    mismatch fails every query, never degrades one. Until the encoder
    arrives, `info()` serves the identity-verified manifest declaration
    and reports encoder verification as unknown. Eager readers read the
    segment in one request and verify
-   its digest; check its version word; load encoder + calibration; for
+   its digest; check its version word; load the encoder; for
    kind 2 with a host encoder, verify the host encoder (section 3.6).
 4. Open the index segment with the sketch reader (staged or full); read the
    corpus tables (count + offsets, plus the page table on layout v2) in one
@@ -426,8 +423,7 @@ a partial success. u64 fields above `2^53 - 1` are rejected.
 
 `query(text, k)`:
 
-1. Encode: text → vector + feature stream (pre-search abstention MAY answer
-   here without touching the index).
+1. Encode: text → vector.
 2. Search: sketch scan + one parallel rerank fetch round (SKETCH_PROFILE.md
    section 3). The manifest MAY carry fetch hints (`recommendedRerank`,
    `recommendedGap`) that readers SHOULD apply when the caller does not
@@ -454,18 +450,13 @@ a partial success. u64 fields above `2^53 - 1` are rejected.
    v2, verify the record against its digest (fetching and verifying that
    digest's page on first use). A record that fails verification fails the
    query rather than being returned.
-4. Calibrate: score match quality from hits + feature stream, where hits
-   are the distance-sorted top-k (fusion affects the returned order, not
-   the calibrated signals); a `none` verdict returns zero results with the
-   score. A pack with an empty calibration skips this step and reports
-   `unscored`.
-5. Ground: grade the query's content words against the first five
+4. Ground: grade the query's content words against the first five
    passages in returned order and report the passage that contains the
    most of them, with the words it contains and lacks. This needs only the
    passages' text, so it runs for every pack; it is absent only when the
    query has no gradable word.
 
-Result shape: `{ matchQuality, confidence, results: [{ id, distance,
+Result shape: `{ results: [{ id, distance,
 title, text, sourcePath, ... }], grounding: { recordId, passageIndex,
 coverage, covered, uncovered } }` — ids, distances, and hydrated records
 in one response; returning bare ids does not satisfy this profile. `id`
@@ -485,15 +476,17 @@ after `close()`; `close()` MUST be idempotent.
   covering open/query/hydrate, host-encoder verification, per-record and
   page-table tamper detection, structural rejection of hostile headers,
   tables, and offsets, read budgets, truncation and short reads, unknown
-  and duplicate segments, and format-version bounds; (B) the same corpus as
-  a format-1 file, which MUST still open and report the transitional
-  integrity stance (a record tamper is documented as undetectable there);
-  (C) a kind-1 artifact compiled from the committed
-  `test/fixtures/encoder-conformance` assets, whose 10 abstention goldens MUST
-  reproduce their labels, whose hydration round-trips the source corpus,
+  and duplicate segments, and format-version bounds; (B) refusal of every
+  pre-0.17 form: a format-1 header, a `pancake-complete-v2` profile, a
+  kind-1 pack, a pack whose embedded sketch is format 1, and a sketch
+  builder asked for `rowIntegrity: false`; (C) a kind-2 artifact compiled
+  from the committed
+  `test/fixtures/encoder-conformance` assets,  `test/fixtures/encoder-conformance` assets and host-encoded by the
+  fixture's student model, whose hydration round-trips the source corpus
   and whose compile MUST be byte-deterministic. Kind 3 is covered by
-  `examples/one-file-search/test-inline.mjs` against the released
-  wiki-inline artifact (its weight blob is not a CI fixture).
+  `test/build_encoder.mjs` (the pinned BGE encoder, compiled and queried
+  in CI) and by `examples/one-file-search/test-inline.mjs` against the
+  shelf's wiki pack.
 - **Producer:** emits structurally valid files whose manifest digests
   verify, whose index segment passes sketch-profile conformance, whose
   corpus round-trips every record, and whose evaluation bounds hold under
@@ -525,30 +518,14 @@ and the identity cover), every rerank row is verified on the read that
 fetches it: nothing that influences a query goes unauthenticated, per
 read. `info().indexRowIntegrity` reports `'per-row-sha256'`.
 
-What remains transitional applies only to artifacts whose embedded sketch
-is **format 1**. Format 1 was every released artifact through 0.4.0
-(2026-08-25); format 2 has been the builder's default, and every artifact
-actually released, since 0.5.0 (2026-08-26) — format 1 is no longer
-produced by any in-repo build path, but a reader MUST still open one
-correctly, since "released" only constrains what this project ships, not
-what every artifact a host might serve was built with. Format-1 lazy
-rerank rows are covered by the identity-anchored whole-segment
-`vectorsSha256` but are NOT verified on the reads that feed reranking, so
-between open and a full vectors pass, modified vector bytes can alter
-results under an unchanged identity. Hosts serving format-1-sketch
-artifacts that need every byte authenticated MUST run the full pass —
-`verifyIndexVectors: true` at open or `verifyVectors()` afterwards
-(`info().vectorsVerified` reports the state).
-
-Format-1 files keep the original stance — whole-segment digests only, lazy
-record reads not independently verifiable — and readers MUST report which
-stance a file carries (`info().corpusIntegrity`) rather than presenting
-both as equivalent.
+Format 1 (whole-segment digests only, lazy record and row reads not
+independently verifiable) was every released artifact through 0.4.0; since
+0.17 readers refuse it, so no stance short of the above is served.
 
 ## 7. Relationship to existing tooling
 
 - **Compiler:** `pikelet`'s pipeline (ingest → chunk → embed
-  → index → distill → calibrate) becomes the frontend; a `compile` step
+  → index) becomes the frontend; a `compile` step
   assembles its outputs into one `.pikelet`. Requires bytes-in/bytes-out
   builder variants (spike lesson) and compile-time renumbering.
 - **Hosts:** a static page with the browser reader, a Worker, and Node all

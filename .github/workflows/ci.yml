@@ -54,9 +54,9 @@ jobs:
 
   # Coverage for SonarQube Cloud: npm test under c8 (V8 coverage across every
   # test process, config in .c8rc.json), then the scanner, which reads
-  # sonar-project.properties and coverage/lcov.info. Node 24: Node 26's
-  # process.exit() can deadlock after WASM-heavy work, and coverage only
-  # needs one runtime. Fork pull requests get no secrets, so the job is
+  # sonar-project.properties and coverage/lcov.info. One runtime is enough
+  # for coverage; Node 24 is the middle of the supported range. Fork pull
+  # requests get no secrets, so the job is
   # skipped for them rather than failing on a missing token.
   sonar:
     name: Coverage and SonarQube Cloud scan

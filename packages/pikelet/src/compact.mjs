@@ -2,8 +2,8 @@
 //
 // Collapses a chain back into one pikelet-complete-v2 base. This is SEMANTIC
 // maintenance, not only physical consolidation: it restores exact lexical
-// statistics over the live set, a live-only vocabulary bloom, no tombstones,
-// depth zero and reclaimed id space. The drift and depth limits exist to force it to happen.
+// statistics over the live set, no tombstones, depth zero and reclaimed id
+// space. The depth limits exist to force it to happen.
 //
 // What it preserves is corpus meaning and provenance — the compacted base's
 // records are the old head's live records, in ascending old-id order, bytes
@@ -194,7 +194,7 @@ export async function compactChain(flags, options = {}) {
 export async function rebaseLayer(flags) {
   const log = defaultLog;
   // 6.2: recompile a layer onto a different head. The layer's BYTES are copied
-  // verbatim — u8 rows, sketch, records, postings, vocabulary bloom — and
+  // verbatim — u8 rows, sketch, records, postings, query-interp segment — and
   // nothing is re-embedded; local ids do not change. What is recomputed is the
   // layer's position in a new history: rowBase, the cumulative bitset, the
   // supersession edges (translated and conflict-resolved) and the manifest.
@@ -365,7 +365,6 @@ export async function rebaseLayer(flags) {
       metric: layerPeek.manifest.metric,
       encoder: layerPeek.manifest.encoder,
       corpus: layerPeek.manifest.corpus,
-      layerBloom: null,   // the bloom rides in the copied query-interp segment
     });
 
     const written = builder.assemblePikeletFile(segments.manifestFields, [

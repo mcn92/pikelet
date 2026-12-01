@@ -10,22 +10,24 @@ mounting in `pikelet mcp` and `openPikeletChain` in `pikelet-wasm`. Section
 changes are driven by `layered_profile.mjs`, the range-proof harness, R2
 and real queries.
 
-**Measurement pass, 2026-09-26.** Open questions 1, 2 and 3 have been run
-against the shipped code on BEIR corpora; 13's preamble states the method
-and the scope limits, and the findings are recorded in 13.1-13.3 with the
-affected normative sections updated (4.5, 5.4, 5.5). In summary: the
-inherited fit does not degrade out to 40% drift, so 5.5's 0.20 limit is
-conservative; bloom pollution is real but never changed a verdict, and
-it pushes toward abstention, not away from it (4.5); stale lexical
-statistics cost under 0.005 nDCG@10, so 13.3's proposed per-layer `df`
-correction table is dropped. None of this is wiki-pack scale, and questions
-4-9 remain untouched, so the implementation gate of 13 had moved but not
-opened (the implementation went ahead after this pass; 4-9 are still
-open).
+**0.17: calibration removed.** Through 0.16 a chain could serve its base's
+fitted `matchQuality` verdict under a change-volume drift gate, with layers
+carrying vocabulary blooms for it. Pikelet 0.17 removed the fitted verdict,
+and with it the drift gate, the blooms and the chain's calibration status:
+the calibration region of a layer's query-interpretation segment is
+reserved (4.5), 5.5 is kept only as a pointer, and grounding is the only
+relevance signal a chain query returns (5.3). Open questions 1 and 2 of
+section 13 measured that machinery and are retired with it.
+
+**Measurement pass, 2026-09-26.** Open question 3 (stale lexical statistics)
+was run against the shipped code on BEIR corpora and is recorded in 13.3:
+it costs under 0.005 nDCG@10, so the per-layer `df` correction table it
+floated is dropped. None of this is wiki-pack scale, and questions 4-9
+remain open.
 
 Nothing in this document changes the bytes of any existing `.pikelet`;
-every released artifact is a valid **base** of a chain as it stands
-(whether it is *appendable* is 6.1's question).
+every `pikelet-complete-v2` artifact is a valid **base** of a chain as it
+stands (whether it is *appendable* is 6.1's question).
 
 **Profile of:** the Search Artifact Contract (`SEARCH_ARTIFACT_CONTRACT.md`)
 and the Complete Search Artifact Profile (`COMPLETE_PROFILE.md`),
@@ -85,8 +87,8 @@ exact property the layers approximated.
    referencing external segments commit to their identities, not their
    URLs; a parent is an external segment in that sense. The head identity
    therefore transitively commits to every byte of every layer and of the
-   base. Any existing `pikelet-complete-v1` or `-v2` artifact can be the
-   base of a chain with no change to its bytes. Commitment is not
+   base. Any `pikelet-complete-v2` artifact can be the base of a chain
+   with no change to its bytes. Commitment is not
    availability: a chain whose ancestor is missing does not mount (3.2).
 3. **Global record ids are offsets, and are scoped to a history.** Layer
    `j` owns the contiguous id range `[rowBase_j, rowBase_j + records_j)`,
@@ -116,15 +118,10 @@ exact property the layers approximated.
    verbatim so the layer is self-describing under contract 4.4, and that
    copy is checked for consistency (4.1). Layers do not carry the ~24 MB
    inline transformer again.
-6. **Calibration is inherited while a change-volume gate allows it.** The
-   base's abstention model is applied to the chain while the accumulated
-   change since its fit — appended records plus tombstones, over base
-   records — is under the effective limit; beyond it the reader reports
-   `unscored` with a reason, per contract 4.7. The gate bounds *how much
-   changed*, not the error that change causes (4.5, 5.4). The effective
-   limit is the stricter of the producer's declared envelope and the
-   host's policy (5.5). Compaction never carries the inherited fit over
-   (6.3).
+6. **No calibration is inherited (since 0.17).** Through 0.16 the base's
+   fitted abstention model was applied to the chain under a change-volume
+   gate. 0.17 removed the fitted model: a layer's calibration region is
+   reserved (4.5) and a chain reports grounding, not a verdict (5.3, 5.5).
 7. **Two depth limits, of different kinds.** The format's interoperability
    ceiling is 16 layers above the base: a reader MUST reject deeper
    chains, and changing this number is a format change. The producer's
@@ -135,8 +132,7 @@ exact property the layers approximated.
    workflow.
 8. **Compaction is semantic maintenance, and it renumbers.** A compacted
    base drops tombstoned records, renumbers survivors, restores exact
-   lexical statistics, clears the historical vocabulary from the bloom,
-   resets depth to zero and either refits calibration or ships none (6.3). It carries a
+   lexical statistics and resets depth to zero (6.3). It carries a
    lineage segment naming **every head of the compacted chain**, its
    final tombstone state and every supersession edge with its depth, so a
    citation against any of those heads translates, and the new identity
@@ -150,8 +146,10 @@ exact property the layers approximated.
 
 ### 3.1 Definitions
 
-**Base** — an artifact whose manifest has no `layer` object: any
-`pikelet-complete-v1` or `pikelet-complete-v2` file. Depth 0.
+**Base** — an artifact whose manifest has no `layer` object: a
+`pikelet-complete-v2` file. Depth 0. (Readers since 0.17 refuse
+`pikelet-complete-v1` and the Pancake-era profile strings, so neither can
+be a base.)
 
 **Layer** — an artifact with manifest profile `pikelet-layer-v1` and a
 `layer` object. Depth = parent depth + 1.
@@ -175,15 +173,6 @@ lexical statistics, id ownership — ranges over search tiers, so that the
 base is always included and tombstone-only layers never are.
 
 **Live record** — a global id not set in the head's tombstone bitset.
-
-**Calibration drift** — `(Σ_{j≥1} records_j + tombstones_head) / records_base`:
-the change accumulated since the base's calibration was fit. It counts
-history, not current divergence: a record appended and later tombstoned
-counts twice, and a supersession counts as one append plus one tombstone.
-This is intentionally conservative — the fit's population lost one member
-it had seen and gained one it had not. It is a measure of change volume
-and nothing more; section 5.5 says what it gates and 4.5/5.4 say what it
-does not bound.
 
 ### 3.2 Identity and availability
 
@@ -425,8 +414,8 @@ MUST reject a records-≥-1 layer missing a required segment and a
 tombstone-only layer carrying a forbidden one.
 
 A chain is hybrid (BM25 + vector) if and only if its base is; a layer MUST
-NOT introduce or drop lexical retrieval, because the fused ranking and the
-calibration were fit under one retrieval mode.
+NOT introduce or drop lexical retrieval, because fusion and the global
+lexical statistics (5.4) run over every search tier.
 
 ### 4.4 Tombstone segment (kind 6), layout `tombstones-v1`
 
@@ -461,81 +450,22 @@ The segment header is the complete profile's (`version`, `kind = 4`,
 ```
 
 `queryInterpSha256` is the encoder invariant of decision 5: it commits to
-the base's encoder bytes and calibration together, under the base's
-identity, which the layer's `baseIdentity` in turn commits to. A reader
-MUST resolve the encoder from the base it actually opened, MUST check
-`queryInterpSha256` against the base's manifest entry, and MUST NOT load
-encoder bytes from a layer. The base's own kind (1, 2 or 3) governs
-verification obligations for the chain: a kind-2 base still requires a
-host encoder verified against the base's test vectors before the first
-query. (A kind-1 base can be *read* as the base of a chain but not
-appended to — 6.1.)
+the base's whole query-interpretation segment (encoder bytes and reserved
+calibration region together), under the base's identity, which the
+layer's `baseIdentity` in turn commits to. A reader MUST resolve the
+encoder from the base it actually opened, MUST check `queryInterpSha256`
+against the base's manifest entry, and MUST NOT load encoder bytes from a
+layer. The base's own kind (2 or 3) governs verification obligations for
+the chain: a kind-2 base still requires a host encoder verified against
+the base's test vectors before the first query. (Kind 1 does not open
+since 0.17, so a kind-1 base cannot be mounted at all.)
 
-The calibration region is UTF-8 JSON, one of:
-
-```jsonc
-{ "kind": "layer-vocab-v1",
-  "vocabBloom": { "bits": 2097152, "hashes": ["fnv1a:0", "fnv1a:0x9e3779b9"] },   // MUST match the base asset's vocabBloom geometry
-  "vocabBloomBase64": "…" }                                                          // this layer's records' vocabulary
-```
-
-or `{ "kind": "none" }`. A layer's bloom is over its own records'
-vocabulary, built with the base's `vocabBloom.bits`, hashes and `minCount`
-(from `retrieval-signals-v1`'s asset). A tombstone-only layer has no
-records and therefore no vocabulary; its `none` region is equivalent to an
-empty bloom, and a producer SHOULD ship `none` there rather than an
-all-zero bloom the size of the base's.
-
-**What the union means.** The chain's vocabulary bloom is the bitwise OR
-of the base's and every layer's bloom, which the identical geometry makes
-exact. That union is a bloom over the vocabulary of **every record ever
-appended to the chain**, live or tombstoned — the known-token signal
-answers "has this chain ever indexed this word", not "does the live corpus
-contain it". It is not, and cannot be made, a bloom over the live
-vocabulary: nothing can be removed from a bloom. The error is one-sided:
-words that survive only in tombstoned records still read as known, so the
-scorer's known-token fraction over-reads for a query about deleted content;
-it never reads a live word as unknown, because a bloom can only gain bits.
-
-**Which way that over-read pushes depends on the sign of `known_frac`'s
-weight in the base's fit, and in the shipped model it is fail-safe.** It
-does not make abstention *less* likely, as one might expect. In the shipped
-`retrieval-signals-v1` stage-2 model the weight is negative (see 13.2 for the numbers), by design — a query whose
-vocabulary the corpus knows well but whose answer retrieval cannot find is
-the profile of an in-domain unanswerable question, so high `known_frac`
-pushes *toward* abstention. Since pollution can only raise `known_frac`, it
-can only push further in that direction. A producer or reader MUST NOT rely
-on the *outcome* here without checking the sign: a future refit that gives
-`known_frac` a positive weight restores the lenient reading, and the
-profile makes no guarantee either way. What it does guarantee is that the
-error is one-sided in `known_frac` itself.
-
-The retrieval signals (`d0`, margin, `mean10`) are computed over live
-candidates only, since tombstoned rows never enter candidate generation
-(5.3), so such a query still carries poor distance evidence — which is why,
-in the measurement of 13.2, the pollution changed no verdict in either
-direction on the great majority of probes: the distance evidence, not the
-bloom, decides a query about deleted content.
-
-**What the drift gate does and does not say about it.** The pollution is
-*permitted* only while `calibrationStatus` is `inherited` (5.5); a chain
-appended past the effective limit with `--allow-drift` (6.1) is
-`drift-exceeded`, where the scorer no longer runs, and the union keeps
-accumulating until compaction rebuilds it from live records alone. The
-gate is a change-volume gate: **no analytical bound on calibration error
-is implied by it.** A single record with a large, unusual vocabulary can
-set a substantial fraction of the bloom's bits while record-count drift
-is negligible. What the drift limit buys is a policy under which the
-inherited fit is *allowed* to be served; how the fit actually degrades is
-section 13's first measurement, not a theorem of this profile.
-
-A reader MUST compute the union before scoring: without it the signal
-under-reads every query about a layer's content, and the scorer abstains
-on exactly the records the layer was published to add. A layer **with
-records** whose calibration region is `none` while the base carries a fit
-degrades the chain to `unscored` (5.5), so a producer SHOULD always ship
-the bloom on such a layer. A tombstone-only layer's `none` does not
-degrade the chain: it hides no vocabulary.
+The calibration region is reserved. A producer MUST write
+`{ "kind": "none" }`. A reader MUST NOT interpret the region, whatever it
+holds, and verifies its bytes only as part of the segment digest. Layers
+written before 0.17 may carry a `layer-vocab-v1` vocabulary bloom there
+(an input to the fitted verdict 0.17 removed); such a layer mounts, and
+its bloom is ignored.
 
 ### 4.6 Index, corpus and lexical segments
 
@@ -601,12 +531,10 @@ never copy.
    (5.2), the ancestry (identity → `rowTotal`, depth) for citation scoping
    (5.6), the head's bitset and its projection onto every search tier's
    local range (5.3), the
-   union supersession map, the union vocabulary bloom, global lexical
-   statistics (5.4), and the calibration status (5.5).
+   union supersession map and global lexical statistics (5.4).
 5. The chain is serving. `info()` reports the head identity, the base
    identity, `layers` (depth + 1), live and total record counts,
-   `tombstones`, `calibrationDrift`, `driftLimit` (the effective one, and
-   both inputs), `calibrationStatus`, and per-layer identities.
+   `tombstones`, and per-layer identities.
 
 Every read obeys the complete profile's bounded-read rules; nothing here
 relaxes a per-read budget, and 5.9 adds aggregate ones.
@@ -684,8 +612,7 @@ a slot in the lexical candidate list before its cap. Masking *after*
 truncation is a defect, not a simplification: if the `C` nearest rows of
 a tier are all tombstoned and the nearest live row is the `C+1`-th, a
 post-hoc mask returns nothing for that tier while the correct answer
-exists, and the drift needed to arrange that is one deletion per
-candidate slot. Conformance fixture (A) contains exactly this case, on
+exists, and arranging that takes only one deletion per candidate slot. Conformance fixture (A) contains exactly this case, on
 the base, for both the vector and the lexical path.
 
 `query(text, k, options)` executes the complete profile's steps with these
@@ -713,8 +640,8 @@ substitutions:
 4. **Fuse** with `fuseCandidates` exactly as today over `searched` and the
    merged lexical order. `fusedRank`, `lexicalRank`, `vectorRank` refer to
    the merged lists.
-5. **Calibrate** (5.5) over `searched` and the fused window, hydrating
-   coverage passages from their owning tiers.
+5. **Ground** the query against the fused window's top passages exactly
+   as the complete profile does, hydrating them from their owning tiers.
 6. **Hydrate** each returned id from its owning tier's corpus segment
    with per-record verification.
 
@@ -737,13 +664,12 @@ idf(t)   = ln(1 + (N − df(t) + 0.5) / (df(t) + 0.5))
 Tombstoned records are counted in `N`, `avgdl` and `df`: removing them
 would require reading every posting list at mount. The resulting scores
 differ from a from-scratch build over the live set. **This approximation
-is permitted while the drift gate of 5.5 is within policy; no analytical
-bound on ranking error is implied by the gate.** Deleting one document
-that holds a rare term changes that term's `df` drastically at negligible
-record-count drift, so "small drift" does not mean "small BM25 error"; it
-means "little has changed by volume". Compaction restores the exact
-statistics. **Measured (13.3): across 24 configurations on two datasets, at
-up to 25% drift and including a deletion policy built to maximise `df`
+is permitted, and no analytical bound on ranking error is implied.**
+Deleting one document that holds a rare term changes that term's `df`
+drastically while barely changing the record count, so "little has
+changed by volume" does not mean "small BM25 error". Compaction restores
+the exact statistics. **Measured (13.3): across 24 configurations on two
+datasets, with up to 25% of records changed and including a deletion policy built to maximise `df`
 distortion, the aggregate nDCG@10 difference against a from-scratch live-set
 build never exceeded 0.005.** The reasoning above still holds — no bound is
 implied, and single queries do move — but the effect did not appear at that
@@ -759,61 +685,16 @@ MUST NOT interpret a query differently from the base it extends; a query
 whose reads would exceed 5.9's lexical ceiling fails explicitly, naming
 the budget, rather than silently dropping terms.
 
-### 5.5 Calibration drift and status
+### 5.5 Calibration (removed in 0.17)
 
-```
-calibrationDrift = (Σ_{j≥1} records_j + tombstones_head) / records_base     (3.1)
-
-effectiveLimit   = min(producerEnvelope, readerLimit)
-
-calibrationStatus =
-  'none'            the base carries no fit (unscored today; unchanged)
-  'inherited'       calibrationDrift <= effectiveLimit and every layer with records
-                    ships layer-vocab-v1 (a tombstone-only layer's `none` is the
-                    empty bloom, 4.5)
-  'drift-exceeded'  otherwise
-```
-
-Two numbers, with a fixed precedence and no exceptional cases:
-
-```
-producerEnvelope = base.calibration.driftLimit ?? +∞     (no claim = no constraint)
-readerLimit      = the host's configured value, else the reader's declared default
-                   — MUST be finite; a conforming reader MUST declare its default
-                   and report it in info()
-```
-
-`producerEnvelope` is the base producer's declared validity envelope —
-its claim of how much change its fit tolerates. `readerLimit` is the
-host's policy. The effective limit is the stricter of the two: **a host
-can always be stricter than the artifact, and an artifact can never make
-a host less strict.** Because `readerLimit` is finite, an artifact that
-declares nothing is still gated.
-
-The reference reader's `readerLimit` default is **0.20, non-normative**. It
-was chosen before any measurement existed, on the suspicion that content or
-domain shift might matter far more than the fraction of records changed, in
-which case the gate's *input* would change (a drift measure that sees what
-changed, not how much) without any change to the format, because nothing
-about the gate lives in a layer's bytes. **13.1 has since measured the
-inherited fit out to 40% drift, twice this limit, under both random and
-topically concentrated change, and found no degradation** — so 0.20 stands
-as a conservative default rather than a guess, and the shift-aware
-alternative is not currently motivated. That measurement is one dataset at
-one seed on a ~1,800-record base, so it retires the suspicion at that scale
-and not at wiki-pack scale; the limit remains a reader policy, not a format
-constant, precisely so it can be revisited without a format change.
-Conformance tests exercise the gate at whatever limit the reader under
-test declares, never at the number 0.20.
-
-Under `inherited`, the base's `retrieval-signals-v1` scorer runs
-unchanged over the merged `searched` window and fused passages, with the
-union bloom of 4.5. Under `drift-exceeded`, `matchQuality` is `unscored`,
-`confidence` is omitted, results still ship, and the response carries
-`calibration: { status: 'drift-exceeded', drift, effectiveLimit,
-producerEnvelope, readerLimit }` so a consumer can tell "no fit" from
-"fit outgrown" and see which input bound it. A reader MUST NOT apply an
-outgrown fit silently.
+Through 0.16 a chain served its base's fitted `retrieval-signals-v1`
+verdict while a change-volume drift gate held, and reported
+`calibrationDrift`, `calibrationStatus` and the limits behind them. Pikelet
+0.17 removed the fitted verdict (`docs/calibration.md`) and the gate with
+it: a chain reports no calibration, `info()` and `query()` carry none of
+those fields, the calibration regions of its query-interpretation segments
+are reserved (4.5), and grounding (5.3) is the only relevance signal a
+query returns. The section number is kept so references to it stay stable.
 
 ### 5.6 `record(id)` and citations
 
@@ -926,7 +807,7 @@ honest declaration can cost; metering bounds what a dishonest one can.
 ```
 pikelet append --parent <file|url>[#identity] [--lineage <shelf>] \
                [--source <path|url> ...] [--remove <id|selector> ...] [--supersede <oldId>=<sourcePath> ...] \
-               [--max-depth <n>] [--allow-drift] [--assert-ingest <file>] --out <file>
+               [--max-depth <n>] [--assert-ingest <file>] --out <file>
 ```
 
 **Readable versus appendable.** Every complete artifact is a valid base
@@ -938,15 +819,15 @@ complete profile never promised:
   — no model download, no external dependency: a pack is sufficient to
   compile its own successors. A kind-2 base names its encoder; `append`
   uses the host's copy, verified against the base's test vectors first,
-  as at mount. A **kind-1 base carries a corpus-distilled *query*
-  encoder** whose passages were embedded by a teacher the artifact does
-  not carry or verify, so a kind-1 base is **readable but not
-  appendable** under this profile; `append` MUST refuse it.
+  as at mount. (Kind 1, a corpus-distilled *query* encoder whose
+  passages were embedded by a teacher the artifact did not carry, was
+  never appendable, and since 0.17 does not open.)
 - an **ingestion declaration**: how the base's records were made
   (chunker identity and version, target and minimum sizes, section and
   heading handling, title prefixing, exclusions — whatever the compiler
   version's ingestion is parameterized by), because record granularity
-  is part of what the calibration saw and MUST NOT change mid-chain.
+  is part of what the chain's ranking and citations assume and MUST NOT
+  change mid-chain.
   A base compiled after this profile carries it as `corpus.ingest`.
   Bases released before it record only `source`, `name` and `license`
   (`complete-build.mjs`), which is not enough to enforce the rule, so for
@@ -956,8 +837,8 @@ complete profile never promised:
   (4.1 gives the inheritance rule and the schema), and a reader reports
   `info().ingestAsserted`. The assertion is the operator's
   statement, not the artifact's; a chain built on a wrong assertion is
-  a conforming chain with an unmeasured calibration, which is the
-  operator's to answer for.
+  a conforming chain whose record granularity may change mid-chain, which
+  is the operator's to answer for.
 
 1. Mount the parent chain (section 5). Refuse if `--parent` carried an
    identity that does not match; if the base is not appendable as above;
@@ -976,24 +857,17 @@ complete profile never promised:
    (base geometry by default), measure `recommendedRerank` against brute
    force over the layer's rows or set it to `records` when small, build
    the corpus (layout v2) and lexical segments with the base's tokenizer,
-   build the vocabulary bloom with the base's geometry, and write the
-   evaluation segment.
+   and write the evaluation segment.
 5. Compute the cumulative bitset: `zeroExtend(T_parent, rowBase)`, then
    set every `--remove` id (refuse an id `>= rowBase`; an id already set
    is a no-op) and the old id of every `--supersede`. The bits this step
    sets are the layer's `ΔT` (3.4). Record supersessions.
 6. Write the manifest with the `layer` object; canonicalize; write the
-   file; print the new identity, the resulting `calibrationDrift` and
-   `calibrationStatus`, and, with `--lineage`, an updated shelf entry
-   (section 7).
+   file; print the new identity and, with `--lineage`, an updated shelf
+   entry (section 7).
 
 `append` MUST be byte-deterministic for identical inputs and parent, as
-`compile` is. On a chain whose base carries a fit, it MUST refuse to
-produce a layer whose drift would exceed the chain's effective limit (5.5,
-computed with the producer's own `readerLimit` policy) unless
-`--allow-drift` is given. A chain whose status is `none` has no fit to
-outgrow, so its drift gates nothing; the reference `compile` ships every
-base that way.
+`compile` is.
 
 **A layer must do something.** `append` MUST refuse to emit a layer that
 introduces neither a record nor a new tombstone — `records == 0` and
@@ -1010,7 +884,7 @@ Both are valid chains; the ref (section 7) names one as the head. The
 other is re-based: `pikelet rebase --layer <file> --onto <newHead>
 [--on-conflict refuse|skip|keep-both] [--on-foreign refuse|drop]`
 recompiles the layer onto a new parent, copying its u8 rows, sketches,
-records, postings and vocabulary bloom verbatim (nothing is re-embedded;
+records, postings and query-interpretation segment verbatim (nothing is re-embedded;
 local ids do not change), recomputing `rowBase`, the bitset, the
 supersessions, the evaluation segment's chain-level material and the
 manifest. The result has a new identity. Ids the old layer had assigned
@@ -1134,11 +1008,9 @@ pikelet compact --head <file|url>[#identity] [--lineage <shelf>] --out <file>
 
 Compaction is **semantic maintenance**, not only physical consolidation.
 It is the step that restores every exact property the layers
-approximated: exact lexical statistics over the live set (5.4), a
-vocabulary bloom over the live vocabulary only (4.5), a calibration fit
-against the corpus actually served (5.5), no tombstones, no supersession
-walks, depth zero, and reclaimed id space (3.3). The drift limit and the
-depth limits exist to force it to happen. It produces a
+approximated: exact lexical statistics over the live set (5.4), no
+tombstones, no supersession walks, depth zero, and reclaimed id space
+(3.3). The depth limits exist to force it to happen. It produces a
 `pikelet-complete-v2` base from a chain:
 
 1. Mount the chain; enumerate live ids in ascending global order.
@@ -1148,12 +1020,9 @@ depth limits exist to force it to happen. It produces a
    order.
 3. Rebuild the corpus segment over live records and the lexical index
    over live records with the base's tokenizer; statistics are now exact.
-4. A producer MAY refit calibration with the chain's encoder (the fit
-   needs the encoder to embed its generated queries; a kind-3 base carries
-   it), building the vocabulary bloom from live records only. If it does
-   not refit, it MUST ship `unscored`, never the inherited fit. The
-   reference `compact` no longer refits (from the release after 0.14.0, as
-   `compile` no longer fits).
+4. Copy the base's query-interpretation encoder region and write a fresh
+   reserved calibration region, as `compile` does; a pre-0.17 fit in the
+   base never carries over.
 5. Record `compactedFrom: { identity: <old head>, depth, liveRecords,
    tombstones }` in the manifest and write the lineage segment (kind 7,
    below), which is REQUIRED for a base compacted from a chain.
@@ -1172,8 +1041,7 @@ unchanged. It does **not** preserve rankings, and it is not meant to:
 layered BM25 scored with statistics that included tombstoned documents,
 compaction scores with exact live statistics; layered vector retrieval
 generated candidates per layer and merged, compaction scans one sketch
-over the unified corpus; the calibration is refit or dropped, never
-inherited, and any bloom is live-only. If the layered approximations had any observable effect, a
+over the unified corpus. If the layered approximations had any observable effect, a
 compaction that reproduced the chain's rankings would have failed at its
 job. Conformance therefore tests corpus preservation and retrieval
 correctness separately (section 10, E) and records golden-query rankings
@@ -1411,14 +1279,10 @@ own commitments as an attack, not a hint.
   across heads (a query against head₂ and head₃ returns the same ids for
   records both contain); lexical scores equal a single-file build over
   the same records when no tombstones exist, and differ — with the
-  difference recorded, not bounded — when they do; the union bloom equals
-  a bloom built over **every record ever appended**, live and tombstoned,
-  with the base's geometry — and is asserted *not* to equal a live-only
-  bloom once a deletion has removed a word; the calibration status flips
-  to `drift-exceeded` exactly at the reader's declared effective limit,
-  with a supersession counted as two units, and `min(producerEnvelope,
-  readerLimit)` is asserted in both directions (a looser manifest cannot
-  raise a host's limit; a stricter one lowers it); appending
+  difference recorded, not bounded — when they do; a layer's
+  calibration region is written as `{"kind":"none"}`, and a region holding
+  a pre-0.17 `layer-vocab-v1` bloom, an unknown kind or non-JSON bytes is
+  ignored; appending
   byte-identical records yields distinct ids; a citation `(H1, id)`
   resolves under `H3`, `(H3, id)` with `id ≥ rowTotal(H1)` is invalid
   under `H1`'s identity, and `(fork, id)` is answered "not on this
@@ -1516,8 +1380,7 @@ own commitments as an attack, not a hint.
   the fixture exists — that a reader keyed on "largest `rowBase ≤ id`"
   over all layers would have resolved wrongly, so the suite MUST include
   the id at exactly `rowBase` of the shared value.
-  (H) **appendability and inheritance**: `append` refuses a kind-1 base;
-  refuses a released-style base lacking `corpus.ingest` without
+  (H) **appendability and inheritance**: `append` refuses a released-style base lacking `corpus.ingest` without
   `--assert-ingest` and records `ingestAsserted` with it; a base compiled
   with `corpus.ingest` appends without assertion; on an asserted chain,
   depth-2 and deeper layers inherit the depth-1 declaration, and a layer
@@ -1527,8 +1390,8 @@ own commitments as an attack, not a hint.
 - **Producer:** emits layers that verify, whose row arithmetic holds
   against their parents, whose bitsets satisfy the `zeroExtend` superset
   rule, whose segment sets match 4.3, whose `ingest` matches the chain's,
-  whose evaluation bounds hold, and that refuses depth, drift, id-space
-  and appendability violations.
+  whose evaluation bounds hold, and that refuses depth, id-space and
+  appendability violations.
 - **Reader:** executes section 5 with masks supplied to candidate
   generation, enforces 5.1.1 and 5.9, passes (A)–(H), and reports the
   fields of 5.1 step 5 and 5.4–5.6.
@@ -1562,22 +1425,21 @@ records what shipped, and where the implementation differs from the plan.
   (`complete/layer-reader.mjs`): it owns the interval and ancestry tables,
   projected masks, the union supersession map, merged lexical statistics,
   merged search, the resolution rules of 5.1.1 and the budgets of 5.9.
-  `fuseCandidates` and `createAbstentionScorer` are unchanged. *Differs:*
+  `fuseCandidates` is unchanged. *Differs:*
   `SUPPORTED_PROFILES` in `complete/index.mjs` still lists only the
   complete profiles, because `openPikeletFile` opens single files; the
   layer profile is recognized by the chain reader. A chain's `query()`
   takes a query vector; text queries go through `pikelet mcp`.
 - **CLI (`packages/pikelet`).** `append`, `rebase` and `compact` ship;
-  `compile` records `corpus.ingest`; `append` takes
-  `--reader-drift-limit`; `mcp` mounts `lineage` entries from a shelf.
-  Parent-locator resolution and the reader drift limit are reader options
-  (`openPikeletChain`'s `resolveParents` and `readerDriftLimit`), not `mcp`
-  flags. *Not implemented:* `doctor` reports nothing chain-specific (depth,
-  drift, limits, `ingestAsserted`, budgets).
+  `compile` records `corpus.ingest`; `mcp` mounts `lineage` entries from a
+  shelf. Parent-locator resolution is a reader option
+  (`openPikeletChain`'s `resolveParents`), not an `mcp` flag. *Not
+  implemented:* `doctor` reports nothing chain-specific (depth,
+  `ingestAsserted`, budgets).
 - **MCP.** `search` results carry `layer`, and each section carries the
   head identity as `packIdentity`. `get_record` adds `tombstoned`,
   `supersededBy`, `successors` and `currentSuccessor`. `list_packs` adds
-  `layers`, `tombstones`, `calibrationDrift` and `calibrationStatus`.
+  `layers` and `tombstones`.
   *Differs:* `get_record` takes no `identity` argument (citation
   translation is the library's `citation(identity, id)`), and there is no
   `historicalContent` on a compacted base. `verify_pack` on a chain runs
@@ -1600,74 +1462,29 @@ records what shipped, and where the implementation differs from the plan.
   a fork not on the mounted ancestry (5.6).
 - Multi-hop citation translation across several compactions as a format
   guarantee when intermediate compacted bases are not retained (6.3).
-- An error bound, on ranking or on calibration, derived from the drift
-  gate (4.5, 5.4).
-- Appending to a kind-1 base (6.1).
+- An error bound on ranking from the volume of change (5.4).
 - Changing the encoder, metric, ingestion or tokenization within a chain.
 - Chains at the depth ceiling as a steady state. Compaction is part of the
   workflow, not an emergency procedure.
 
 ## 13. Open questions — for measurement and implementation, not another reading
 
-**Measured, 2026-09-26 — questions 1, 2 and 3 below.** All three were run on
-BEIR NFCorpus (1,817-record base, half the corpus withheld for appends,
-SciFact as the off-domain bank) and, for question 3, on SciFact as well.
-Harnesses: `benchmarks/beir/measure-inherited-fit.mjs`,
-`measure-bloom-pollution.mjs`, `measure-stale-idf.mjs`. Each drives the
-shipped code — `calibrateRetrievalAbstention`, `createAbstentionScorer`,
-`buildLexicalSegment`, the inline encoder — not a reimplementation. Every
-result below is one dataset pair at one seed on a ~1,800-record base; the
-wiki-pack measurement question 1 originally asked for has NOT been run, and
-a corpus that size has a much heavier-tailed `df` distribution. Treat these
-as "the feared effect did not appear at this scale", not as a bound.
+**Measured, 2026-09-26 — question 3 below.** It was run on BEIR SciFact
+and NFCorpus with `benchmarks/beir/measure-stale-idf.mjs`, which drives the
+shipped `buildLexicalSegment`, not a reimplementation. The result is one
+dataset pair at one seed; a wiki-scale corpus has a much heavier-tailed
+`df` distribution. Treat it as "the feared effect did not appear at this
+scale", not as a bound.
 
-1. **How the inherited fit actually degrades.** **Measured: it does not, up
-   to 40% drift.** A fit made on the base was applied unchanged to corpora
-   drifted by appends plus tombstones at 5/10/20/40%, under random and
-   topically concentrated policies, and scored on three probe families
-   (the fit's own verified positives; queries about appended records the
-   fit never saw; off-domain queries). Separation between appended-record
-   queries and off-domain ones spans **0.9833–0.9947 AUC across all eight
-   configurations — a 0.0114 spread with no trend in either policy** —
-   with appended-record queries answered at p ≈ 0.95 and off-domain ones
-   held at p ≈ 0.10 throughout. So `driftLimit` as a fraction is not the
-   liability this question assumed, and the provisional 0.20 `readerLimit`
-   of 5.5 is **conservative rather than risky**; nothing here argues for a
-   shift-aware measure or for a per-layer refit. Two caveats. Separation
-   between the fit's *own positives* and off-domain queries does fall
-   (0.962 → 0.917 random), but that is an artifact of the probe design, not
-   the fit: those positives are derived from base records, and drift
-   deletes some of them, so the fall conflates "the fit degraded" with "the
-   answer was removed". And because the two policies append different
-   records, each policy is comparable against its own drift trend, not
-   head-to-head at equal volume — an earlier run that compared them
-   directly produced a spurious 0.22 AUC gap that was entirely probe/corpus
-   overlap.
-2. **Bloom pollution in practice.** **Measured: real, but it never caused
-   the harm 4.5 describes — and the direction 4.5 states is wrong.** Two
-   blooms were built at the shipped geometry over the same drifted corpus:
-   the union a chain serves (every record ever present) and the live-only
-   bloom compaction restores. Only the bloom differed between two scorings
-   — same fit, same asset, same retrieval, same probe texts. Pollution is
-   measurable: on queries about tombstoned content, `known_frac` rises
-   **+0.045 to +0.057** (0.926→0.983 at 5% drift, 0.941→0.986 at 40%), and
-   the union carries ~5% more set bits. Verdict flips in the harmful
-   direction — the live-only bloom would have abstained, the union answers
-   — were **0 out of 225 probes across all four drift levels**. Controls
-   behaved: the live-record family's `known_frac` delta was exactly 0.000
-   in every row, and off-domain probes stayed at 0.92–0.95 abstention.
-   **The correction 4.5 needs** is that pollution pushes *toward*
-   abstention, not away from it: `known_frac`'s fitted weight in the
-   shipped stage-2 model is **negative** (measured −0.722, against d0
-   −0.914, margin +1.514, mean10 +0.385), which is deliberate — see
-   `calibrate.mjs`'s note that a held-out question scoring `known_frac`
-   high "is the profile of a real in-domain unanswerable query". A bloom
-   can only gain bits, so pollution can only raise `known_frac`, which
-   lowers the probability and makes abstention *more* likely. The observed
-   drift was in that fail-safe direction (2 extra abstentions at 5% drift,
-   1 at 10%, 0 above). This conclusion depends on a weight *sign* that a
-   future refit could flip, so 4.5 should state the dependency rather than
-   the outcome alone.
+1. **How the inherited fit degrades.** Retired in 0.17 with the fitted
+   verdict it measured. (Measured 2026-09-26 on NFCorpus: no degradation
+   to 40% drift. The harness is
+   `archive/v0/benchmarks/beir/measure-inherited-fit.mjs`.)
+2. **Bloom pollution in practice.** Retired in 0.17 with the layer blooms
+   it measured. (Measured 2026-09-26: pollution raised `known_frac` on
+   queries about deleted content but changed no verdict in the harmful
+   direction in 225 probes. The harness is
+   `archive/v0/benchmarks/beir/measure-bloom-pollution.mjs`.)
 3. **`idf` over tombstoned records** (5.4). **Measured: negligible; the
    proposed correction table is not needed.** Two lexical segments were
    built with the shipped builder over the same live document set, one

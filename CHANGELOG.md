@@ -8,6 +8,89 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
+## pikelet-wasm 0.17.0 / pikelet 0.17.0 — unreleased
+
+Pikelet removes what the format freeze should not carry. Readers refuse
+files from before format 2's integrity guarantees and from before the
+rename: format 1, format-1 sketches, student-encoder (kind 1) packs and the
+`pancake-complete` profile strings, each with a message to recompile. The
+`matchQuality` verdict, which `compile` stopped fitting in 0.15, leaves the
+library, the CLI, the MCP server and layered chains, along with the drift
+gate and vocabulary blooms that kept an inherited fit valid; `grounding` is
+the relevance signal every query returns. Packs compiled since 0.15 open
+unchanged, and `compile` writes the same bytes as 0.16. Both packages move
+to 0.17.0 together, and `pikelet` requires `pikelet-wasm` ^0.17.0.
+
+### Compatibility
+
+- **Files from before 0.17 no longer open** in `pikelet-wasm`, so neither
+  `pikelet query` nor `pikelet mcp` can serve them. Each is refused with a
+  message naming the release and telling you to recompile from source:
+  - format 1 (`pikelet-complete-v1`, corpus layout v1 with no per-record
+    digests);
+  - an embedded or standalone sketch of format 1 (no per-row digests):
+    "Sketch artifact format 1 is no longer supported";
+  - query-interpretation kind 1 (`student-inline-v1`, the student encoder
+    the 0.15 scaffold could build);
+  - the Pancake-era profile strings `pancake-complete-v1` and
+    `pancake-complete-v2`. This covers packs that were already format 2
+    but kept the old string through the rename.
+
+  Every pack `compile` has written since 0.5.0 is format 2 with a
+  format-2 sketch; packs from before the rename are the ones most likely
+  to be refused.
+- **`matchQuality` and `confidence` are gone from query results.**
+  `query()` returns `{ results, grounding }` on a single file and on a
+  chain. `showAbstained` is ignored, so a pre-0.15 pack whose fit says
+  `none` now returns its results. Chains no longer report
+  `calibrationDrift`, `calibrationStatus`, `driftLimit`,
+  `producerEnvelope` or `readerLimit` in `info()`, or `calibration` in
+  `query()`; `pikelet mcp`'s `list_packs` drops the first two. The
+  calibration region of a pack's query-interpretation segment is reserved
+  and readers ignore it, whatever it holds.
+- **CLI flags removed with the verdict and the drift gate are refused by
+  name**, each with what replaced it: `--calibration`,
+  `--skip-calibration`, `--calibration-queries` (use `--golden-queries`),
+  `--allow-drift`, `--reader-drift-limit` and `--no-refit`. `append` no
+  longer gates on drift; layers carry no vocabulary bloom.
+- **Removed from `pikelet-wasm`:** `chainBloom()`, the `readerDriftLimit`
+  option and `CHAIN_DEFAULTS.readerDriftLimit`; `calibrationDrift` and
+  `calibrationStatus` from `complete/layer-chain`; `checkAppendDrift` and
+  `buildLayerSegments`' `layerBloom` from `complete/layer-append`;
+  `unionBloom` and `LAYER_VOCAB_KIND`; `__calibrationEvidence` and
+  `base64Bytes`; the inline encoder's `embedWords` and the tokenizer's
+  `encodeWithWordMap`; and from `complete/builder`, `PROFILE_V1` and
+  `buildCorpusSegmentFromBuffers`. `buildQueryInterpSegment`'s calibration
+  argument is optional and defaults to the bytes `compile` has written
+  since 0.15. `exportSketchArtifact` refuses `rowIntegrity: false`, and
+  sketch row fetches are always verified unless `verify: false`.
+- **`info()` integrity fields narrow.** `corpusIntegrity` is always
+  `per-record-sha256`; `indexRowIntegrity` is `per-row-sha256` (or
+  `per-row-sha256 (unverified by option)`), never `segment-sha256`. The
+  manifest's index header commitment (`index.headerSha256`) is required.
+
+### Fixed
+
+- **The test suites no longer hang at exit on Node 24 and 26.**
+  `process.exit()` can deadlock there after WASM-heavy work: it joins
+  V8's worker threads while a background Maglev compile waits for the
+  main thread to collect garbage. The test files now set
+  `process.exitCode` and exit when their event loop drains (one test hung
+  in 36 of 300 runs before, 0 of 300 after), and every CI job has a
+  timeout. The `pikelet` CLI's error path exits the same way, with a 1 s
+  forced exit if something keeps the process alive; the hang was not
+  reproduced on the CLI.
+
+### Documentation
+
+- `FORMAT.md`, `COMPLETE_PROFILE.md`, `LAYERED_PROFILE.md` (sections 3.1,
+  4.5, 5.5, 6.1, 6.3, 10-13), `SKETCH_PROFILE.md`, the contract, the
+  READMEs and `SECURITY.md` describe the 0.17 reader: format 2 only,
+  kinds 2-4, a reserved calibration region and no drift gate.
+  `docs/veyra-ablation.md` records the ablation under 0.17's grounding.
+- The docs-corpus spike in `examples/one-file-search` (a kind-1 pack and
+  the scripts and browser page built on it) moved to `archive/v0`.
+
 ## pikelet-wasm 0.16.0 / pikelet 0.16.0 — 2026-11-30
 
 Pikelet narrows to the `.pikelet` toolchain. The Cloudflare Worker

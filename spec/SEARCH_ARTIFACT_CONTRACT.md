@@ -232,6 +232,9 @@ returning confident-looking uncalibrated results. A host that reports no
 confidence of its own, only each result's distance and which query words the
 results contain, returns nothing confident-looking and MAY pass results through
 without applying the policy; the reference MCP server does this for every pack.
+Since 0.17 Pikelet's reference reader declares no abstention behavior at all:
+a query returns results with grounding and no verdict, and the calibration
+region of a complete artifact is reserved (`COMPLETE_PROFILE.md` 3.6).
 
 ### 4.8 Execution
 
@@ -332,17 +335,16 @@ lists the gate that actually executes it:
 - sketch profile golden fixtures: committed artifact bytes with exact
   reference-reader results (`test/fixtures/sketch_golden.js`, checked by
   `test/sketch_profile.js`; run by `npm test`)
-- abstention golden fixtures with exact expected labels
-  (`test/fixtures/encoder-conformance/abstention-golden.json`, checked
-  directly by `test/complete_profile.mjs` and, under Miniflare against the
-  deployed edge-worker example, by `npm run test:worker-example`; both run
-  in CI)
-- encoder parity verification between independent implementations
-  (`test/fixtures/encoder-conformance/verify_student.mjs`). This is a
-  producer-side gate: it requires the trained student artifacts, which are
-  not committed, so it runs when a student encoder is (re)trained — not in
-  the automated suite. An artifact shipping a distilled encoder without this
-  check passing is a non-conforming producer, not a missing fixture.
+- the encoder-conformance docs index
+  (`test/fixtures/encoder-conformance/`), compiled by
+  `test/complete_profile.mjs` into a kind-2 artifact host-encoded by the
+  fixture's student model, with `abstention-golden.json`'s queries as its
+  evaluation payload (their match-quality labels are no longer checked:
+  0.17 removed the verdict); run by `npm test`
+- encoder parity verification between independent implementations of a
+  distilled student encoder
+  (`test/fixtures/encoder-conformance/verify_student.mjs`), a producer-side
+  gate for kind-1 artifacts, which no reader opens since 0.17
 
 "Pass the conformance suite" means passing the checks these assets drive. A
 contract requirement with no fixture behind it is a defect in this
@@ -468,9 +470,9 @@ carries them inside.
 
 ### 9.4 Complete Search Artifact Profile
 
-The complete profile is the target contract: corpus, index, encoder,
-evaluation, and calibration are all carried by or content-addressed from one
-artifact identity.
+The complete profile is the target contract: corpus, index, encoder and
+evaluation (and, until 0.17, a fitted calibration) are all carried by or
+content-addressed from one artifact identity.
 
 This profile is implemented and shipping: byte layout and reader obligations
 are specified in `COMPLETE_PROFILE.md`, the reader and builder
@@ -485,9 +487,9 @@ These decisions must be resolved before freezing a byte-layout specification:
 1. Which corpus fields are mandatory, and which are host/application metadata?
 2. ~~Are inline encoders mandatory for the complete profile, or can a pinned
    external teacher be complete?~~ Resolved: neither is mandatory.
-   `COMPLETE_PROFILE.md` 3.6 defines inline students (kind 1), a pinned
-   external encoder verified against embedded vectors (kind 2) and the
-   inline transformer (kind 3).
+   `COMPLETE_PROFILE.md` 3.6 defines a pinned external encoder verified
+   against embedded vectors (kind 2) and the inline transformer (kind 3);
+   inline students (kind 1) were retired in 0.17.
 3. What is the minimum evaluation segment for small artifacts?
 4. How should abstention be represented when a host does not implement it?
 5. What compatibility promise is attached to each major format version?

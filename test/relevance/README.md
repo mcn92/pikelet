@@ -2,8 +2,7 @@
 
 Labeled query sets with expected sections, run against compiled artifacts
 with `scripts/bakeoff-retrieval.mjs`. This is the permanent record of what
-"retrieval works" means: when ranking, chunking, calibration, or the
-encoder changes, rerun the suite and compare against the baselines
+"retrieval works" means: when ranking, chunking or the encoder changes, rerun the suite and compare against the baselines
 committed beside each query set.
 
 ## Query sets
@@ -17,10 +16,12 @@ committed beside each query set.
 - `nodeapi-baseline.json` — the metrics recorded when the set was
   authored, with the artifact identity they were measured against.
 
-## Abstention sets
+## Labeled question sets
 
-Labeled question sets for `scripts/calibration-harness.mjs`, which reports
-false-abstention and false-answer rates per question class. Each row is
+Labeled question sets, written for the abstention harness that scored the
+`matchQuality` verdict per question class. The verdict and the harness were
+removed in 0.17 (the harness is in `archive/v0/scripts/` and does not run
+from there); the sets remain for the retrieval-side tools below. Each row is
 answerable unless its class is unsupported/offdomain/unanswerable/nearmiss
 or its answer is null; answerable rows carry near-verbatim evidence quotes
 the harness checks the returned text against.
@@ -39,43 +40,23 @@ the harness checks the returned text against.
   `questions.json` beside the corpus it generates (deterministic; the
   generator has no random source).
 
-```bash
-node scripts/calibration-harness.mjs <pack.pikelet> test/relevance/internal-docs-queries.json
-node scripts/calibration-harness.mjs <pack.pikelet> \
-  examples/one-file-search/web/veyra-corpus/questions.json \
-  --baseline test/relevance/veyra-baseline.json
-```
-
-Not part of `npm test` (needs the local corpora above). Rerun on Veyra and
-one real corpus before and after any change to `packages/pikelet/src/calibrate.mjs`
-or `packages/pikelet-wasm/complete/retrieval-abstention.mjs`.
-
 ### Retrieval-side reports
 
-The same sets measure retrieval, not just the verdict. Question loading and
+The same sets measure retrieval. Question loading and
 evidence matching live in `scripts/lib/relevance-sets.mjs` so every tool
 agrees on what "the evidence is in this result" means: `{ quote }` evidence
 is checked against result text, string evidence (Veyra's fact-file ids)
 against the record's `sourcePath`/`url`/`anchor` stem.
 
 ```bash
-# evidence rank per retrieval mode, misses bucketed by what could fix them
-node scripts/calibration-harness.mjs <pack.pikelet> <queries.json> \
-  --rank-depth 50 [--rank-modes hybrid,vector,lexical] [--rank-report out.json]
-
 # replay alternative vector/lexical fusion rules offline, judged on evidence rank
 node scripts/fusion-sim.mjs <pack.pikelet> <queries.json> [--depth 50] [--report out.json]
 ```
 
-`--rank-depth` reports, per class and mode, how many answerable questions
-have their evidence at @1, @3 and @depth, then buckets the hybrid misses:
-`gap` (no mode reaches the evidence within the depth — only the index
-contents or the encoder can move it), `range` (reached, but deeper than 3 —
-a reranker's territory), `demotion` (vector or lexical has it in the top 3
-and fusion pushed it out — a fusion-logic fix). The top-3 decision uses the
-serving path (k=3) so a deeper search, which widens the sketch's candidate
-pool, cannot turn a served rank 3 into a reported 4. Use a depth smaller
-than the corpus, or `gap` cannot occur.
+The evidence-rank report (`--rank-depth`: per class and mode, how many
+answerable questions have their evidence at @1, @3 and @depth, with hybrid
+misses bucketed as `gap`, `range` or `demotion`) was a mode of the archived
+harness and went with it in 0.17.
 
 `fusion-sim.mjs` fetches the reader's vector, lexical and hybrid lists once
 per question and scores each fusion rule as a pure function of the first

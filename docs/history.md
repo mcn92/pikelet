@@ -14,21 +14,23 @@ the reasoning.
 | 2026-09-03 – 09-05 | Repo-wide rename of directories, entrypoints, error strings, and prose. The GitHub repository moved to `mcn92/pikelet` (the old URL redirects). |
 | 2026-09-12 | The published surface renamed: `Pancake*` API names → `Pikelet*` with the compatibility aliases dropped, the C ABI `pancake_*` → `pikelet_*`, the N-API addon source to `packages/pikelet-wasm/native/pikelet_napi.cpp`, and the manifest profile strings `pancake-complete-v1/v2` → `pikelet-complete-v1/v2`. Readers accept both profile strings for the same format version (`LEGACY_PROFILES` in `packages/pikelet-wasm/complete/index.mjs`). Released as 0.8.0 — see the CHANGELOG for the identity consequence. |
 | 0.8.x | The `PANCAKE_*` environment-variable fallbacks were removed; only `PIKELET_*` names are read. |
+| 0.17.0 | Readers stopped accepting `pancake-complete-v1/v2`, ahead of the format freeze. A pack that still carries the old string is refused with a message to recompile, and the shelf packs are republished under `pikelet-complete-v2` with the release. |
 
 ## What still says "pancake", and why it stays
 
 These are not leftovers. Each is either a compatibility guarantee, an
 external identifier, or data.
 
-- **Profile strings on read.** `packages/pikelet-wasm/complete/index.mjs` accepts
-  `pancake-complete-v1/v2` alongside the `pikelet-` strings. Every pack
-  published before 2026-09-12 — including the live wiki, astro-docs and
-  rust-book release assets — carries the old string, and its identity is
-  the hash of a manifest that contains it. Builders only ever write the new
-  string.
-- **`.pancake` files.** Readers dispatch on magic bytes, never on extension.
-  `.pancake`, `.pancake-range` and `.pancake-sketch` files open exactly as
-  their `.pikelet*` equivalents. The magics themselves (`PNCK`, `PSF1`,
+- **Profile strings on read (until 0.17).** From 0.8 to 0.16 readers
+  accepted `pancake-complete-v1/v2` alongside the `pikelet-` strings,
+  because every pack published before 2026-09-12 carried the old string
+  and its identity is the hash of a manifest that contains it. 0.17 drops
+  them: such a pack is refused and must be recompiled. Builders only ever
+  write the new string.
+- **`.pancake` files.** Readers dispatch on magic bytes, never on extension,
+  so a `.pancake` or `.pancake-sketch` file opens exactly as its `.pikelet*`
+  equivalent when its contents are current (format 2, a `pikelet-` profile
+  string). The magics themselves (`PNCK`, `PSF1`,
   `PSA1`, `FLH1`, `I8H1`) never encoded the name.
 - **Release-asset filenames.** `pancake-wiki-inline.pancake` under the
   `artifact-wiki-inline-v4` GitHub release is referenced by URL from

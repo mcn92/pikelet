@@ -2,8 +2,8 @@
 
 The Pikelet CLI: compile a corpus into one `.pikelet` knowledge pack, search
 it, serve packs to LLMs over MCP, update packs in place, and certify hosting.
-(Formerly `pancake`; artifacts and profile strings from before the rename
-remain readable — see docs/history.md.)
+(Formerly `pancake`; see docs/history.md. Packs that still carry a
+`pancake-complete` profile string do not open since 0.17; recompile them.)
 
 The 15-second version — compile a folder or a live site into one file:
 
@@ -128,12 +128,11 @@ logged and left out.
 
 `compile` does not judge whether a pack covers a question. Through 0.14.0
 it fitted a relevance verdict (`matchQuality`) at build time; measured on
-a broad corpus and against agents it did not help, and `compile` no longer
-fits one ([docs/calibration.md](../../docs/calibration.md)). Packs built
-since report `matchQuality: "unscored"` in the library. `--calibration
-<file>` still embeds a prebuilt retrieval-signals-v1 asset; the old
-`--calibration-queries` and `--skip-calibration` flags are accepted
-(the first as `--golden-queries`, the second as a no-op).
+a broad corpus and against agents it did not help, and 0.17 removed it
+everywhere ([docs/calibration.md](../../docs/calibration.md)). A query
+returns `grounding` instead. `--calibration`, `--calibration-queries` and
+`--skip-calibration` are refused with a note on what replaced them
+(`--golden-queries` replaces `--calibration-queries`).
 
 ### Encoders
 
@@ -340,7 +339,7 @@ model claims.
 A journal lives outside your project by default and is never published
 unless you move it. Its directory is kept 0700 and its files 0600 whatever
 the umask, and every write tightens them again; on a filesystem without Unix
-permissions (FAT, a mounted Windows drive) `pikelet` warns instead. It is unscored by design (no calibration), each note is
+permissions (FAT, a mounted Windows drive) `pikelet` warns instead. Each note is
 an immutable layer, and it folds itself back into one file every 8 notes.
 See [`docs/agent-journal.md`](https://github.com/mcn92/pikelet/blob/main/docs/agent-journal.md) for the design and
 what is still to come.
@@ -378,14 +377,10 @@ resolve. To actually drop the bytes, `compact` the chain into a new base and
 stop publishing the old members; anyone who already has a copy of them
 keeps the record.
 
-The base's encoder carries over. On a base calibrated by 0.14.0 or
-earlier, the chain keeps the base's fit until the records added plus
-deleted exceed the drift limit (20% of the base's records by default);
-`append` refuses to cross it unless `--allow-drift`, after which the chain
-serves `unscored` in the library. A base built since has no fit and no
-drift limit. `compact --head <layer> --out new.pikelet` folds a chain into
-one fresh base with live records copied byte for byte and no calibration
-(`--no-refit` is accepted and changes nothing). `rebase --layer <file> --onto <chain> ...`
+The base's encoder carries over. `compact --head <layer> --out new.pikelet`
+folds a chain into one fresh base with live records copied byte for byte.
+(`--allow-drift`, `--reader-drift-limit` and `--no-refit` were removed in
+0.17 with the drift gate.) `rebase --layer <file> --onto <chain> ...`
 moves a layer onto a different parent, replaying only what that layer did.
 
 `append` needs to know how the base's records were made, so new records
@@ -460,7 +455,6 @@ The work lives beside it:
 | `src/embed-worker.mjs` | the worker thread `embed.mjs` fans passage embedding out to |
 | `src/complete-build.mjs` | pack assembly, the inline-encoder declaration, the pinned MiniLM download and `PINNED_ENCODERS` (BGE-small) |
 | `src/goldens.mjs` | golden queries: generated and author-written questions, each kept only when the assembled pack retrieves its source |
-| `src/calibrate.mjs` | the question generators `goldens.mjs` uses, `append`'s layer vocabulary bloom, and the retired relevance fit (research harness and BEIR measurements) |
 | `src/query-cli.mjs` | `query` |
 | `src/mcp.mjs` | the MCP server (`search`, `list_packs`, `get_record`, `verify_pack`, journal tools), pack and chain mounting, shelves, `mcp install` |
 | `src/append.mjs` | `append`: a layer of new, deleted or superseded records over a chain |
@@ -500,3 +494,13 @@ serves, but three parts of the pipeline treat it worse:
 and the Docusaurus plugin (`pikelet/docusaurus`) are removed; projects
 scaffolded by earlier releases keep building with the 0.15 release they
 pin, and packs built by any earlier release still open. The CHANGELOG lists every change.
+
+## What changed in 0.17
+
+0.17 removes what the format freeze should not carry. Readers refuse
+format-1 files, format-1 sketches, student-encoder (kind 1) packs and
+packs whose profile string is still `pancake-complete-v1`/`-v2`, each with
+a message to recompile. The `matchQuality` verdict is gone from the
+library, `query`, `mcp` and layered chains, along with the drift gate and
+its flags; `grounding` is the relevance signal every query returns. The
+CHANGELOG lists every change.

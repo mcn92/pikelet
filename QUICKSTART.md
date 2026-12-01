@@ -174,11 +174,10 @@ the passages, a person or a model, decides from there. The off-topic
 question above still returns its nearest passages, at a much larger
 distance, with every content word uncovered.
 
-The response also carries `matchQuality`. Packs compiled after 0.14.0
-report `'unscored'`. Packs calibrated by earlier releases keep their verdict
-(`'strong' | 'weak' | 'none'`), and a `none` withholds `results` unless you
-pass `showAbstained: true`. [docs/calibration.md](docs/calibration.md)
-explains why the verdict was dropped.
+There is no relevance verdict in the response. Releases before 0.17 also
+returned `matchQuality` (`'strong' | 'weak' | 'none'`) for packs calibrated
+by 0.14.0 and earlier; [docs/calibration.md](docs/calibration.md) explains
+why it was removed.
 
 ## 4. Give it to an LLM
 
@@ -568,19 +567,16 @@ For memory-constrained Worker deployments, the quantized path is usually the rig
 
 A string argument is a local path. Wrap a URL: `openPikeletFile(httpRangeSource(url))`.
 
-### `append` refuses with `calibrationDrift`
+### A pack fails to open: "built by a Pikelet release before 0.17"
 
-The base was compiled, and calibrated, by 0.14.0 or earlier, and the
-chain has changed more than 20% of the base's records since. Run `compact`
-over the chain (step 6) and append to the result, or pass `--allow-drift`
-and accept that the chain serves `unscored` in the library. Bases compiled
-since carry no calibration and are never refused for drift.
+Since 0.17 readers refuse format-1 files, student-encoder (kind 1) packs
+and packs whose profile string is still `pancake-complete-v1`/`-v2`.
+Recompile the pack from its source with a current `pikelet compile`.
 
-### `query()` always reports `matchQuality: 'unscored'`
+### The response has no `matchQuality`
 
-That is expected for a pack compiled after 0.14.0: `compile` no longer fits
-a relevance verdict (step 3). Results still come back; use each result's
-`distance` and the response's `grounding.uncovered`.
+0.17 removed the relevance verdict. Use each result's `distance` and the
+response's `grounding.uncovered`, as step 3 describes.
 
 ### `loadJsonFile()` rejects my file
 

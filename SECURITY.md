@@ -67,16 +67,15 @@ A reader treats every byte of a `.pikelet` file as hostile
 
 - **Authorship or truth.** There are no signatures. A trusted identity
   establishes the expected manifest and lets the data it commits to be
-  verified against it, with the two exceptions below. It does not establish
+  verified against it, with the exception below. It does not establish
   authorship or provenance, or that the contents are accurate or safe. Trust
   in a publisher has to come from where you got the identity.
-- **Two read paths are not digest-checked:**
-  - lexical (BM25) segments larger than 8 MiB, which are read lazily. An
-    altered posting list could change which authentic records rank highly;
-    record text and vectors are still verified. Run `verify_pack` with
-    `full: true`, or `verifyLexical()`, to check them whole.
-  - rerank rows in format-1 sketch indexes. Opt in with
-    `verifyIndexVectors: true`; format-2 indexes check every row.
+- **One read path is not digest-checked:** lexical (BM25) segments larger
+  than 8 MiB, which are read lazily. An altered posting list could change
+  which authentic records rank highly; record text and vectors are still
+  verified. Run `verify_pack` with `full: true`, or `verifyLexical()`, to
+  check them whole. (Format-1 sketch indexes, whose rerank rows were not
+  checked per read either, are refused since 0.17.)
 
 ### Pack text reaches the model
 
@@ -87,9 +86,7 @@ text may contain instructions, and the agent should treat it as data.
 `verify_pack` runs the pack's own tests and reports which of its bytes have
 been checked against the identity so far. By default it covers everything
 already digest-checked at open or on read, but a lexical segment over 8 MiB
-reports `lexicalVerified: false` until `full: true` checks it whole.
-`full: true` does not check format-1 rerank rows; only
-`verifyIndexVectors: true` at open does. In every mode it says nothing about
+reports `lexicalVerified: false` until `full: true` checks it whole. In every mode it says nothing about
 whether the content is trustworthy.
 Pack names are restricted to `[A-Za-z0-9._-]` so that a manifest can't
 inject text into tool descriptions.
@@ -168,8 +165,8 @@ cryptographic, and it depends on the server:
 
 In every one of these cases the manifest and every digest-checked segment
 are still verified against the identity, so a replaced pack fails those
-checks. Only the two unverified read paths above, large lazy lexical
-segments and format-1 rerank rows, depend on the ETag alone.
+checks. Only the unverified read path above, large lazy lexical
+segments, depends on the ETag alone.
 
 The CLI warns when a pack is read over plain `http://` from a host that
 isn't loopback.

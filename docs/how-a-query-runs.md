@@ -10,13 +10,13 @@ semantic index  resident sketch rows, full affine-u8 rows, row commitments
 corpus          source records, offsets, per-record commitments
 query encoder   WordPiece vocabulary, quantized MiniLM weights, encoder declaration
 lexical index   BM25 postings
-calibration     relevance model (packs built by 0.14.0 and earlier only)
+calibration     reserved region (a fitted relevance model in packs built by 0.14.0 and earlier, ignored since 0.17)
 evaluation      golden queries / expected behavior
 ```
 
 The artifact is immutable. Publish a new corpus by publishing a new artifact, or a small layer over the old one (see [`LAYERED_PROFILE.md`](../LAYERED_PROFILE.md)); either way, old artifacts retain their identity.
 
-**Encoder profiles.** Self-containment has a cost — the default profile carries ~25 MiB of MiniLM data regardless of corpus size. Three arrangements: **inline** (tokenizer + weights + runtime in the artifact — largest file, no external dependency, used by the [Wikipedia demonstration](wikipedia-demonstration.md)), **distilled/compact** (smaller corpus-specific representation, lower footprint, potentially lower quality), **host-supplied** (the artifact declares expected encoder behavior and verifies the host implementation against embedded test vectors — smallest artifact, no longer fully self-contained). The format treats the encoder as a capability, not Pikelet's identity — MiniLM is the current choice, not a permanent requirement.
+**Encoder profiles.** Self-containment has a cost — the default profile carries ~25 MiB of MiniLM data regardless of corpus size. Two arrangements open today: **inline** (tokenizer + weights + runtime in the artifact — largest file, no external dependency, used by the [Wikipedia demonstration](wikipedia-demonstration.md)) and **host-supplied** (the artifact declares expected encoder behavior and verifies the host implementation against embedded test vectors — smallest artifact, no longer fully self-contained). A third, **distilled/compact** (a small corpus-specific student encoder), was retired in 0.17. The format treats the encoder as a capability, not Pikelet's identity — MiniLM is the current choice, not a permanent requirement.
 
 ---
 
@@ -80,7 +80,7 @@ That architecture is why a 648.5 MiB pack can answer a fresh query while fetchin
 
 A range-readable artifact cannot hash the entire file on every open without defeating the point of range reads, so integrity is layered: the resident structural portion is verified during open; lazily fetched index rows and corpus records carry independent commitments and are checked when read. Bytes a query never touches don't have to cross the network merely to prove the bytes it *did* use were correct.
 
-One exception: a lexical (BM25) segment above 8 MiB opens lazily and is covered only by the manifest's whole-segment digest, not per-read like index rows and corpus records — the same transitional stance format-1 sketch rows carry. A pack large enough for this to apply can serve altered lexical candidates without failing a query. Nothing checks the segment until `verifyLexical()` streams it whole against its digest; `info().lexical.verified` says whether that has happened, and `pikelet mcp`'s `verify_pack` reports it as `lexicalVerified` and runs the pass when called with `full: true`.
+One exception: a lexical (BM25) segment above 8 MiB opens lazily and is covered only by the manifest's whole-segment digest, not per-read like index rows and corpus records — the stance every index row had in format-1 sketches, which readers refuse since 0.17. A pack large enough for this to apply can serve altered lexical candidates without failing a query. Nothing checks the segment until `verifyLexical()` streams it whole against its digest; `info().lexical.verified` says whether that has happened, and `pikelet mcp`'s `verify_pack` reports it as `lexicalVerified` and runs the pass when called with `full: true`.
 
 The failure-mode suite (`benchmarks/range-proof/failure-modes.mjs`) exercises the important cases:
 
@@ -109,4 +109,4 @@ A query does not decide whether its results answer the question. It returns the 
 
 `grounding` needs nothing from the pack but the passages' text, so every pack returns it, on a chain as on a single file. It is absent only when the question has no gradable word. An asked-for value in `uncovered` (a version number, a name, "forever") is one the best passage does not state, however close it is; the MCP server tells the model to read `uncovered` before citing.
 
-Packs compiled by 0.14.0 and earlier also carry a fitted relevance verdict, which the `pikelet-wasm` library still reports as `matchQuality` (`strong`, `weak` or `none`, with a `none` withholding results unless the caller passes `showAbstained: true`). Newer packs report `unscored`. [docs/calibration.md](calibration.md) describes that fit and the measurements that led to dropping it.
+Packs compiled by 0.14.0 and earlier also carry a fitted relevance verdict, which releases before 0.17 reported as `matchQuality` (`strong`, `weak` or `none`, with a `none` withholding results). Readers since 0.17 ignore it. [docs/calibration.md](calibration.md) describes that fit and the measurements that led to removing it.

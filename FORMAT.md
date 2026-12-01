@@ -41,7 +41,7 @@ Two packs built by the current compiler, for scale:
 
 | Segment | 3-record folder | Simple English Wikipedia (456,153 records) |
 | --- | ---: | ---: |
-| Query interpretation (encoder + calibration) | 24.5 MiB | 24.9 MiB |
+| Query interpretation (encoder) | 24.5 MiB | 24.9 MiB |
 | Index (vector sketch + rows) | 2.0 KiB | 220.1 MiB |
 | Corpus (records + digests) | 2.4 KiB | 334.4 MiB |
 | Lexical (BM25) | 1.1 KiB | 69.2 MiB |
@@ -133,7 +133,7 @@ covered by the identity.
 | ---: | --- | --- | --- |
 | 1 | index | required | resident prefix at open, rows per query |
 | 2 | corpus | required | tables at open, one record per hydrated result |
-| 3 | query-interp | required | calibration at open; encoder before the first query |
+| 3 | query-interp | required | header at open; encoder before the first query |
 | 4 | evaluation | required for conformance | only by `verify_pack` and tests |
 | 5 | lexical | optional; written by default | whole at open, or lazily above 8 MiB |
 | 6 | tombstones | layers only | whole at mount |
@@ -159,43 +159,35 @@ A record carries at least `title`, `text` and `sourcePath`, and optionally
 conversation turn, a journal note). Records are stored uncompressed.
 Record `i` is the vector index's row `i` (or, with a
 [row map](#row-map-kind-8), owns a run of rows): the compiler numbers
-them together, so the file has no id map. Format-1 files use layout v1: the same
-count and offsets, with no page table or record digests.
+them together, so the file has no id map.
 
 ### Query-interpretation segment (kind 3)
 
 ```
 u32 version            1
-u32 kind               1 student-inline-v1, 2 external-transformers-v1,
-                       3 inline-transformer-v1, 4 inherited-v1 (layers only)
+u32 kind               2 external-transformers-v1, 3 inline-transformer-v1,
+                       4 inherited-v1 (layers only); 1 (student-inline-v1)
+                       is refused since 0.17
 u32 encoderBytes
 u32 calibrationBytes
 encoder                per kind (see The embedded encoder)
-calibration            UTF-8 JSON
+calibration            reserved; UTF-8 JSON
 ```
 
-The encoder and the calibration share a segment and a version because
-the calibration is fit to that encoder's outputs; neither can change
-without the other.
+The calibration region is reserved. `compile` writes the placeholder it
+has written since 0.15 (`{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}`),
+so removing the verdict in 0.17 moved no pack's identity. Readers ignore
+the region, whatever it holds; its bytes are still covered by the
+segment digest. Packs compiled by 0.14.0 and earlier may hold a fitted
+`retrieval-signals-v1` model there, which turned search signals into a
+`matchQuality` verdict (`strong`, `weak` or `none`); readers since 0.17
+ignore it, so such a pack's results are neither labelled nor withheld.
+[docs/calibration.md](docs/calibration.md) says why the verdict was
+removed.
 
-Packs compiled after 0.14.0 carry an empty calibration
-(`{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}`),
-and the reference reader reports their `matchQuality` as `unscored`. A
-query on any pack also returns `grounding`, the question's words the best
-of the top five passages contains and lacks, computed from the passages'
-text alone ([how a query runs](docs/how-a-query-runs.md#grounding-which-question-words-the-passages-contain)).
-
-Packs compiled by 0.14.0 and earlier may carry a fitted calibration
-(`retrieval-signals-v1`): a small model plus a base64 bloom filter of the
-corpus vocabulary. At query time it scores the search's distance signals
-and the query's word coverage into a `matchQuality` verdict: `strong`,
-`weak` or `none`. Packs from the last of those releases also carry a
-second, distance-only model (`gate`) that alone decides `none`; word
-coverage then only separates `strong` from `weak`. Readers that predate
-the gate ignore it. The verdict measures whether the corpus covers the
-question's topic, not whether a passage states the answer.
-[docs/calibration.md](docs/calibration.md) says why `compile` stopped
-fitting it.
+A query returns `grounding`: the question's words the best of the top
+five passages contains and lacks, computed from the passages' text alone
+([how a query runs](docs/how-a-query-runs.md#grounding-which-question-words-the-passages-contain)).
 
 ### Evaluation segment (kind 4)
 
@@ -203,7 +195,7 @@ UTF-8 JSON: the golden queries the pack was built with (each a question
 and the record or title it must retrieve in the top 10) and the
 recall-versus-rerank-depth sweep that chose `recommendedRerank`; packs
 compiled by 0.14.0 and earlier also hold expected verdicts and the
-calibration's fit metrics. `compile` keeps only goldens the assembled
+calibration's fit metrics, which nothing reads since 0.17. `compile` keeps only goldens the assembled
 pack passes, and `verify_pack` (MCP) replays them on demand. A reader can serve queries
 without ever reading this segment.
 
@@ -212,7 +204,7 @@ without ever reading this segment.
 **Identity** is `manifestSha256`. The manifest commits to each segment's
 digest, and some segments commit further to their own parts, so the
 identity transitively commits to every byte of content. Two files with the
-same identity hold the same corpus, indexes, encoder and calibration.
+same identity hold the same corpus, indexes and encoder.
 
 **Pinning.** A reader can be told the identity it expects:
 `openPikeletFile(url, { expectedIdentity })`, `pikelet mcp --pack
@@ -256,15 +248,16 @@ run by kernels that ship with the reader.
 ## The embedded encoder
 
 The query encoder is inside the file, so a query needs no model download,
-no embedding API and no network beyond the file itself. Three
-query-interpretation kinds exist, each giving up one of self-contained,
-small and full-quality:
+no embedding API and no network beyond the file itself. Two query-interpretation kinds open,
+each giving up one of self-contained and small:
 
 | Kind | Name | Encoder bytes | Trade-off |
 | ---: | --- | --- | --- |
 | 3 | `inline-transformer-v1` | the quantized transformer itself, ~24 MiB | the default; self-contained and full quality, but large |
-| 1 | `student-inline-v1` | a distilled student model, small | self-contained and small, lower quality; not appendable. Built only by releases before 0.16, which still reads it |
-| 2 | `external-transformers-v1` | a JSON declaration naming the model, plus test vectors | small and full quality, but the host must supply the encoder. Built only by releases before 0.16, which still reads it; `pikelet mcp` refuses it |
+| 2 | `external-transformers-v1` | a JSON declaration naming the model, plus test vectors | small and full quality, but the host must supply the encoder. Built only by releases before 0.16; `pikelet mcp` refuses it |
+
+Kind 1 (`student-inline-v1`), a small distilled student model, was built
+by releases before 0.16; readers since 0.17 refuse it.
 
 **Kind 3**, which `pikelet compile` writes, holds three length-prefixed
 regions:
@@ -351,8 +344,8 @@ the table. Up to 8 MiB the segment is read whole; above that only the
 header and doclens are read at open, and term windows and postings are
 fetched per query (see [integrity](#identity-and-integrity) for the cost).
 
-The tokenizer keeps lowercase `[a-z0-9']` runs of 2–32 characters. The
-same rule drives a fitted calibration's word coverage; `grounding` grades
+The tokenizer keeps lowercase `[a-z0-9']` runs of 2–32 characters.
+`grounding` grades
 words of three letters or more, or any word holding a digit. BM25 parameters are
 k1 = 1.2, b = 0.75.
 
@@ -389,14 +382,9 @@ ancestor.
   `(oldId, newId)` pairs in the same segment.
 - A layer carries no encoder. Its query-interpretation segment is kind 4
   (`inherited-v1`), which names the base's identity and the digest of the
-  base's encoder segment; when the base is calibrated, its calibration
-  region holds a bloom filter of the layer's own vocabulary.
+  base's encoder segment; its calibration region is reserved, as in a
+  base.
 - A chain is at most 16 layers deep; by default `append` stops at 8.
-- A base calibrated by 0.14.0 or earlier keeps its calibration until
-  accumulated change (records appended plus records deleted, over the
-  base's record count) passes a limit of 0.20; past it the chain is
-  served `unscored` and `append` refuses unless given `--allow-drift`. A
-  base with no calibration has no such limit.
 - `pikelet compact` folds a chain into a new base whose lineage segment
   (kind 7) translates every earlier head's ids forward.
 
@@ -408,10 +396,10 @@ Versions sit at several levels, and each is checked by the reader:
 
 | Level | Where | Values |
 | --- | --- | --- |
-| Container | header `formatVersion` + manifest `profile` | `1` = `pikelet-complete-v1`; `2` = `pikelet-complete-v2` or `pikelet-layer-v1` |
-| Corpus layout | manifest `corpus.layout` | absent (v1, format 1 only) or `records-v2` (format 2 only) |
-| Vector index | sketch header `formatVersion` | `1` (whole-segment digests) or `2` (per-row digests) |
-| Encoder and calibration | query-interp `version` and `kind` | version 1; kinds 1–4 |
+| Container | header `formatVersion` + manifest `profile` | `2` = `pikelet-complete-v2` or `pikelet-layer-v1` |
+| Corpus layout | manifest `corpus.layout` | `records-v2` |
+| Vector index | sketch header `formatVersion` | `2` (per-row digests) |
+| Encoder | query-interp `version` and `kind` | version 1; kinds 2–4 |
 | Keyword index | manifest `lexical.layout` + segment version | `bm25-v1` |
 | Other segments | their own version words | tombstones, lineage and row map: 1 |
 | Ingestion | manifest `corpus.ingest.chunker` | `pikelet-section-v1` |
@@ -423,17 +411,23 @@ they do not know.
 
 Format 2 with a version-2 sketch has been what the compiler writes since
 0.5.0 (2026-08-26). Keyword indexes arrived in 0.6.0, layers in 0.9.0,
-the ingestion declaration in 0.9.2 and row maps in 0.11.0.
+the ingestion declaration in 0.9.2 and row maps in 0.11.0. Readers since
+0.17 refuse format 1, sketch format 1, kind 1 and the Pancake-era profile
+strings.
 
 ## Compatibility
 
-- **Old files open.** Readers open format 1 and 2, sketch format 1 and 2,
-  and every query-interpretation kind. Each part reports the integrity
-  stance it actually has instead of claiming the strongest.
+- **Files from before 0.17.** Readers since 0.17 refuse format 1
+  (`pikelet-complete-v1`, no per-record digests), sketch format 1 (no
+  per-row digests), query-interpretation kind 1 (`student-inline-v1`) and
+  the Pancake-era profile strings `pancake-complete-v1` and `-v2`, each
+  with a message to recompile from source. Every pack the compiler has
+  written since 0.5.0 is format 2 with a version-2 sketch; the profile
+  string is what decides most older packs.
 - **The Pancake era.** The project was called Pancake until September
-  2026. Readers accept the old profile strings `pancake-complete-v1` and
-  `-v2`, and dispatch on magic bytes, not file extensions, so `.pancake`
-  files open unchanged ([history](docs/history.md)).
+  2026 ([history](docs/history.md)). Readers dispatch on magic bytes, not
+  file extensions, so a `.pancake` file whose profile is
+  `pikelet-complete-v2` opens.
 - **Older readers and newer files.** A reader that predates the keyword
   index skips it and serves vector-only results from the same file. A
   reader that predates row maps refuses a file that carries one (its
@@ -442,8 +436,7 @@ the ingestion declaration in 0.9.2 and row maps in 0.11.0.
 - **Identity is stable under reading, not rebuilding.** Recompiling the
   same inputs with the same compiler version gives the same identity
   (releases up to 0.14.0 need `SOURCE_DATE_EPOCH` set for this). A
-  different compiler version can change chunking, calibration or
-  defaults, and with them the identity.
+  different compiler version can change chunking or defaults, and with them the identity.
 - **Transport.** Over HTTP the host must answer `Range` requests with
   `206 Partial Content`. If the file's validator (`ETag`) changes while it
   is open, reads fail with `ARTIFACT_CHANGED` instead of mixing bytes from
@@ -470,7 +463,7 @@ the ingestion declaration in 0.9.2 and row maps in 0.11.0.
   highly (record text and vector rows are still verified). Format-1
   files have the same gap for records and rows.
 - **Retrieval behaviour is partly in the reader.** The file fixes the
-  encoder, the indexes and the calibration. The fusion rule, BM25
+  encoder and the indexes. The fusion rule, BM25
   parameters and cut-offs come from the reader, so two reader versions
   may rank the same pack differently.
 - **No metadata filters, no compression.** There is no filter or facet
