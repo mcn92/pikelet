@@ -140,16 +140,6 @@ export declare const DEFAULT_SMALL_CACHE_BYTES: number;
 
 export interface CompleteQueryResult {
   /**
-   * The pack's calibrated verdict on this retrieval. On packs calibrated
-   * by pikelet 0.10 or later (evaluation calibration.target 'relevance')
-   * it measures retrieval relevance: 'none' means the pack does not appear
-   * to cover the query's topic, 'strong' that it does — not that a
-   * returned passage states the specific fact asked for. 'unscored': the
-   * pack ships no fitted calibrator, as every pack compiled after 0.14.0.
-   */
-  matchQuality: 'strong' | 'weak' | 'none' | 'unscored';
-  confidence?: number;
-  /**
    * Each result is the hydrated corpus record plus the search's `id` and
    * `distance`. Those two names are reserved: they always come from the
    * search, and a record field of the same name is overwritten, never the
@@ -159,9 +149,8 @@ export interface CompleteQueryResult {
   /**
    * Which of the query's content words the best of the top five passages
    * (the one containing the most of them) contains (covered) and lacks
-   * (uncovered). Computed for every pack, calibrated or not; absent only
-   * when the query has no gradable word. An asked-for value in `uncovered`
-   * is one the best passage does not state, whatever matchQuality says.
+   * (uncovered). Absent only when the query has no gradable word. An
+   * asked-for value in `uncovered` is one the best passage does not state.
    */
   grounding?: {
     /** Id of the passage that covered the most query words. */
@@ -298,13 +287,6 @@ export interface CompleteSearch {
     parallelism?: number;
     gap?: number;
     maxRangeBytes?: number;
-    /**
-     * A matchQuality: 'none' verdict withholds results by default. Set
-     * true to see the raw retrieval anyway (e.g. to inspect why the
-     * classifier abstained) — matchQuality and confidence are unaffected,
-     * this only controls whether results is populated. Default false.
-     */
-    showAbstained?: boolean;
   }): Promise<CompleteQueryResult>;
   /** Hydrate one corpus record by id (verified per record on format 2). */
   record(id: number): Promise<Record<string, unknown>>;
@@ -341,8 +323,8 @@ export declare function openPikeletFile(
      * Kind-3 artifacts open lazily: the ~25 MiB inline-encoder region is not
      * read at open, and by default starts downloading in the background the
      * moment open resolves (the first query awaits it; the whole segment is
-     * digest-verified on arrival, and the header/calibration slices used at
-     * open are byte-compared against it before any result is returned).
+     * digest-verified on arrival, and the header read at open is
+     * byte-compared against it before any result is returned).
      * Set false to defer the transfer entirely to the first query. Default
      * true.
      */
@@ -411,7 +393,7 @@ export declare function openPikeletFile(
 /** Header formatVersion -> manifest profile accepted by this reader. */
 export declare const SUPPORTED_PROFILES: Readonly<Record<number, string>>;
 
-/** Rank-fusion parameters shared by the reader, the calibrator and the BEIR ladder. */
+/** Rank-fusion parameters shared by the reader, the chain reader and the BEIR ladder. */
 export interface FusionOptions {
   /** Reciprocal-rank-fusion constant (default 60). */
   rrfK?: number;

@@ -1,8 +1,7 @@
 // A journal: a private .pikelet chain an agent may write notes to through
 // MCP (docs/agent-journal.md). Each note is one record, appended as its own
 // immutable layer; the chain is compacted back into one base before it
-// reaches the producer depth limit. A journal is unscored by design: no
-// calibration on the base, so drift never matters.
+// reaches the producer depth limit.
 //
 // On disk a journal is a directory:
 //   journal.json        format, name, creation time, and the chain's member
@@ -309,7 +308,7 @@ async function makePrivate(dir, log) {
 
 /**
  * Create an empty journal: a base holding one seed record (append needs a
- * base with at least one record), compiled without calibration.
+ * base with at least one record).
  */
 export async function initJournal({ nameOrPath, force = false, log = (l) => console.log(l) }) {
   const dir = resolveJournalDir(nameOrPath);
@@ -556,8 +555,6 @@ export async function appendNote(nameOrPath, record, { log = quietLog, lockWaitM
       (staged) => appendLayer({
         parent: state.members.map((m) => path.join(dir, m)),
         out: staged,
-        // Unscored by design: drift has no fit to outgrow.
-        'allow-drift': true,
       }, { chunks: [record], log }),
       () => assertUnchanged(dir, state, owner.assertOwned));
     await writeState(dir, { ...state, members: [...state.members, layerFile] });

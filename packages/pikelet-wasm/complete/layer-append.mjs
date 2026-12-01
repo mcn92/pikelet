@@ -9,12 +9,9 @@
 //
 //   1. An encoder that can embed PASSAGES. A kind-3 base carries the teacher,
 //      so a pack is sufficient to compile its own successors. A kind-2 base
-//      names its encoder and the host supplies it. A KIND-1 base carries a
-//      corpus-distilled QUERY encoder whose passages were embedded by a teacher
-//      the artifact neither carries nor verifies — so a kind-1 base is readable
-//      but NOT appendable, and append MUST refuse it.
-//   2. An ingestion declaration, because record granularity is part of what the
-//      calibration saw and MUST NOT change mid-chain. A base compiled after
+//      names its encoder and the host supplies it.
+//   2. An ingestion declaration, because record granularity is part of what
+//      the base's records mean and MUST NOT change mid-chain. A base compiled after
 //      this profile carries `corpus.ingest`; an older one does not, and append
 //      MUST refuse unless the operator asserts one.
 //
@@ -41,9 +38,6 @@ export const FORMAT_MAX_DEPTH = 16;
  * @returns {{appendable: true, encoderSource: 'pack'|'host', ingest: object, ingestAsserted: boolean}}
  */
 export function planAppendability({ qiKind, corpusIngest = null, assertIngest = null }) {
-    if (qiKind === 1) {
-        throw new Error('a kind-1 base carries a corpus-distilled query encoder whose passages were embedded by a teacher the artifact does not carry: readable, but not appendable (6.1)');
-    }
     if (qiKind === 4) {
         throw new Error('a layer is not a base: append to the chain\'s head, whose base supplies the encoder (4.5)');
     }
@@ -176,18 +170,14 @@ export function planLayer({
  * The caller supplies the index/corpus/lexical segment bytes, since building
  * those is the existing builder's job.
  */
-export function buildLayerSegments({ plan, baseIdentity, parentIdentity, baseQueryInterpSha256, parentLocator = null, ingest, ingestAsserted, dim, metric, encoder, corpus, layerBloom = null }) {
+export function buildLayerSegments({ plan, baseIdentity, parentIdentity, baseQueryInterpSha256, parentLocator = null, ingest, ingestAsserted, dim, metric, encoder, corpus }) {
     const tombstones = buildTombstoneSegment({
         rowBase: plan.rowBase,
         tombstonedIds: idsSetIn(plan.bitset, plan.rowBase),
         supersessions: plan.supersessions,
         records: plan.records,
     });
-    const queryInterp = buildInheritedQuerySegment({
-        baseIdentity, queryInterpSha256: baseQueryInterpSha256,
-        vocabBloom: layerBloom ? layerBloom.geometry : null,
-        vocabBloomBytes: layerBloom ? layerBloom.bytes : null,
-    });
+    const queryInterp = buildInheritedQuerySegment({ baseIdentity, queryInterpSha256: baseQueryInterpSha256 });
     const manifestFields = {
         profile: 'pikelet-layer-v1',
         dim, metric, encoder,
@@ -214,22 +204,6 @@ export function buildLayerSegments({ plan, baseIdentity, parentIdentity, baseQue
         ...(plan.tombstoneOnly ? {} : { index: {} }),
     };
     return { manifestFields, tombstones, queryInterp };
-}
-
-/**
- * The drift an append would produce, and whether the producer may emit it.
- * 6.1: append MUST refuse a layer whose drift would exceed the chain's
- * effective limit unless --allow-drift is given.
- */
-export function checkAppendDrift({ baseRecords, appendedBefore, newRecords, headTombstones, effectiveLimit, allowDrift = false }) {
-    if (!Number.isSafeInteger(baseRecords) || baseRecords <= 0) {
-        throw new Error('drift needs a base with at least one record');
-    }
-    const drift = (appendedBefore + newRecords + headTombstones) / baseRecords;
-    if (drift > effectiveLimit && !allowDrift) {
-        throw new Error(`this append would take calibrationDrift to ${drift.toFixed(4)}, past the chain's effective limit ${effectiveLimit}; pass --allow-drift to emit it anyway (the chain then serves unscored) (6.1)`);
-    }
-    return { drift, exceedsLimit: drift > effectiveLimit };
 }
 
 /** Every id set in a bitset, ascending. */

@@ -38,7 +38,11 @@ export declare const FORMAT_VERSIONS: Record<string, number>;
 export declare const CORPUS_LAYOUT_V2: 'records-v2';
 export declare const DEFAULT_CORPUS_PAGE_RECORDS: number;
 
-export declare function buildQueryInterpSegment(kind: number, encoderBytes: Buffer | Uint8Array, calibrationBytes: Buffer | Uint8Array): Buffer;
+/**
+ * The query-interp segment: header, encoder region, then the reserved
+ * calibration region (readers ignore it; omit it to write the default).
+ */
+export declare function buildQueryInterpSegment(kind: number, encoderBytes: Buffer | Uint8Array, calibrationBytes?: Buffer | Uint8Array): Buffer;
 /**
  * Corpus layout v2 (format 2): count, pageRecords, offsets, a page table of
  * SHA-256s over runs of record digests, one SHA-256 per record, then the

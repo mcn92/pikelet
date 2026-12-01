@@ -1,8 +1,7 @@
 // Vector/lexical rank fusion for hybrid retrieval — the one definition the
-// reader (index.mjs), the calibrator (pikelet/src/calibrate.mjs, which fits
-// coverage on the passage fusion ranks first) and the BEIR ladder
-// (benchmarks/beir/query-E.mjs) all call, so a fit-time or benchmark
-// ranking is the ranking the reader serves.
+// reader (index.mjs), the chain reader (layer-reader.mjs) and the BEIR
+// ladder (benchmarks/beir/query-E.mjs) all call, so a benchmark ranking is
+// the ranking the reader serves.
 //
 // Reciprocal-rank fusion over the exact-reranked vector order and the BM25
 // order: score = 1/(K + vRank) + lexicalWeight/(K + lexRank), lexical term

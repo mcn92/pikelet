@@ -22,6 +22,7 @@ const check = (label, cond, detail = '') => {
 const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 
+const stubQueryOptions = [];
 function stubPack() {
     return {
         info: () => ({
@@ -36,31 +37,12 @@ function stubPack() {
             lexical: null,
             sampleQueries: ['what is a stub'],
         }),
-        // Mirrors the real reader's showAbstained contract (complete/index.mjs):
-        // a 'none' verdict withholds results unless showAbstained is true, and
-        // showAbstained never changes matchQuality or confidence.
+        // The real reader's result shape (complete/index.mjs): results and
+        // grounding, no verdict. The options the server passed are kept so a
+        // check can see what it asked for.
         query: async (queryText, opts = {}) => {
-            if (queryText === 'abstained query') {
-                const withheld = [{ id: 1, title: 'Withheld', headingPath: [], anchor: null, sourcePath: 'withheld.md', text: 'withheld text', distance: 0.3 }];
-                return {
-                    matchQuality: 'none',
-                    confidence: 0.1,
-                    results: opts.showAbstained ? withheld : [],
-                };
-            }
-            // Mirrors the real reader's unscored contract (complete/index.mjs):
-            // no fitted calibrator means no confidence field at all, and
-            // results always ship — there is nothing to withhold against.
-            if (queryText === 'unscored query') {
-                return {
-                    matchQuality: 'unscored',
-                    confidence: undefined,
-                    results: [{ id: 2, title: 'Unscored', headingPath: [], anchor: null, sourcePath: 'unscored.md', text: 'unscored text', distance: 0.4 }],
-                };
-            }
+            stubQueryOptions.push(opts);
             return {
-                matchQuality: 'strong',
-                confidence: 0.9,
                 results: [{ id: 0, title: 'Stub', headingPath: [], anchor: null, sourcePath: 'stub.md', text: 'stub text', distance: 0.1 }],
             };
         },
@@ -198,19 +180,15 @@ await withServer(async ({ send, waitFor }) => {
     const noVerdict = (out) => out.note === undefined && out.unscoredWarning === undefined
         && out.sections.every((sec) => sec.matchQuality === undefined && sec.confidence === undefined);
 
-    // The stub answers 'abstained query' with a 'none' verdict and withholds
-    // its results unless asked not to, as a pack calibrated by an older build
-    // does; the server always asks, and reports no verdict.
-    const shown = await call(1, { query: 'abstained query' });
-    check('results from an older calibrated pack ship under its "none" verdict, which is not reported',
-        shown.sections[0].results.length === 1 && shown.sections[0].results[0].id === 1 && noVerdict(shown), JSON.stringify(shown).slice(0, 300));
-    const legacyClient = await call(2, { query: 'abstained query', showAbstained: false });
+    stubQueryOptions.length = 0;
+    const plain = await call(1, { query: 'what is a stub' });
+    check('results ship with no verdict, note or warning',
+        plain.sections[0].results.length === 1 && plain.sections[0].results[0].id === 0 && noVerdict(plain), JSON.stringify(plain).slice(0, 300));
+    const legacyClient = await call(2, { query: 'what is a stub', showAbstained: false });
     check('a client still sending showAbstained: false is not refused, and results still ship',
         legacyClient.sections[0].results.length === 1 && noVerdict(legacyClient));
-    const strong = await call(3, { query: 'what is a stub' });
-    const unscored = await call(4, { query: 'unscored query' });
-    check('no section reports matchQuality or confidence, and no response carries a verdict note or warning',
-        noVerdict(strong) && noVerdict(unscored) && unscored.sections[0].results.length === 1);
+    check('the server passes the reader no showAbstained option',
+        stubQueryOptions.length === 2 && stubQueryOptions.every((o) => !('showAbstained' in o)), JSON.stringify(stubQueryOptions));
 });
 
 

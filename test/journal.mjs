@@ -94,7 +94,6 @@ const dir = path.join(tmp, 'j');
     check('notes get consecutive chain-global ids after the seed', a.id === 1 && b.id === 2, `${a.id}, ${b.id}`);
 
     const { chain } = await openJournalChain(dir);
-    check('the journal is unscored by design', chain.info().calibrationStatus === 'none');
     const latest = await latestNotes(chain, { limit: 10 });
     check('latest lists notes newest first, without the seed', latest.map((r) => r.id).join(',') === '2,1');
     check('latest filters by kind', (await latestNotes(chain, { kind: 'decision' })).map((r) => r.id).join(',') === '1');
@@ -103,8 +102,9 @@ const dir = path.join(tmp, 'j');
     check('a note record keeps its metadata', rec.note?.kind === 'decision' && rec.note.repo?.commits?.[0] === 'c9927bf'
         && rec.note.created === meta(1).created, JSON.stringify(rec.note));
     const enc = await chain.__head.passageEmbedder();
-    const out = await chain.query(await enc.embedQuery('why did we stop using BGE'), 3, { text: 'why did we stop using BGE', showAbstained: true });
+    const out = await chain.query(await enc.embedQuery('why did we stop using BGE'), 3, { text: 'why did we stop using BGE' });
     check('search finds the note that answers', out.results[0]?.id === 2, out.results.map((r) => r.id).join(','));
+    check('a chain query carries no verdict', !('matchQuality' in out) && !('calibration' in out) && !('calibrationStatus' in chain.info()));
     await chain.close();
 
     // Fill to the depth limit (base + 8 layers): the next write compacts first.

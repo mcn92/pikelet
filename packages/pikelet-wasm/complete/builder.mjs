@@ -44,7 +44,14 @@ export function canonicalJson(value) {
   return JSON.stringify(value);
 }
 
-export function buildQueryInterpSegment(kind, encoderBytes, calibrationBytes) {
+// The query-interp segment's second region was the fitted matchQuality
+// calibration until 0.17. It is reserved now: readers ignore it, and this is
+// what producers write there, the same bytes compile has written since it
+// stopped fitting one, so pack identities do not move.
+const RESERVED_CALIBRATION_REGION = new TextEncoder().encode(
+  JSON.stringify({ kind: 'retrieval-signals-v1', asset: null, vocabBloomBase64: '' }));
+
+export function buildQueryInterpSegment(kind, encoderBytes, calibrationBytes = RESERVED_CALIBRATION_REGION) {
   const out = Buffer.alloc(16 + encoderBytes.length + calibrationBytes.length);
   out.writeUInt32LE(1, 0);
   out.writeUInt32LE(kind, 4);
@@ -85,8 +92,8 @@ export function buildQueryInterpSegment(kind, encoderBytes, calibrationBytes) {
 // Interrogatives (how/does/what/...) are stopped here too: otherwise a
 // question's scaffolding scores BM25 matches against literal dialogue ("How
 // does Georgiana get on, Darcy?") and pushes correct chunks out of the fused
-// top-10. calibrate.mjs's COVERAGE_STOPWORDS is not reused: it also stops
-// words ("history", "overview") that are real content in passage text.
+// top-10. grounding.mjs's list is not reused: it also stops words
+// ("history", "overview") that are real content in passage text.
 const LEXICAL_LAYOUT = 'bm25-v1';
 const LEXICAL_STOPWORDS = new Set(['the', 'a', 'an', 'and', 'or', 'but', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'with', 'from', 'into', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'it', 'its', 'this', 'that', 'these', 'those', 'as', 'their', 'they', 'them', 'his', 'her', 'has', 'have', 'had', 'not', 'can', 'will', 'if', 'we', 'you', 'your', 'i',
   'how', 'does', 'did', 'do', 'what', 'who', 'why', 'where', 'when', 'which']);

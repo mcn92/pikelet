@@ -1,6 +1,6 @@
 # Archive: pre-v1 material
 
-Code, examples and docs from before Pikelet 0.16, kept for reference. Nothing
+Code, examples and docs retired before Pikelet 1.0, kept for reference. Nothing
 here is built, tested, linted or published, and it may not run against the
 current packages. Each folder keeps its git history from where it used to
 live (`git log --follow <path>`).
@@ -16,6 +16,9 @@ live (`git log --follow <path>`).
 | `packages/pikelet-wasm/native/` | The N-API addon: the engine compiled for Node natively. Never published |
 | `benchmarks/engine/range_*.js`, `sketch_rerank_e2e.js` | Range-artifact benchmarks, and the sketch-vs-range comparison |
 | `benchmarks/engine/benchmark_native.js`, `benchmark_dbpedia_50k_full.js` | Benchmarks that need the N-API addon |
+| `packages/pikelet/src/calibrate.mjs`, `packages/pikelet-wasm/complete/retrieval-abstention.mjs` | The fitted `matchQuality` model (`retrieval-signals-v1`): the fitter and the reader-side scorer, retired in 0.17 |
+| `scripts/calibration-harness.mjs` | Scored a pack's `matchQuality` against a labeled question set |
+| `benchmarks/beir/measure-inherited-fit.mjs`, `measure-bloom-pollution.mjs` | How an inherited fit and a chain's union vocabulary bloom held up under appends (LAYERED_PROFILE.md section 13) |
 
 The current product is the single-file `.pikelet` format and the `pikelet`
 CLI; see the [README](../../README.md).

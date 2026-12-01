@@ -121,7 +121,7 @@ const rows = [];
 let simMatches = 0, simWithin1 = 0, simCompared = 0;
 for (const q of questions) {
   const [vec, lex, hyb] = await Promise.all(['vector', 'lexical', 'hybrid'].map((retrieval) =>
-    search.query(q.text, { k: depth, retrieval, showAbstained: true })));
+    search.query(q.text, { k: depth, retrieval })));
   const evidenceIds = new Set();
   for (const r of [...vec.results, ...lex.results, ...hyb.results]) if (hasEvidence(r, q)) evidenceIds.add(r.id);
   const lists = {

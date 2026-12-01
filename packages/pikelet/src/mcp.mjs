@@ -289,15 +289,13 @@ async function callSearch(packs, args) {
     }
     k = args.k;
   }
-  // showAbstained is no longer a parameter; a client that still sends it
-  // is not refused, and results always ship.
+  // A client that still sends the removed showAbstained parameter is not
+  // refused; results always ship.
   const names = resolvePack(packs, args.pack, 'search');
   const sections = [];
   for (const name of names) {
     const mounted = packs.get(name);
-    // Packs calibrated by older builds still carry a verdict, under which
-    // the reader withholds 'none' results unless asked not to.
-    const out = await mounted.search.query(args.query, { k, showAbstained: true });
+    const out = await mounted.search.query(args.query, { k });
     sections.push({
       pack: name,
       packIdentity: mounted.identity,

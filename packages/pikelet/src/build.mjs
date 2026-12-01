@@ -15,8 +15,7 @@ import { embedChunks, validateSelfRecall } from './embed.mjs';
 async function buildAssets(projectDir, config, options = {}) {
   validateConfig(config);
   const log = (msg) => console.log(msg);
-  // Build internals (index sizes, the rerank sweep, calibration diagnostics)
-  // print with --verbose.
+  // Build internals (index sizes, the rerank sweep) print with --verbose.
   const logDetail = options.verbose ? log : () => {};
   const sourceRoot = config.source.type === 'url'
     ? config.source.url

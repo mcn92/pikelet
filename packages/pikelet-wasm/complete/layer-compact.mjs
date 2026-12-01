@@ -2,10 +2,9 @@
 //
 // Compaction is SEMANTIC maintenance, not only physical consolidation. It is the
 // step that restores every exact property the layers approximated: exact lexical
-// statistics over the live set (5.4), a vocabulary bloom over the live
-// vocabulary only (4.5), a calibration fit against the corpus actually served
-// (5.5), no tombstones, no supersession walks, depth zero, and reclaimed id
-// space (3.3). The drift and depth limits exist to force it to happen.
+// statistics over the live set (5.4), no tombstones, no supersession walks,
+// depth zero, and reclaimed id space (3.3). The depth limit exists to force it
+// to happen.
 //
 // What it preserves, and what it deliberately does not:
 //

@@ -21,17 +21,17 @@
 // one wave; the locator walk is sequential, because each hop's location is
 // only known once its child's manifest has been read.
 
-import { openPikeletFile, readChainMemberShell, readMemberManifest, base64Bytes, LEXICAL_CANDIDATES, LEXICAL_CUTOFF } from './index.mjs';
+import { openPikeletFile, readChainMemberShell, readMemberManifest, LEXICAL_CANDIDATES, LEXICAL_CUTOFF } from './index.mjs';
 import { resolveParentLocation, assertConfined } from './layer-locator.mjs';
 import { httpRangeSource } from './sources.mjs';
 import { fuseCandidates, FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
 import { parseTombstoneSegment, firstSupersetViolation } from './tombstones.mjs';
 import { groundQuery, GROUNDING_PASSAGES } from './grounding.mjs';
 import { validateAgainstParent, chainIngestDeclaration, validateIngestAgainstChain, LAYER_PROFILE, MAX_DEPTH } from './layer-manifest.mjs';
-import { parseInheritedQuerySegment, unionBloom } from './layer-encoder.mjs';
+import { parseInheritedQuerySegment } from './layer-encoder.mjs';
 import {
     buildIntervalTable, ownerOf, projectMasks, liveCount, buildSupersessionMap,
-    resolveSupersession, calibrationDrift, calibrationStatus, globalLexicalStats,
+    resolveSupersession, globalLexicalStats,
     buildAncestry, resolveCitation,
 } from './layer-chain.mjs';
 
@@ -40,10 +40,6 @@ import {
 // can name the budget it hit.
 export const CHAIN_DEFAULTS = Object.freeze({
     maxDepth: MAX_DEPTH,
-    // 5.5: the reader's limit MUST be finite and declared. 0.20 is
-    // conservative (13.1 measured no degradation out to 40% drift), and it is
-    // a reader policy, not a format constant.
-    readerDriftLimit: 0.20,
 });
 
 /**
@@ -52,7 +48,7 @@ export const CHAIN_DEFAULTS = Object.freeze({
  *   [base, layer1, layer2, ...]. Every member is opened through
  *   openPikeletFile(), so a string is a path and an object is a range source.
  * @param {object} [options] forwarded to each member's open, plus:
- *   readerDriftLimit, maxDepth, and fetch (the transport for any parent the
+ *   maxDepth, and fetch (the transport for any parent the
  *   walk reaches over HTTP; default: the child source's own, else
  *   globalThis.fetch).
  */
@@ -180,7 +176,6 @@ export async function openPikeletChain(members, options = {}) {
     if (members.length - 1 > maxDepth) {
         throw new Error(`chain depth ${members.length - 1} exceeds the limit ${maxDepth} (2.7)`);
     }
-    const readerDriftLimit = options.readerDriftLimit ?? CHAIN_DEFAULTS.readerDriftLimit;
 
     const opened = [];
     const closeAll = async () => {
@@ -236,17 +231,10 @@ export async function openPikeletChain(members, options = {}) {
 
         const perLayerTombstones = [];
         let headBitset = new Uint8Array(0);
-        const layerBlooms = [];
-        let everyLayerShipsBloom = true;
-        // 4.5: every layer's bloom MUST use the base asset's geometry, so the
-        // union is an exact OR. The geometry comes from the base's fit.
-        const baseVocabBloom = base.calibrationJson?.asset?.vocabBloom;
-        const baseBloomGeometry = options.baseBloom
-            || (baseVocabBloom ? { bits: baseVocabBloom.bits, hashes: baseVocabBloom.hashes } : null);
         // 4.3: lexical is REQUIRED on a layer with records if the base carries
         // one, else MUST be absent. A layer that drops it leaves its records
         // invisible to BM25 and skews the global statistics; one that adds it
-        // introduces lexical retrieval the base's fit never saw.
+        // introduces lexical retrieval the base was never built with.
         const baseHasLexical = base.segments.has('lexical');
 
         for (let i = 1; i < tiersRaw.length; i++) {
@@ -264,24 +252,13 @@ export async function openPikeletChain(members, options = {}) {
             if (!baseQiSha) throw new Error('the base carries no query-interp segment digest to inherit');
             const qiSeg = tier.segments.get('query-interp');
             if (!qiSeg) throw new Error(`layer at depth ${rel.depth} carries no query-interp segment`);
-            const inherited = parseInheritedQuerySegment(
+            parseInheritedQuerySegment(
                 await readSegment(opened[i], qiSeg),
                 {
                     layerBaseIdentity: rel.identityFields.baseIdentity,
                     baseQueryInterpSha256: baseQiSha,
-                    baseBloom: baseBloomGeometry,
                 },
             );
-            if (inherited.bloomBytes && !baseBloomGeometry) {
-                throw new Error(`layer at depth ${rel.depth} ships a vocabulary bloom but the base carries none whose geometry it could match (4.5)`);
-            }
-            // A missing bloom degrades the chain because it hides a layer's
-            // vocabulary from known_frac (4.5). A tombstone-only layer has no
-            // records and so no vocabulary to hide: its `none` region is the
-            // empty bloom, not a gap.
-            if (inherited.bloomBytes) layerBlooms.push(inherited.bloomBytes);
-            else if (!rel.tombstoneOnly) everyLayerShipsBloom = false;
-
             if (!rel.tombstoneOnly && tier.segments.has('lexical') !== baseHasLexical) {
                 throw new Error(baseHasLexical
                     ? `layer at depth ${rel.depth} carries no lexical segment, but the base does: a layer must not drop lexical retrieval (4.3)`
@@ -337,35 +314,10 @@ export async function openPikeletChain(members, options = {}) {
         const supersessions = buildSupersessionMap(perLayerTombstones);
         const ancestry = buildAncestry(chainMembers);
         const headTombstoneCount = countBits(headBitset);
-        const drift = chainMembers.length > 1
-            ? calibrationDrift(chainMembers, headTombstoneCount) : 0;
-        // 5.5: "the base carries no fit" is status `none`. The fit lives in the
-        // base's query-interp calibration region (`asset`), never in the
-        // manifest.
-        const baseCal = base.calibrationJson || null;
-        const baseHasFit = !!(baseCal && baseCal.asset);
-        const calibration = calibrationStatus({
-            drift,
-            // producerEnvelope is the base producer's declared validity
-            // envelope. No claim is no constraint (+Infinity), which
-            // calibrationStatus() handles; the reader's finite limit still
-            // gates it.
-            producerEnvelope: baseCal?.asset?.driftLimit,
-            readerLimit: readerDriftLimit,
-            baseHasFit,
-            everyLayerShipsBloom: chainMembers.length === 1 ? true : everyLayerShipsBloom,
-        });
         const lexStats = globalLexicalStats(searchTiers.map((t) => ({
             docCount: t.reader.lexicalIndex ? t.reader.lexicalIndex.docCount : 0,
             totalTokens: t.reader.lexicalIndex ? t.reader.lexicalIndex.totalTokens : 0,
         })));
-        // The union bloom (4.5) starts from the base's own vocabulary bloom,
-        // which ships in its calibration region beside the fit.
-        const baseBloomBytes = baseCal?.vocabBloomBase64
-            ? base64Bytes(baseCal.vocabBloomBase64)
-            : null;
-        const chainBloom = unionBloom([baseBloomBytes, ...layerBlooms]);
-
         let closed = false;
         const assertOpen = () => { if (closed) throw new Error('chain is closed'); };
 
@@ -392,15 +344,9 @@ export async function openPikeletChain(members, options = {}) {
                     encoder: base.encoderInfo ?? null,
                     // The fusion defaults query() applies (the base encoder's).
                     fusion: { ...chainFusion },
-                    calibrationDrift: calibration.drift,
-                    calibrationStatus: calibration.status,
-                    driftLimit: calibration.effectiveLimit,
-                    producerEnvelope: calibration.producerEnvelope,
-                    readerLimit: calibration.readerLimit,
                     lexical: { ...lexStats },
                     // 4.1: sampleQueries may appear on any member and applies
-                    // to that member. A chain surfaces the base's, which are
-                    // the ones fit against the corpus the encoder saw.
+                    // to that member. A chain surfaces the base's.
                     sampleQueries: Array.isArray(base.manifest.sampleQueries) ? base.manifest.sampleQueries : [],
                     // Each member's own integrity, from its reader. A
                     // tombstone-only layer is a verified shell (manifest plus
@@ -435,10 +381,6 @@ export async function openPikeletChain(members, options = {}) {
                 if (!['hybrid', 'vector', 'lexical', 'augmented'].includes(retrieval)) {
                     throw new Error(`query() retrieval must be hybrid, vector, lexical, or augmented, got ${retrieval}`);
                 }
-                // The base's calibration (scorer, union bloom, drift envelope)
-                // was read unverified at open when its encoder is deferred.
-                if (base.calibrationVerified) await base.calibrationVerified();
-
                 // --- 2. Lexical candidates (5.3 step 2, 5.4) -------------------
                 // df is summed across tiers per query term, so a term scores
                 // with one idf everywhere (per-tier df would let layer records
@@ -517,9 +459,9 @@ export async function openPikeletChain(members, options = {}) {
                     .sort((a, b) => (a.distance - b.distance) || (a.id - b.id));
 
                 // --- 4. Fuse (5.3 step 4) --------------------------------------
-                // fusedFull is the full-window order (not k-truncated): coverage
-                // grounds its verdict in what fusion ranks first, exactly as the
-                // calibrator fit it. Null where the mode keeps distance order.
+                // fusedFull is the full-window order (not k-truncated):
+                // grounding grades what fusion ranks first. Null where the
+                // mode keeps distance order.
                 let fusedFull = null;
                 if (retrieval === 'lexical') {
                     const byId = new Map(searched.map((hit) => [hit.id, hit]));
@@ -549,72 +491,19 @@ export async function openPikeletChain(members, options = {}) {
                         ...(hit.fusedRank ? { fusedRank: hit.fusedRank, lexicalRank: hit.lexicalRank, vectorRank: hit.vectorRank } : {}),
                     };
                 }));
-                // 5.5: under `inherited` the base's scorer runs unchanged over
-                // the merged window. Under `drift-exceeded` matchQuality is
-                // `unscored`, confidence is omitted, results still ship, and the
-                // response says which input bound it, so a consumer can tell
-                // "no fit" from "fit outgrown". The verdict is never applied
-                // silently or omitted.
-                let matchQuality = 'unscored';
-                let confidence;
-                let grounding = null;
-                if (calibration.status === 'inherited' && base.scoreQuality) {
-                    // Coverage reads the fit's passagesNeeded from the FULL
-                    // fused window, not the k-truncated results.
-                    const passagesNeeded = baseCal?.asset?.coverage?.topK || 5;
-                    const passageOrder = fusedFull?.length ? fusedFull : searched;
-                    const passages = await Promise.all(passageOrder.slice(0, passagesNeeded).map(async (hit) => {
-                        const owner = ownerOf(table, hit.id);
-                        const rec = await searchTiers[owner.tier.tier].reader.hydrate(owner.localId);
-                        return rec?.text ?? '';
-                    }));
-                        // 4.5: "A reader MUST compute the union before
-                    // scoring", so known_frac counts every layer's
-                    // vocabulary, not only the base's.
-                    const scored = await base.scoreQuality(
-                        searched,
-                        { text: queryOptions.text ?? '', vector, passages },
-                        fusedFull,
-                        { vocabBloom: chainBloom },
-                    );
-                    if (scored && scored.match_quality) {
-                        matchQuality = scored.match_quality;
-                        if (Number.isFinite(scored.confidence)) confidence = scored.confidence;
-                    }
-                } else if (calibration.status === 'none') {
-                    matchQuality = 'unscored';
-                }
-                // Grounding for every chain, calibrated or not (grounding.mjs),
-                // from the passages fusion ranks first; recordId is the
-                // chain-global id of the graded passage.
-                {
-                    const passageOrder = (fusedFull?.length ? fusedFull : searched).slice(0, GROUNDING_PASSAGES);
-                    const passageTexts = await Promise.all(passageOrder.map(async (hit) => {
-                        const owner = ownerOf(table, hit.id);
-                        return (await searchTiers[owner.tier.tier].reader.hydrate(owner.localId))?.text ?? '';
-                    }));
-                    const graded = groundQuery(queryOptions.text ?? '', passageTexts);
-                    if (graded) grounding = { ...graded, recordId: passageOrder[graded.passageIndex]?.id ?? null };
-                }
-                // A 'none' verdict withholds results, exactly as the
-                // single-file reader does: the calibrated abstention signal is
-                // doing its job, and a chain must not be a way to get results
-                // the base would have refused. showAbstained is the same
-                // explicit opt-out, and never changes matchQuality.
-                const withheld = matchQuality === 'none' && !queryOptions.showAbstained;
+                // Grounding (grounding.mjs), from the passages fusion ranks
+                // first; recordId is the chain-global id of the graded passage.
+                const passageOrder = (fusedFull?.length ? fusedFull : searched).slice(0, GROUNDING_PASSAGES);
+                const passageTexts = await Promise.all(passageOrder.map(async (hit) => {
+                    const owner = ownerOf(table, hit.id);
+                    return (await searchTiers[owner.tier.tier].reader.hydrate(owner.localId))?.text ?? '';
+                }));
+                const graded = groundQuery(queryOptions.text ?? '', passageTexts);
+                const grounding = graded ? { ...graded, recordId: passageOrder[graded.passageIndex]?.id ?? null } : null;
                 return {
-                    matchQuality,
-                    ...(confidence === undefined ? {} : { confidence }),
-                    results: withheld ? [] : results,
+                    results,
                     ...(grounding ? { grounding } : {}),
                     identity: chainMembers[chainMembers.length - 1].identity,
-                    calibration: {
-                        status: calibration.status,
-                        drift: calibration.drift,
-                        effectiveLimit: calibration.effectiveLimit,
-                        producerEnvelope: calibration.producerEnvelope,
-                        readerLimit: calibration.readerLimit,
-                    },
                 };
             },
 
@@ -673,8 +562,6 @@ export async function openPikeletChain(members, options = {}) {
                 if (!ev) return null;
                 return { ...ev, evaluationScope: 'base', evaluationIdentity: base.identity };
             },
-
-            chainBloom() { assertOpen(); return chainBloom; },
 
             /**
              * The stored bytes of each id's record, from its owning tier's
@@ -756,7 +643,6 @@ export async function openPikeletChain(members, options = {}) {
             get __head() {
                 assertOpen();
                 const last = chainMembers[chainMembers.length - 1];
-                const baseMember = chainMembers[0];
                 return {
                     identity: last.identity,
                     depth: last.depth,
@@ -766,13 +652,10 @@ export async function openPikeletChain(members, options = {}) {
                     records: last.records,
                     bitset: headBitset,
                     baseIdentity: base.identity,
-                    baseRecords: baseMember.records,
                     // The base sketch's numeric metric code, which
                     // exportSketchArtifact writes verbatim. manifest.metric is
                     // the string form and is not interchangeable with it.
                     metricCode: base.sketch.metric,
-                    // Sum of every layer's records, for the drift numerator.
-                    appendedBefore: chainMembers.slice(1).reduce((n, m) => n + m.records, 0),
                     // 6.1 needs the base's kind to decide appendability, its
                     // ingestion declaration to enforce granularity, and its
                     // chunking so new records are cut the same way. The kind
@@ -786,16 +669,6 @@ export async function openPikeletChain(members, options = {}) {
                     // them verbatim: compaction MUST NOT change the encoder,
                     // dim, metric, ingestion or tokenization (6.3), and the
                     // surest way not to is to carry the same bytes.
-                    // The base's bloom geometry, which every layer's bloom
-                    // MUST match so the chain's union is an exact bitwise OR
-                    // (4.5). Null when the base carries no fit.
-                    baseBloomGeometry: baseCal?.asset?.vocabBloom
-                        ? {
-                            bits: baseCal.asset.vocabBloom.bits,
-                            hashes: baseCal.asset.vocabBloom.hashes,
-                            minCount: baseCal.asset.vocabBloom.minCount ?? null,
-                        }
-                        : null,
                     readBaseQueryInterp: () => {
                         const seg = base.segments.get('query-interp');
                         if (!seg) return null;

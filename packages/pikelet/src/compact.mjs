@@ -132,15 +132,9 @@ export async function compactChain(flags, options = {}) {
 
     // The ENCODER half of the query-interp segment is copied from the base:
     // compaction MUST NOT change encoder, dim, metric, ingestion or
-    // tokenization — those are a new compile, not a compaction. The
-    // CALIBRATION half is replaced, because 6.3 forbids carrying the
-    // inherited fit across a compaction: the fit was made against a corpus
-    // that no longer exists.
-    //
-    // This used to copy the whole segment, so the base's fit shipped verbatim
-    // while the log said "shipping unscored". A compacted pack scored `strong`
-    // with a confidence, from a fit whose corpus had changed underneath it —
-    // exactly what step 4's MUST exists to prevent.
+    // tokenization — those are a new compile, not a compaction. The reserved
+    // calibration half is written fresh, so a pre-0.17 fit in the base's
+    // never carries over to a corpus it was not made against.
     const baseQi = await head.readBaseQueryInterp?.();
     if (!baseQi) {
       throw new CliError('compaction needs the base\'s query-interp segment to copy; this reader build does not expose it');
@@ -159,7 +153,7 @@ export async function compactChain(flags, options = {}) {
       throw new CliError(`the base's query-interp segment is version ${qiVersion}; this build writes version 1`);
     }
 
-    const assemble = (calibration, target) => builder.assemblePikeletFile({
+    const assemble = (target) => builder.assemblePikeletFile({
       profile: builder.PROFILE_V2,
       dim: head.dim,
       metric: head.metric,
@@ -180,20 +174,12 @@ export async function compactChain(flags, options = {}) {
     }, [
       { kind: 'index', bytes: indexBytes },
       { kind: 'corpus', bytes: corpus.bytes },
-      { kind: 'query-interp', bytes: builder.buildQueryInterpSegment(qiKindRead, encoderBytes, calibration) },
+      { kind: 'query-interp', bytes: builder.buildQueryInterpSegment(qiKindRead, encoderBytes) },
       { kind: 'lexical', bytes: lexical.bytes },
       { kind: 'lineage', bytes: lineage },
     ], target);
 
-    // --- 4. Calibration ----------------------------------------------------
-    // 6.3 step 4 forbids carrying the inherited fit across a compaction, and
-    // pikelet no longer fits one, so the compacted base ships unscored.
-    // --no-refit is accepted and changes nothing.
-    const calibration = Buffer.from(JSON.stringify({
-      kind: 'retrieval-signals-v1', asset: null, vocabBloomBase64: '',
-    }), 'utf8');
-
-    const written = assemble(calibration, outPath);
+    const written = assemble(outPath);
 
     log(`Wrote ${outPath}`);
     log(`  ${(written.fileBytes / 1024 / 1024).toFixed(2)} MiB, ${plan.liveRecords} records, depth 0, `

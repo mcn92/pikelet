@@ -55,7 +55,6 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
     vocabBytes: Buffer.from(vocabText, 'utf8'),
     weightBytes,
   });
-  const unscored = Buffer.from(JSON.stringify({ kind: 'retrieval-signals-v1', asset: null, vocabBloomBase64: '' }), 'utf8');
   const provisionalSketch = artifactContract.buildSketchArtifactBytes(snapshot, {
     sketchDims: runtime.sketchDims,
     sketchBits: runtime.sketchBits,
@@ -99,7 +98,7 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
   const rowMapBytes = rowOffsets ? buildRowMapSegment(rowOffsets) : null;
   // lexical: the BM25 segment for hybrid retrieval (kind 5), built above.
   // Older readers skip the segment.
-  const assemble = (goldens, calibration, target = outPath) => assemblePikeletFile({
+  const assemble = (goldens, target = outPath) => assemblePikeletFile({
     profile: PROFILE_V2,
     corpus: {
       ...corpusSegment.corpus,
@@ -133,18 +132,12 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
   }, [
     { kind: 'index', bytes: Buffer.from(sketch.bytes) },
     { kind: 'corpus', bytes: corpusSegment.bytes },
-    { kind: 'query-interp', bytes: buildQueryInterpSegment(3, inlineEncoderBytes, calibration) },
+    { kind: 'query-interp', bytes: buildQueryInterpSegment(3, inlineEncoderBytes) },
     { kind: 'evaluation', bytes: evaluationBytes(goldens) },
     { kind: 'lexical', bytes: lexical.bytes },
     ...(rowMapBytes ? [{ kind: 'rowmap', bytes: Buffer.from(rowMapBytes) }] : []),
   ], target);
-  // A pack carries a calibration only when one is supplied prebuilt
-  // (encoder.calibrationPath: compile --calibration); compile fits none,
-  // and the reader reports such a pack "unscored".
-  const calibrationBytes = encoder.calibrationPath
-    ? await fs.readFile(path.resolve(projectDir, encoder.calibrationPath))
-    : unscored;
-  let result = assemble([], calibrationBytes);
+  let result = assemble([]);
   // Golden queries are verified against the assembled file's own retrieval,
   // then embedded by reassembling it; the evaluation segment feeds no
   // retrieval, so they stay true of the final bytes. The query encoder comes
@@ -155,12 +148,12 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
   try {
     picked = await pickGoldenQueries({
       chunks, config, projectDir, log,
-      query: async (text) => (await pack.query(text, { k: GOLDEN_K, showAbstained: true })).results,
+      query: async (text) => (await pack.query(text, { k: GOLDEN_K })).results,
     });
   } finally {
     await pack.close();
   }
-  if (picked.goldens.length) result = assemble(picked.goldens, calibrationBytes);
+  if (picked.goldens.length) result = assemble(picked.goldens);
   log(`Embedded ${picked.goldens.length} golden queries, each verified to retrieve its source`
     + (picked.authored ? ` (${picked.authoredKept} of your ${picked.authored} questions)` : ''));
   logDetail(`  ${picked.generatedKept} of ${picked.generated} generated questions retrieved their source in the top ${GOLDEN_K}`);

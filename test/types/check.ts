@@ -138,13 +138,12 @@ async function artifactModule(): Promise<void> {
   await sketch.close();
 }
 
-// A query result carries grounding when a calibrator scored it: the fact
-// check the relevance verdict leaves to the reader.
+// A query result carries grounding unless the query has no gradable word.
 function completeQueryResult(out: CompleteQueryResult): string[] {
   const missing: string[] = out.grounding?.uncovered ?? [];
   const recordId: number | null | undefined = out.grounding?.recordId;
   void recordId;
-  // @ts-expect-error grounding is optional: absent on 'unscored'
+  // @ts-expect-error grounding is optional: absent when no word is gradable
   const required: string[] = out.grounding.uncovered;
   void required;
   return missing;

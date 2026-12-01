@@ -20,8 +20,8 @@ import {
 } from '../packages/pikelet-wasm/complete/layer-manifest.mjs';
 import { KINDS, KIND_NAMES } from '../packages/pikelet-wasm/complete/format.mjs';
 import {
-    buildInheritedQuerySegment, parseInheritedQuerySegment, unionBloom,
-    QI_HEADER_BYTES, QI_KIND_INHERITED, LAYER_VOCAB_KIND,
+    buildInheritedQuerySegment, parseInheritedQuerySegment,
+    QI_HEADER_BYTES, QI_KIND_INHERITED,
 } from '../packages/pikelet-wasm/complete/layer-encoder.mjs';
 import {
     validateLocatorShape, resolveLocatorUrl, assertConfined,
@@ -33,8 +33,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import {
     buildIntervalTable, ownerOf, projectMasks, liveCount,
-    buildSupersessionMap, resolveSupersession, calibrationDrift,
-    calibrationStatus, globalLexicalStats, idfFor,
+    buildSupersessionMap, resolveSupersession, globalLexicalStats, idfFor,
     buildAncestry, resolveCitation,
 } from '../packages/pikelet-wasm/complete/layer-chain.mjs';
 
@@ -431,33 +430,43 @@ console.log('canonical JSON (4.1)');
 // Query-interpretation kind 4, inherited-v1 (4.5)
 // ---------------------------------------------------------------------------
 const QI_SHA = '1'.repeat(64);
-const BLOOM_GEOM = { bits: 2048, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] };
-const bloomOf = (setBits) => { const b = new Uint8Array(BLOOM_GEOM.bits / 8); for (const i of setBits) b[i >> 3] |= 1 << (i & 7); return b; };
+// A kind-4 segment built by hand, so a test can put any bytes in the
+// reserved calibration region (a pre-0.17 layer bloom, say).
+const handBuiltInherited = (calibrationText) => {
+    const enc = new TextEncoder();
+    const e = enc.encode(JSON.stringify({ inheritFrom: BASE_ID, queryInterpSha256: QI_SHA }));
+    const c = enc.encode(calibrationText);
+    const out = new Uint8Array(QI_HEADER_BYTES + e.length + c.length);
+    const v = new DataView(out.buffer);
+    v.setUint32(0, 1, true); v.setUint32(4, 4, true); v.setUint32(8, e.length, true); v.setUint32(12, c.length, true);
+    out.set(e, QI_HEADER_BYTES); out.set(c, QI_HEADER_BYTES + e.length);
+    return out;
+};
 
 console.log('inherited-v1: round trip');
 {
-    const seg = buildInheritedQuerySegment({
-        baseIdentity: BASE_ID, queryInterpSha256: QI_SHA,
-        vocabBloom: BLOOM_GEOM, vocabBloomBytes: bloomOf([1, 100, 2047]),
-    });
-    const p = parseInheritedQuerySegment(seg, {
-        layerBaseIdentity: BASE_ID, baseQueryInterpSha256: QI_SHA, baseBloom: BLOOM_GEOM,
-    });
+    const seg = buildInheritedQuerySegment({ baseIdentity: BASE_ID, queryInterpSha256: QI_SHA });
+    const p = parseInheritedQuerySegment(seg, { layerBaseIdentity: BASE_ID, baseQueryInterpSha256: QI_SHA });
     check('kind is 4', p.kind === QI_KIND_INHERITED);
     check('inheritFrom round-trips', p.inheritFrom === BASE_ID);
     check('queryInterpSha256 round-trips', p.queryInterpSha256 === QI_SHA);
-    check('the layer bloom decodes to the base geometry', p.bloomBytes.length * 8 === BLOOM_GEOM.bits);
-    check('calibration kind is layer-vocab-v1', p.calibrationKind === LAYER_VOCAB_KIND);
     // The point of kind 4 is that the encoder region is a COMMITMENT, not
     // weights: a ~24 MiB MiniLM blob would be two orders of magnitude larger.
-    // (The segment's bulk is the layer's own base64 bloom, not the encoder.)
     const encRegion = new DataView(seg.buffer).getUint32(8, true);
     check('the encoder region is a commitment, not encoder weights',
         encRegion < 256, `encoder region is ${encRegion} bytes`);
-
-    const none = buildInheritedQuerySegment({ baseIdentity: BASE_ID, queryInterpSha256: QI_SHA });
-    const pn = parseInheritedQuerySegment(none, { layerBaseIdentity: BASE_ID, baseQueryInterpSha256: QI_SHA });
-    check('a layer may ship kind "none"', pn.calibrationKind === 'none' && pn.bloomBytes === null);
+    const calRegion = new TextDecoder().decode(seg.subarray(QI_HEADER_BYTES + encRegion));
+    check('the reserved calibration region is written as {"kind":"none"}', calRegion === '{"kind":"none"}', calRegion);
+    // Pre-0.17 producers could ship a layer-vocab-v1 bloom there; the region
+    // is reserved now, so whatever it holds is not read.
+    for (const [label, text] of [
+        ['a pre-0.17 layer vocabulary bloom', JSON.stringify({ kind: 'layer-vocab-v1', vocabBloom: { bits: 64, hashes: ['fnv1a:0'] }, vocabBloomBase64: 'AAAAAAAAAAA=' })],
+        ['an unknown kind', JSON.stringify({ kind: 'layer-vocab-v2' })],
+        ['bytes that are not JSON', '\u0000{'],
+    ]) {
+        const parsed = parseInheritedQuerySegment(handBuiltInherited(text), { layerBaseIdentity: BASE_ID, baseQueryInterpSha256: QI_SHA });
+        check(`a calibration region holding ${label} is ignored`, parsed.inheritFrom === BASE_ID);
+    }
 }
 
 console.log('inherited-v1: the encoder invariant (decision 5)');
@@ -477,11 +486,8 @@ console.log('inherited-v1: the encoder invariant (decision 5)');
 
 console.log('inherited-v1: hostile segments (section 10 family B)');
 {
-    const seg = buildInheritedQuerySegment({
-        baseIdentity: BASE_ID, queryInterpSha256: QI_SHA,
-        vocabBloom: BLOOM_GEOM, vocabBloomBytes: bloomOf([5]),
-    });
-    const exp = { layerBaseIdentity: BASE_ID, baseQueryInterpSha256: QI_SHA, baseBloom: BLOOM_GEOM };
+    const seg = buildInheritedQuerySegment({ baseIdentity: BASE_ID, queryInterpSha256: QI_SHA });
+    const exp = { layerBaseIdentity: BASE_ID, baseQueryInterpSha256: QI_SHA };
     const tamp = (fn) => { const c = seg.slice(); fn(new DataView(c.buffer), c); return c; };
 
     rejects('a wrong version', () => parseInheritedQuerySegment(tamp((v) => v.setUint32(0, 2, true)), exp), /unsupported version 2/);
@@ -490,61 +496,6 @@ console.log('inherited-v1: hostile segments (section 10 family B)');
         () => parseInheritedQuerySegment(tamp((v) => v.setUint32(8, 4, true)), exp), /layout is inconsistent/);
     rejects('a truncated segment', () => parseInheritedQuerySegment(seg.subarray(0, 8), exp), /shorter than its 16-byte header/);
     rejects('no expectation supplied', () => parseInheritedQuerySegment(seg, null), /no expectation supplied/);
-
-    // A layer bloom whose geometry differs from the base's: the union would no
-    // longer be an exact bitwise OR (4.5).
-    const wrongBits = buildInheritedQuerySegment({
-        baseIdentity: BASE_ID, queryInterpSha256: QI_SHA,
-        vocabBloom: { bits: 4096, hashes: BLOOM_GEOM.hashes }, vocabBloomBytes: new Uint8Array(512),
-    });
-    rejects('a layer bloom with the wrong bit count',
-        () => parseInheritedQuerySegment(wrongBits, exp), /the union would not be exact/);
-    const wrongHashes = buildInheritedQuerySegment({
-        baseIdentity: BASE_ID, queryInterpSha256: QI_SHA,
-        vocabBloom: { bits: BLOOM_GEOM.bits, hashes: ['fnv1a:0'] }, vocabBloomBytes: bloomOf([5]),
-    });
-    rejects('a layer bloom with different hashes',
-        () => parseInheritedQuerySegment(wrongHashes, exp), /differ from the base's/);
-    rejects('a bloom whose base64 length disagrees with its declared bits',
-        () => buildInheritedQuerySegment({
-            baseIdentity: BASE_ID, queryInterpSha256: QI_SHA,
-            vocabBloom: BLOOM_GEOM, vocabBloomBytes: new Uint8Array(4),
-        }), /but vocabBloom.bits says/);
-    rejects('an unknown calibration kind', () => {
-        // Hand-build a segment whose calibration names a kind this reader does
-        // not implement; it must fail closed rather than serve unscored.
-        const enc = new TextEncoder();
-        const e = enc.encode(JSON.stringify({ inheritFrom: BASE_ID, queryInterpSha256: QI_SHA }));
-        const c = enc.encode(JSON.stringify({ kind: 'layer-vocab-v2' }));
-        const out = new Uint8Array(QI_HEADER_BYTES + e.length + c.length);
-        const v = new DataView(out.buffer);
-        v.setUint32(0, 1, true); v.setUint32(4, 4, true); v.setUint32(8, e.length, true); v.setUint32(12, c.length, true);
-        out.set(e, QI_HEADER_BYTES); out.set(c, QI_HEADER_BYTES + e.length);
-        return parseInheritedQuerySegment(out, exp);
-    }, /calibration kind must be/);
-}
-
-console.log('the union bloom (4.5)');
-{
-    const base = bloomOf([1, 2, 3]);
-    const l1 = bloomOf([3, 10]);
-    const l2 = bloomOf([200]);
-    const u = unionBloom([base, l1, l2]);
-    const isSet = (b, i) => ((b[i >> 3] >> (i & 7)) & 1) === 1;
-    check('the union carries every contributor\'s bits',
-        [1, 2, 3, 10, 200].every((i) => isSet(u, i)));
-    check('the union sets nothing else', popcountBytes(u) === 5);
-    check('overlapping bits are not double-counted', isSet(u, 3) && popcountBytes(unionBloom([bloomOf([3]), bloomOf([3])])) === 1);
-    check('the union is exact, not approximate: OR of identical geometry',
-        popcountBytes(unionBloom([base])) === 3);
-    check('a null contributor is ignored', popcountBytes(unionBloom([base, null])) === 3);
-    check('an all-null list yields null', unionBloom([null, null]) === null);
-    rejects('a geometry mismatch is refused rather than silently truncated',
-        () => unionBloom([base, new Uint8Array(8)]), /geometry mismatch/);
-    // The union is monotone: it can only gain bits. This is why pollution is
-    // one-sided (4.5) and cannot be undone without compaction.
-    check('the union is a superset of every contributor',
-        [base, l1, l2].every((b) => b.every((byte, i) => (byte & ~u[i]) === 0)));
 }
 
 // ---------------------------------------------------------------------------
@@ -789,38 +740,6 @@ console.log('supersession views (3.5)');
     rejects('two edges for one oldId at the same depth',
         () => buildSupersessionMap([{ depth: 1, supersessions: [[10, 100], [10, 101]] }]),
         /at most one edge/);
-}
-
-console.log('calibration drift and status (3.1, 5.5)');
-{
-    const members = [
-        { depth: 0, identity: id64(1), rowBase: 0, records: 1000 },
-        { depth: 1, identity: id64(2), rowBase: 1000, records: 50 },
-        { depth: 2, identity: id64(3), rowBase: 1050, records: 30 },
-    ];
-    // Drift counts history: 80 appended + 20 tombstoned over a 1000-record base.
-    check('drift is (appended + tombstoned) / base records',
-        Math.abs(calibrationDrift(members, 20) - 0.1) < 1e-12);
-    check('a record appended then tombstoned counts twice',
-        Math.abs(calibrationDrift(members, 80) - 0.16) < 1e-12);
-
-    const st = (drift, envelope, reader, opts = {}) => calibrationStatus({
-        drift, producerEnvelope: envelope, readerLimit: reader,
-        baseHasFit: true, everyLayerShipsBloom: true, ...opts,
-    });
-    check('within both limits is inherited', st(0.1, 0.5, 0.2).status === 'inherited');
-    check('past the reader limit is drift-exceeded', st(0.3, 0.5, 0.2).status === 'drift-exceeded');
-    check('past the producer envelope is drift-exceeded', st(0.15, 0.1, 0.2).status === 'drift-exceeded');
-    // The precedence 5.5 fixes: a host can always be stricter; an artifact can
-    // never make a host less strict.
-    check('a looser manifest cannot raise the host\'s limit', st(0.5, 0.9, 0.2).effectiveLimit === 0.2);
-    check('a stricter manifest lowers it', st(0.05, 0.1, 0.2).effectiveLimit === 0.1);
-    check('an absent envelope is no constraint', st(0.15, undefined, 0.2).effectiveLimit === 0.2);
-    check('no base fit means status none', st(0.01, 0.5, 0.2, { baseHasFit: false }).status === 'none');
-    check('a layer shipping no bloom degrades the chain',
-        st(0.01, 0.5, 0.2, { everyLayerShipsBloom: false }).status === 'drift-exceeded');
-    rejects('an infinite reader limit is refused',
-        () => st(0.1, 0.5, Infinity), /MUST be finite/);
 }
 
 console.log('global lexical statistics (5.4)');
@@ -1255,8 +1174,6 @@ console.log('chain files: a base and two layers assemble and re-read');
     check('a fork not on this ancestry is answered as such',
         chain.citation('9'.repeat(64), 1).reason === 'not-on-this-history');
 
-    // 5.5: this base carries no fit, so the chain is `none`, and drift is
-    // still computed and reported.
     // 5.3 step 3: a tier's lexical hits join its exact rerank. A query vector
     // at ladder 24 puts base record 10 fourteen rungs away; each tier used to
     // return only its min(4k, records) nearest with no lexical extras, so at
@@ -1299,9 +1216,8 @@ console.log('chain files: a base and two layers assemble and re-read');
     await rejectsAsync('an unknown retrieval mode is refused, not treated as hybrid',
         () => chain.query(ladderVector(0), 1, { text: 'x', retrieval: 'bogus' }), /retrieval must be/);
 
-    check('a base with no fit yields calibrationStatus none', ci.calibrationStatus === 'none');
-    check('drift is reported even when unscored', Math.abs(ci.calibrationDrift - 0.4) < 1e-9);
-    check('the effective limit is the reader\'s finite default', ci.driftLimit === 0.2);
+    check('chain info() reports no calibration status or drift',
+        !('calibrationStatus' in ci) && !('calibrationDrift' in ci) && !('driftLimit' in ci));
     await chain.close();
 
     // 4.1: a layer opened alone must still be refused — it would serve a
@@ -1335,12 +1251,13 @@ function openLexicalIndexFor(bytes) {
 fs.rmSync(maskTmp, { recursive: true, force: true });
 
 // ---------------------------------------------------------------------------
-// Calibration status with a real fit in the base (5.5)
+// Chains over hand-built members: encoder, grounding, fetch tuning, and the
+// read-side rules a producer used to be the only one to check
 // ---------------------------------------------------------------------------
-console.log('chain calibration: inherited and drift-exceeded with a real fit');
+console.log('chain: encoder, grounding, fetch tuning and read-side layer rules');
 {
     const CDIM = 16;
-    const calTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-cal-'));
+    const calTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-chain-'));
     const recBytes = (i) => Buffer.from(JSON.stringify({ title: `rec ${i}`, text: `record ${i} body text` }));
     const sketchFor = (ids, tag) => {
         const n = ids.length;
@@ -1365,46 +1282,34 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
     };
     const ING = { chunker: 'v1' };
     const ENC = { kind: 'host-encoder-v1' };
-    const BLOOM_BITS = 2048;
-    const bloomB64 = (setBits) => {
-        const b = new Uint8Array(BLOOM_BITS / 8);
-        for (const i of setBits) b[i >> 3] |= 1 << (i & 7);
-        return Buffer.from(b).toString('base64');
+    // A base whose reserved calibration region still carries a pre-0.17
+    // fitted matchQuality asset: chains ignore it, as single files do.
+    const PRE_017_FIT = {
+        kind: 'retrieval-signals-v1',
+        asset: {
+            features: ['d0'], weights: [1], bias: 0,
+            standardize: { mean: { d0: 0.5 }, std: { d0: 0.1 } },
+            thresholds: { hard: 0.4, weak: 0.6 },
+            vocabBloom: { bits: 2048, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] },
+            driftLimit: 0.05,
+        },
+        vocabBloomBase64: Buffer.alloc(256).toString('base64'),
     };
-
-    // A base whose calibration region carries a real `asset` — that is what
-    // 5.5 means by "the base carries a fit". driftLimit on the asset is the
-    // producer's declared validity envelope.
-    function buildBase(driftLimit) {
+    function buildBase(tag) {
         const ids = Array.from({ length: 100 }, (_, i) => i);
         const corpus = buildCorpusSegment(ids.map(recBytes));
-        const cal = {
-            kind: 'retrieval-signals-v1',
-            asset: {
-                features: ['d0'], weights: [1], bias: 0,
-                standardize: { mean: { d0: 0.5 }, std: { d0: 0.1 } },
-                thresholds: { hard: 0.4, weak: 0.6 },
-                // The scorer reads the bloom geometry from asset.vocabBloom
-                // (retrieval-abstention.mjs), not from the region root.
-                vocabBloom: { bits: BLOOM_BITS, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] },
-                ...(driftLimit === undefined ? {} : { driftLimit }),
-            },
-            vocabBloomBase64: bloomB64([1, 2, 3]),
-        };
-        const p = path.join(calTmp, `base-${driftLimit ?? 'none'}.pikelet`);
         return assemblePikeletFile({
             profile: PROFILE_V2, dim: CDIM, metric: 'cosine', encoder: ENC,
             corpus: { ...corpus.corpus, ingest: ING }, index: {},
         }, [
-            { kind: 'index', bytes: sketchFor(ids, `b${driftLimit ?? 'n'}`) },
+            { kind: 'index', bytes: sketchFor(ids, `b${tag}`) },
             { kind: 'corpus', bytes: corpus.bytes },
-            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify({ dim: CDIM })), Buffer.from(JSON.stringify(cal))) },
-        ], p);
+            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify({ dim: CDIM })), Buffer.from(JSON.stringify(PRE_017_FIT))) },
+        ], path.join(calTmp, `base-${tag}.pikelet`));
     }
 
-    // A layer appending `n` records on top, shipping its own bloom at the
-    // base's geometry so the union of 4.5 stays exact.
-    function buildLayer(built, n, tag, withBloom = true) {
+    // A layer appending `n` records on top.
+    function buildLayer(built, n, tag) {
         const qiSha = built.manifest.segments.find((x) => x.kind === 'query-interp').sha256;
         const ids = Array.from({ length: n }, (_, i) => 100 + i);
         const corpus = buildCorpusSegment(ids.map(recBytes));
@@ -1419,29 +1324,27 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
         }, [
             { kind: 'index', bytes: sketchFor(ids, `l${tag}`) },
             { kind: 'corpus', bytes: corpus.bytes },
-            { kind: 'query-interp', bytes: buildInheritedQuerySegment({
-                baseIdentity: built.identity, queryInterpSha256: qiSha,
-                ...(withBloom ? {
-                    vocabBloom: { bits: BLOOM_BITS, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] },
-                    vocabBloomBytes: Uint8Array.from(Buffer.from(bloomB64([4, 5]), 'base64')),
-                } : {}),
-            }) },
+            { kind: 'query-interp', bytes: buildInheritedQuerySegment({ baseIdentity: built.identity, queryInterpSha256: qiSha }) },
             { kind: 'tombstones', bytes: buildTombstoneSegment({ rowBase: 100, tombstonedIds: [], records: n }) },
         ], p);
     }
 
     const { openPikeletChain } = await import('../packages/pikelet-wasm/complete/layer-reader.mjs');
 
-    // 10 appended over a 100-record base = 0.10 drift, inside the 0.20 default.
-    const b1 = buildBase(undefined);
-    const l1 = buildLayer(b1, 10, 'small');
+    // Appending 40 records to a 100-record base is no longer gated: the drift
+    // limit protected a fit chains no longer score.
+    const b1 = buildBase('fit');
+    const l1 = buildLayer(b1, 40, 'big');
     const c1 = await openPikeletChain([b1.outPath, l1.outPath]);
     const i1 = c1.info();
-    check('a base with a real fit and drift inside the limit is inherited',
-        i1.calibrationStatus === 'inherited', `status ${i1.calibrationStatus}, drift ${i1.calibrationDrift}`);
-    check('drift is (appended + tombstoned) / base records', Math.abs(i1.calibrationDrift - 0.1) < 1e-9);
-    check('an absent producer envelope leaves the reader limit in force',
-        i1.driftLimit === 0.2 && i1.producerEnvelope === Infinity);
+    check('a chain over a base with a pre-0.17 fit mounts and reports no calibration',
+        i1.layers === 2 && !('calibrationStatus' in i1) && !('calibrationDrift' in i1) && !('driftLimit' in i1),
+        JSON.stringify(Object.keys(i1)));
+    const plainQuery = await c1.query(ladderVector(50), 5, { text: 'record body' });
+    check('a chain query carries results and grounding, and no verdict',
+        plainQuery.results.length === 5 && !!plainQuery.grounding
+        && !('matchQuality' in plainQuery) && !('confidence' in plainQuery) && !('calibration' in plainQuery),
+        JSON.stringify(Object.keys(plainQuery)));
     // 4.5: a chain's encoder is the base's. This was omitted from the chain's
     // info(), so every consumer reading info().encoder saw undefined -- the MCP
     // list_packs tool advertised "encoder": null for a pack whose base is
@@ -1454,91 +1357,31 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
         && Object.keys(i1.encoder).length > 0,
         JSON.stringify(i1.encoder));
 
-    check('the union bloom carries base and layer bits', (() => {
-        const u = c1.chainBloom();
-        const set = (i) => ((u[i >> 3] >> (i & 7)) & 1) === 1;
-        return u && set(1) && set(2) && set(3) && set(4) && set(5);
-    })());
     await c1.close();
 
-    // 5.5 k-mismatch: the fit reads mean10 over the top-10 window whatever
-    // the caller's k. Each tier searched only min(4k, records) rows, so at
-    // k=1 the scorer saw a handful of hits and a different mean10 than at
-    // k=10: the same query got a different confidence depending on k.
+    // A caller's k changes how much a chain returns, not its ranking or
+    // grounding: each tier searches the same window whatever k is.
     {
-        const ids = Array.from({ length: 100 }, (_, i) => i);
-        const corpus = buildCorpusSegment(ids.map(recBytes));
-        const cal = {
-            kind: 'retrieval-signals-v1',
-            asset: {
-                features: ['mean10'], weights: [-5], bias: 0,
-                standardize: { mean: { mean10: 0.01 }, std: { mean10: 0.01 } },
-                thresholds: { hard: 0.01, weak: 0.02 },
-                vocabBloom: { bits: BLOOM_BITS, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] },
-            },
-            vocabBloomBase64: bloomB64([1, 2, 3]),
-        };
-        const mb = assemblePikeletFile({
-            profile: PROFILE_V2, dim: CDIM, metric: 'cosine', encoder: ENC,
-            corpus: { ...corpus.corpus, ingest: ING }, index: {},
-        }, [
-            { kind: 'index', bytes: sketchFor(ids, 'mean10') },
-            { kind: 'corpus', bytes: corpus.bytes },
-            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify({ dim: CDIM })), Buffer.from(JSON.stringify(cal))) },
-        ], path.join(calTmp, 'base-mean10.pikelet'));
-        const ml = buildLayer(mb, 5, 'mean10');
-        const mc = await openPikeletChain([mb.outPath, ml.outPath]);
-        const at1 = await mc.query(ladderVector(50), 1, { showAbstained: true });
-        const at10 = await mc.query(ladderVector(50), 10, { showAbstained: true });
-        check('the abstention verdict does not depend on the caller\'s k',
-            Number.isFinite(at1.confidence) && at1.confidence === at10.confidence
-            && at1.matchQuality === at10.matchQuality,
-            `k=1 ${at1.matchQuality}/${at1.confidence}, k=10 ${at10.matchQuality}/${at10.confidence}`);
-        await mc.close();
-    }
-
-    // A chain returns the base scorer's grounding, as a single file does:
-    // which passage grounded the verdict and which query words it lacks. The chain kept only matchQuality and confidence, so a layered
-    // pack served over MCP lost grounding.uncovered, the fact check a
-    // relevance verdict leaves to the reader.
-    {
-        const ids = Array.from({ length: 100 }, (_, i) => i);
-        const corpus = buildCorpusSegment(ids.map(recBytes));
-        const cal = {
-            kind: 'retrieval-signals-v1',
-            asset: {
-                features: ['d0'], weights: [-1], bias: 0,
-                standardize: { mean: { d0: 0.5 }, std: { d0: 0.1 } },
-                thresholds: { hard: 0.01, weak: 0.02 },
-                vocabBloom: { bits: BLOOM_BITS, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] },
-                coverage: { weight: 1, mean: 0.5, std: 0.2, topK: 5 },
-            },
-            vocabBloomBase64: bloomB64([1, 2, 3]),
-        };
-        const gb = assemblePikeletFile({
-            profile: PROFILE_V2, dim: CDIM, metric: 'cosine', encoder: ENC,
-            corpus: { ...corpus.corpus, ingest: ING }, index: {},
-        }, [
-            { kind: 'index', bytes: sketchFor(ids, 'ground') },
-            { kind: 'corpus', bytes: corpus.bytes },
-            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify({ dim: CDIM })), Buffer.from(JSON.stringify(cal))) },
-        ], path.join(calTmp, 'base-grounding.pikelet'));
-        const gl = buildLayer(gb, 5, 'grounding');
-        const gc = await openPikeletChain([gb.outPath, gl.outPath]);
-        check('the grounding chain inherits the fit', gc.info().calibrationStatus === 'inherited', gc.info().calibrationStatus);
-        const out = await gc.query(ladderVector(50), 5, { text: 'record body zeppelin', showAbstained: true });
-        const g = out.grounding;
-        check('a chain query returns grounding from the inherited scorer',
+        const kc = await openPikeletChain([b1.outPath, buildLayer(b1, 5, 'k').outPath]);
+        const at1 = await kc.query(ladderVector(50), 1, { text: 'record body zeppelin' });
+        const at10 = await kc.query(ladderVector(50), 10, { text: 'record body zeppelin' });
+        check('chain ranking and grounding do not depend on the caller\'s k',
+            at1.results[0]?.id === at10.results[0]?.id && JSON.stringify(at1.grounding) === JSON.stringify(at10.grounding),
+            `k=1 ${at1.results[0]?.id} ${JSON.stringify(at1.grounding)}, k=10 ${at10.results[0]?.id}`);
+        // Grounding: which passage best covers the query and which query
+        // words it lacks, as a single file reports it.
+        const g = (await kc.query(ladderVector(50), 5, { text: 'record body zeppelin' })).grounding;
+        check('a chain query returns grounding',
             !!g && Array.isArray(g.uncovered) && Array.isArray(g.covered), JSON.stringify(g));
         check('grounding names the query words the best passage lacks',
             !!g && g.uncovered.includes('zeppelin') && g.covered.includes('record') && g.covered.includes('body'),
             JSON.stringify(g));
         check('grounding recordId is a chain-global id inside the chain',
             !!g && Number.isSafeInteger(g.recordId) && g.recordId >= 0 && g.recordId < 105, JSON.stringify(g));
-        await gc.close();
+        await kc.close();
     }
 
-    // A chain applies the single-file reader's fetch tuning to every tier:
+    // A chain applies the single-file reader's fetch tuning to every tier:    // A chain applies the single-file reader's fetch tuning to every tier:
     // gap, parallelism and maxRangeBytes from the query or the mount, else
     // each tier's own default gap (its manifest hint as a floor under its
     // source's preference). The chain forwarded rerank and masks but dropped
@@ -1560,9 +1403,7 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
         // cached.
         const readsFor = async ({ hint, prefer, queryOptions = {}, mountOptions = {} }) => {
             const base = buildGapBase(hint);
-            // No bloom: this base carries no fit, and a layer bloom needs one
-            // whose geometry it matches (4.5).
-            const layer = buildLayer(base, 5, `gap-${hint ?? 'none'}`, false);
+            const layer = buildLayer(base, 5, `gap-${hint ?? 'none'}`);
             let reads = 0;
             const src = (file) => {
                 const bytes = fs.readFileSync(file);
@@ -1574,7 +1415,7 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
             };
             const chain = await openPikeletChain([src(base.outPath), src(layer.outPath)], mountOptions);
             const before = reads;
-            await chain.query(ladderVector(50), 5, { rerank: 60, showAbstained: true, ...queryOptions });
+            await chain.query(ladderVector(50), 5, { rerank: 60, ...queryOptions });
             const n = reads - before;
             await chain.close();
             return n;
@@ -1662,100 +1503,10 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
             `own ${own[0].score}, global ${global[0].score} — equal means stats were ignored`);
     }
 
-    // 4.5's normative MUST: the union has to reach the SCORER, not merely be
-    // computed. This asserted only that chainBloom() held the right bits,
-    // which stayed true for the whole time the reader built the union and then
-    // scored against the base's bloom alone. Assert the seam itself: an
-    // override changes known_frac, and a wrong-sized one is refused rather
-    // than silently probing the wrong bit positions.
-    {
-        const { createAbstentionScorer } = await import('../packages/pikelet-wasm/complete/retrieval-abstention.mjs');
-        const BITS = 1024;
-        const fnv = (str, seed) => {
-            let h = 0x811c9dc5 ^ seed;
-            for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-            return (h >>> 0) % BITS;
-        };
-        const bloomFor = (words) => {
-            const b = new Uint8Array(BITS / 8);
-            for (const w of words) for (const seed of [0, 0x9e3779b9]) { const bit = fnv(w, seed); b[bit >> 3] |= 1 << (bit & 7); }
-            return b;
-        };
-        // known_frac only, with the shipped model's NEGATIVE sign, so a
-        // vocabulary the chain knows pushes toward abstention.
-        const asset = {
-            bias: 0, features: ['d0', 'margin', 'mean10', 'known_frac'], weights: [0, 0, 0, -2],
-            standardize: {
-                mean: { d0: 0, margin: 0, mean10: 0, known_frac: 0 },
-                std: { d0: 1, margin: 1, mean10: 1, known_frac: 1 },
-            },
-            thresholds: { hard: 0.1, weak: 0.4 }, vocabBloom: { bits: BITS },
-        };
-        const baseBloom = bloomFor(['alpha', 'beta']);
-        const layerBloom = bloomFor(['gamma', 'delta']);
-        const union = new Uint8Array(baseBloom);
-        for (let i = 0; i < union.length; i++) union[i] |= layerBloom[i];
-
-        const scorer = createAbstentionScorer(asset, baseBloom);
-        const hits = [{ distance: 0.2 }, { distance: 0.3 }, { distance: 0.4 }];
-        // A query whose words live only in the LAYER's vocabulary.
-        const baseOnly = await scorer.score('gamma delta', hits, []);
-        const withUnion = await scorer.score('gamma delta', hits, [], { vocabBloom: union });
-        check('the union bloom changes known_frac when passed to the scorer',
-            baseOnly.p !== withUnion.p,
-            `base-only p ${baseOnly.p}, union p ${withUnion.p} — equal means the override was ignored`);
-        check('scoring against the base bloom alone over-answers a layer-vocabulary query',
-            baseOnly.p > withUnion.p,
-            `base-only p ${baseOnly.p} should exceed union p ${withUnion.p} at a negative known_frac weight`);
-        let refused = null;
-        try { await scorer.score('gamma delta', hits, [], { vocabBloom: new Uint8Array(union.length + 1) }); }
-        catch (err) { refused = err.message; }
-        check('a bloom override of the wrong geometry is refused',
-            refused !== null && /probe the wrong bits/.test(refused), String(refused));
-    }
-
-    // 30 appended = 0.30 drift, past the reader's 0.20 default.
-    const l2 = buildLayer(b1, 30, 'big');
-    const c2 = await openPikeletChain([b1.outPath, l2.outPath]);
-    check('drift past the reader limit is drift-exceeded',
-        c2.info().calibrationStatus === 'drift-exceeded');
-    await c2.close();
-
-    // A host may be stricter than its own default.
-    const c3 = await openPikeletChain([b1.outPath, l1.outPath], { readerDriftLimit: 0.05 });
-    check('a stricter host limit lowers the effective limit',
-        c3.info().driftLimit === 0.05 && c3.info().calibrationStatus === 'drift-exceeded');
-    await c3.close();
-
-    // A producer envelope stricter than the host's limit wins; a looser one
-    // cannot raise it (5.5's fixed precedence).
-    const bStrict = buildBase(0.05);
-    const lStrict = buildLayer(bStrict, 10, 'strict');
-    const c4 = await openPikeletChain([bStrict.outPath, lStrict.outPath]);
-    check('a stricter producer envelope lowers the effective limit',
-        c4.info().driftLimit === 0.05 && c4.info().calibrationStatus === 'drift-exceeded');
-    await c4.close();
-
-    const bLoose = buildBase(0.9);
-    const lLoose = buildLayer(bLoose, 30, 'loose');
-    const c5 = await openPikeletChain([bLoose.outPath, lLoose.outPath]);
-    check('a looser producer envelope cannot raise the host\'s limit',
-        c5.info().driftLimit === 0.2 && c5.info().calibrationStatus === 'drift-exceeded');
-    await c5.close();
-
-    // 4.5/5.5: a layer shipping no bloom while the base carries a fit degrades
-    // the chain, even though drift is well inside the limit.
-    const lNoBloom = buildLayer(b1, 10, 'nobloom', false);
-    const c6 = await openPikeletChain([b1.outPath, lNoBloom.outPath]);
-    check('a layer shipping no bloom degrades a scored chain',
-        c6.info().calibrationStatus === 'drift-exceeded', `status ${c6.info().calibrationStatus}`);
-    await c6.close();
-
     // --- Read-side MUSTs a producer used to be the only one to check -------
-    // A layer over `built` with full control of its bloom, lexical segment
-    // and tombstones, so each rule can be broken on its own.
-    const GEOM = { bits: BLOOM_BITS, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] };
-    function craftLayer(built, tag, { n = 10, bloom = GEOM, lexical = false, tombstonedIds = [], parent = built, depth = 1, rowBase = 100 } = {}) {
+    // A layer over `built` with full control of its lexical segment and
+    // tombstones, so each rule can be broken on its own.
+    function craftLayer(built, tag, { n = 10, lexical = false, tombstonedIds = [], parent = built, depth = 1, rowBase = 100 } = {}) {
         const qiSha = built.manifest.segments.find((x) => x.kind === 'query-interp').sha256;
         const ids = Array.from({ length: n }, (_, i) => rowBase + i);
         const segs = [];
@@ -1765,13 +1516,7 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
             if (lexical) segs.push({ kind: 'lexical', bytes: buildLexSeg(ids.map((i) => `record ${i} body text`)).bytes });
             segs.corpusMeta = corpus.corpus;
         }
-        segs.push({ kind: 'query-interp', bytes: buildInheritedQuerySegment({
-            baseIdentity: built.identity, queryInterpSha256: qiSha,
-            ...(bloom && n ? {
-                vocabBloom: bloom,
-                vocabBloomBytes: Uint8Array.from(Buffer.from(bloomB64([7]), 'base64')),
-            } : {}),
-        }) });
+        segs.push({ kind: 'query-interp', bytes: buildInheritedQuerySegment({ baseIdentity: built.identity, queryInterpSha256: qiSha }) });
         segs.push({ kind: 'tombstones', bytes: buildTombstoneSegment({ rowBase, tombstonedIds, records: n }) });
         const order = ['index', 'corpus', 'query-interp', 'lexical', 'tombstones'];
         return assemblePikeletFile({
@@ -1784,16 +1529,6 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
         }, segs.slice().sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)), path.join(calTmp, `craft-${tag}.pikelet`));
     }
 
-    // 4.5: the bloom geometry is checked against the base's fit. It came only
-    // from options.baseBloom, which no caller set, so a layer with the right
-    // size but foreign hashes was OR'd into the union as if exact.
-    const okBloom = craftLayer(b1, 'okbloom');
-    const cOk = await openPikeletChain([b1.outPath, okBloom.outPath]);
-    check('a layer bloom at the base\'s geometry mounts', cOk.info().calibrationStatus === 'inherited');
-    await cOk.close();
-    const evil = craftLayer(b1, 'evilhash', { bloom: { bits: BLOOM_BITS, hashes: ['evil'] } });
-    await rejectsAsync('a layer bloom with foreign hashes is refused, not OR\'d in',
-        () => openPikeletChain([b1.outPath, evil.outPath]), /bloom hashes .* differ from the base's/);
     const noFitBase = (() => {
         const ids = Array.from({ length: 100 }, (_, i) => i);
         const corpus = buildCorpusSegment(ids.map(recBytes));
@@ -1806,10 +1541,6 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
             { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify({ dim: CDIM })), Buffer.from(JSON.stringify({ kind: 'none' }))) },
         ], path.join(calTmp, 'base-nofit.pikelet'));
     })();
-    const orphanBloom = craftLayer(noFitBase, 'orphanbloom');
-    await rejectsAsync('a layer bloom over a base with no bloom to match is refused',
-        () => openPikeletChain([noFitBase.outPath, orphanBloom.outPath]), /base carries none whose geometry it could match/);
-
     // 4.3: a layer must neither drop nor introduce lexical retrieval.
     const lexBase = (() => {
         const ids = Array.from({ length: 100 }, (_, i) => i);
@@ -1824,7 +1555,7 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
             { kind: 'lexical', bytes: buildLexSeg(ids.map((i) => `record ${i} body text`)).bytes },
         ], path.join(calTmp, 'base-lex.pikelet'));
     })();
-    const lexKept = craftLayer(lexBase, 'lexkept', { bloom: null, lexical: true });
+    const lexKept = craftLayer(lexBase, 'lexkept', { lexical: true });
     const cLex = await openPikeletChain([lexBase.outPath, lexKept.outPath]);
     check('a layer carrying lexical over a hybrid base mounts', cLex.info().layers === 2);
     check('a chain of eager lexical segments reports them verified per member and overall',
@@ -1858,31 +1589,25 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
         check('a failed chain verifyLexical leaves the chain unverified', badChain.info().lexicalVerified === false);
         await badChain.close();
     }
-    const lexDropped = craftLayer(lexBase, 'lexdropped', { bloom: null, lexical: false });
+    const lexDropped = craftLayer(lexBase, 'lexdropped', { lexical: false });
     await rejectsAsync('a layer that drops lexical retrieval from a hybrid base is refused',
         () => openPikeletChain([lexBase.outPath, lexDropped.outPath]), /must not drop lexical retrieval/);
-    const lexAdded = craftLayer(noFitBase, 'lexadded', { bloom: null, lexical: true });
+    const lexAdded = craftLayer(noFitBase, 'lexadded', { lexical: true });
     await rejectsAsync('a layer that introduces lexical retrieval is refused',
         () => openPikeletChain([noFitBase.outPath, lexAdded.outPath]), /must not introduce lexical retrieval/);
 
     // 4.3: a tombstone-only layer must delete something its parent had not.
     const withDel = craftLayer(b1, 'withdel', { tombstonedIds: [5] });
-    const noop = craftLayer(b1, 'noop', { n: 0, bloom: null, tombstonedIds: [5], parent: withDel, depth: 2, rowBase: 110 });
+    const noop = craftLayer(b1, 'noop', { n: 0, tombstonedIds: [5], parent: withDel, depth: 2, rowBase: 110 });
     await rejectsAsync('a tombstone-only layer that deletes nothing new is refused',
         () => openPikeletChain([b1.outPath, withDel.outPath, noop.outPath]), /deletes nothing its parent had not already deleted/);
-    const realDel = craftLayer(b1, 'realdel', { n: 0, bloom: null, tombstonedIds: [5, 6], parent: withDel, depth: 2, rowBase: 110 });
+    const realDel = craftLayer(b1, 'realdel', { n: 0, tombstonedIds: [5, 6], parent: withDel, depth: 2, rowBase: 110 });
     const cDel = await openPikeletChain([b1.outPath, withDel.outPath, realDel.outPath]);
     check('a tombstone-only layer that adds a deletion mounts', cDel.info().tombstones === 2);
-    // 4.5/5.5: a tombstone-only layer has no vocabulary, so its `none` region
-    // is the empty bloom, not a gap. Counting it as one unscored a real chain
-    // that deleted 3 of 3,255 records at drift 0.0009.
-    check('a tombstone-only layer shipping no bloom keeps the chain scored',
-        cDel.info().calibrationStatus === 'inherited', `status ${cDel.info().calibrationStatus}`);
     await cDel.close();
-    const tombFirst = craftLayer(b1, 'tombfirst', { n: 0, bloom: null, tombstonedIds: [7] });
+    const tombFirst = craftLayer(b1, 'tombfirst', { n: 0, tombstonedIds: [7] });
     const cTomb = await openPikeletChain([b1.outPath, tombFirst.outPath]);
-    check('a lone tombstone-only layer over a scored base stays inherited',
-        cTomb.info().calibrationStatus === 'inherited', `status ${cTomb.info().calibrationStatus}`);
+    check('a lone tombstone-only layer mounts', cTomb.info().tombstones === 1, String(cTomb.info().tombstones));
     await cTomb.close();
 
     fs.rmSync(calTmp, { recursive: true, force: true });
@@ -1892,7 +1617,7 @@ console.log('chain calibration: inherited and drift-exceeded with a real fit');
 // append (6.1)
 // ---------------------------------------------------------------------------
 const {
-    planAppendability, planLayer, buildLayerSegments, checkAppendDrift, idsSetIn,
+    planAppendability, planLayer, buildLayerSegments, idsSetIn,
     PRODUCER_MAX_DEPTH, FORMAT_MAX_DEPTH,
 } = await import('../packages/pikelet-wasm/complete/layer-append.mjs');
 
@@ -1905,8 +1630,8 @@ console.log('append: appendability and the encoder source (6.1)');
     check('a kind-2 base appends with the host\'s encoder', k2.encoderSource === 'host');
 
     // The rule with a normative answer for every base ever released.
-    rejects('a kind-1 base is readable but not appendable',
-        () => planAppendability({ qiKind: 1, corpusIngest: ING }), /readable, but not appendable/);
+    rejects('a kind-1 base (no longer readable since 0.17) is not appendable',
+        () => planAppendability({ qiKind: 1, corpusIngest: ING }), /unsupported query-interpretation kind 1 for append/);
     rejects('a layer is not a base to append to',
         () => planAppendability({ qiKind: 4, corpusIngest: ING }), /a layer is not a base/);
 
@@ -2154,18 +1879,6 @@ console.log('append: the layer\'s segments and manifest (6.1 step 6)');
     check('a tombstone-only layer omits the corpus layout fields',
         tBuilt.manifestFields.corpus.records === 0 && tBuilt.manifestFields.corpus.layout === undefined);
     check('and validates as tombstone-only', validateLayerObject(tBuilt.manifestFields).tombstoneOnly === true);
-}
-
-console.log('append: drift refusal (6.1, 5.5)');
-{
-    const base = { baseRecords: 1000, appendedBefore: 100, headTombstones: 50, effectiveLimit: 0.2 };
-    const ok = checkAppendDrift({ ...base, newRecords: 10 });
-    check('an append inside the limit is allowed', ok.exceedsLimit === false && Math.abs(ok.drift - 0.16) < 1e-9);
-    rejects('an append past the limit is refused',
-        () => checkAppendDrift({ ...base, newRecords: 100 }), /past the chain's effective limit/);
-    const forced = checkAppendDrift({ ...base, newRecords: 100, allowDrift: true });
-    check('--allow-drift emits it anyway and reports that it exceeds',
-        forced.exceedsLimit === true && Math.abs(forced.drift - 0.25) < 1e-9);
 }
 
 // ---------------------------------------------------------------------------
@@ -2795,14 +2508,10 @@ console.log('cli: --remove and --supersede ids parse strictly (6.1)');
         ['max-pages', 'abc', /--max-pages must be a positive integer/],
         ['max-pages', '0', /--max-pages must be a positive integer/],
         ['max-pages', '12abc', /--max-pages must be a positive integer/],
-        ['reader-drift-limit', 'abc', /--reader-drift-limit must be a number from 0 to 1/],
-        ['reader-drift-limit', '1.5', /--reader-drift-limit must be a number from 0 to 1/],
     ]) {
         await rejectsAsync(`--${flag} ${JSON.stringify(bad)} is refused`,
             () => appendLayer({ parent: 'nosuch.pikelet', out, remove: ['1'], [flag]: bad }), msg);
     }
-    await rejectsAsync('--reader-drift-limit 0 is accepted (fails on the parent instead)',
-        () => appendLayer({ parent: 'nosuch.pikelet', out, remove: ['1'], 'reader-drift-limit': '0' }), /^(?!.*--reader-drift-limit must)/);
 
     // --force replaces an unrelated file, never an input being read.
     const selfOut = path.join(os.tmpdir(), `pikelet-self-out-${process.pid}.pikelet`);
@@ -3364,7 +3073,7 @@ console.log('compact: live records are copied byte for byte (6.3)');
     let out = '';
     try {
         out = execFileSync(process.execPath, [path.resolve('packages/pikelet/bin/pikelet.mjs'), 'compact',
-            '--head', basePath, '--head', layerPath, '--out', outPath, '--no-refit'],
+            '--head', basePath, '--head', layerPath, '--out', outPath],
         { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (err) { out = String(err.stdout || '') + String(err.stderr || ''); }
     check('compact over a chain whose records carry their own ids succeeds', fs.existsSync(outPath), out.slice(-200));
@@ -3520,11 +3229,10 @@ console.log('mcp: verify_pack on a chain runs the base\'s tests and says so');
             }),
             // A layer tombstoned record 2.
             record: async (id) => ({ id, tombstoned: id === 2 }),
-            query: async () => ({ matchQuality: 'strong', results: [{ id: 1 }] }),
+            query: async () => ({ results: [{ id: 1 }] }),
             info: () => ({
                 encoderVerified: true, corpusIntegrity: 'per-record-sha256', indexRowIntegrity: 'per-row-sha256',
                 members: [{ depth: 0 }, { depth: 1, tombstoneOnly: true }],
-                calibrationStatus: 'inherited', calibrationDrift: 0.01, driftLimit: 0.2,
             }),
         },
     }]]);
@@ -3535,7 +3243,7 @@ console.log('mcp: verify_pack on a chain runs the base\'s tests and says so');
         JSON.stringify(out.goldenQueries));
     check('verify_pack on a chain names the tests as the base\'s and reports no calibration figures',
         out.chain?.testsFrom?.scope === 'base' && out.chain.testsFrom.identity === baseId
-        && out.chain.calibrationStatus === undefined && out.calibration === undefined && out.abstentionProbes === undefined
+        && out.calibration === undefined && out.abstentionProbes === undefined
         && /base pack's tests run against the whole chain/.test(out.note || ''),
         JSON.stringify({ chain: out.chain, note: out.note }));
     // A base built before packs carried goldens has no evaluation segment.
@@ -3615,10 +3323,10 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
     check('the fixture separates the two sides of the prefix contract',
         asQuery.results[0].distance !== asPassage.results[0].distance,
         `${asQuery.results[0].distance} vs ${asPassage.results[0].distance}`);
-    check('an uncalibrated chain still grades every query word against its top passages',
-        asQuery.matchQuality === 'unscored' && Number.isSafeInteger(asQuery.grounding?.recordId)
+    check('a chain grades every query word against its top passages',
+        Number.isSafeInteger(asQuery.grounding?.recordId)
         && JSON.stringify([...asQuery.grounding.covered, ...asQuery.grounding.uncovered].sort()) === JSON.stringify(['fall', 'rise', 'sea']),
-        JSON.stringify({ mq: asQuery.matchQuality, g: asQuery.grounding }));
+        JSON.stringify({ g: asQuery.grounding }));
 
     const stdin = new PassThrough();
     const stdout = new PassThrough();
@@ -3718,9 +3426,8 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
                     JSON.stringify(vp && { v: vp.verdict, g: vp.goldenQueries?.total, note: vp.note }).slice(0, 200));
             }
         }
-        // The drift gate protects an inherited fit. compile ships no fit, so
-        // a 3-record base takes a 1-record append (drift 0.33, past the
-        // reader's 0.2) without --allow-drift, and says nothing about drift.
+        // Appends are not drift-gated: a 3-record base takes a 1-record
+        // append, and the log says nothing about drift.
         const moreDocs = path.join(mt, 'more');
         fs.mkdirSync(moreDocs);
         fs.writeFileSync(path.join(moreDocs, 'glaciers.md'), body('Glaciers', 'Snow packs into ice that flows slowly downhill.'));
@@ -3732,7 +3439,7 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
         } catch (err) {
             appendOut = { ok: false, text: String(err.stdout || '') + String(err.stderr || '') };
         }
-        check('append to an uncalibrated base is not drift-gated and reports no drift',
+        check('append is not drift-gated and reports no drift',
             appendOut.ok && !/calibrationDrift|drift/i.test(appendOut.text) && /Wrote /.test(appendOut.text),
             appendOut.text.slice(-240));
     } finally {

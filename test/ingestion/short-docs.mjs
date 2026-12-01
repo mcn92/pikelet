@@ -1,7 +1,7 @@
 // What ingest drops, it names: a document under MIN_CHUNK_TOKENS is skipped
 // whole, and compile and append log which ones (describeDroppedDocs), so a
 // short page never goes missing from a pack without a word. The
-// calibration-question checks live here too: a human-written question that
+// golden-question checks live here too: an author's question that
 // names no record, or a questions file that does not exist, is reported
 // rather than dropped silently.
 import fs from 'node:fs/promises';
@@ -13,7 +13,7 @@ import { check, section } from './harness.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = (name) => pathToFileURL(path.resolve(here, '..', '..', 'packages', 'pikelet', 'src', name)).href;
 const { chunkDocs, describeDroppedDocs, MIN_CHUNK_TOKENS } = await import(src('ingest.mjs'));
-const { calibrationQuestionUnmatched, loadCalibrationQueries } = await import(src('calibrate.mjs'));
+const { goldenQuestionUnmatched, loadGoldenQueries } = await import(src('goldens.mjs'));
 
 section('ingest: short documents are named');
 {
@@ -34,30 +34,30 @@ section('ingest: short documents are named');
     describeDroppedDocs(many));
 }
 
-section('calibration: questions that name no record are reported');
+section('golden queries: questions that name no record are reported');
 {
   const chunks = [{ title: 'How a .pikelet query runs' }, { title: 'Snapshot restore' }];
-  check('a title that matches a record passes', calibrationQuestionUnmatched({ sourceTitle: 'Snapshot restore' }, chunks) === null);
-  check('an id inside the corpus passes', calibrationQuestionUnmatched({ sourceId: 1 }, chunks) === null);
-  const formatted = calibrationQuestionUnmatched({ sourceTitle: 'How a `.pikelet` query runs' }, chunks);
+  check('a title that matches a record passes', goldenQuestionUnmatched({ sourceTitle: 'Snapshot restore' }, chunks) === null);
+  check('an id inside the corpus passes', goldenQuestionUnmatched({ sourceId: 1 }, chunks) === null);
+  const formatted = goldenQuestionUnmatched({ sourceTitle: 'How a `.pikelet` query runs' }, chunks);
   check('a title written with Markdown formatting is named, with the stripped title suggested',
     /no record is titled/.test(formatted || '') && formatted.includes('did you mean "How a .pikelet query runs"'), formatted);
-  const missing = calibrationQuestionUnmatched({ sourceTitle: 'Nothing like it' }, chunks);
+  const missing = goldenQuestionUnmatched({ sourceTitle: 'Nothing like it' }, chunks);
   check('an unknown title is named without a suggestion', /no record is titled "Nothing like it"$/.test(missing || ''), missing);
-  check('an out-of-range id is named', /expectId 7 is not a record id \(0-1\)/.test(calibrationQuestionUnmatched({ sourceId: 7 }, chunks) || ''));
+  check('an out-of-range id is named', /expectId 7 is not a record id \(0-1\)/.test(goldenQuestionUnmatched({ sourceId: 7 }, chunks) || ''));
 
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pikelet-calq-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pikelet-goldq-'));
   try {
     let err = null;
     try {
-      await loadCalibrationQueries({ runtime: { calibrationQueries: 'nope.jsonl' } }, dir, () => {});
+      await loadGoldenQueries({ runtime: { goldenQueries: 'nope.jsonl' } }, dir, () => {});
     } catch (e) { err = e; }
     check('a questions file that does not exist is an error naming it, not an empty list',
       /golden queries file not found: .*nope\.jsonl/.test(err?.message || ''), err?.message);
     await fs.writeFile(path.join(dir, 'q.jsonl'), `${JSON.stringify({ text: 'how do restores work', expectTitle: 'Snapshot restore' })}\n`);
-    const loaded = await loadCalibrationQueries({ runtime: { calibrationQueries: 'q.jsonl' } }, dir, () => {});
+    const loaded = await loadGoldenQueries({ runtime: { goldenQueries: 'q.jsonl' } }, dir, () => {});
     check('an existing questions file loads', loaded.length === 1 && loaded[0].sourceTitle === 'Snapshot restore');
-    check('no questions file configured is still an empty list', (await loadCalibrationQueries({}, dir, () => {})).length === 0);
+    check('no questions file configured is still an empty list', (await loadGoldenQueries({}, dir, () => {})).length === 0);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

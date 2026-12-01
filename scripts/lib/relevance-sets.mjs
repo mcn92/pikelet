@@ -1,7 +1,6 @@
 // Shared loading and evidence matching for the labeled question sets under
-// test/relevance/ (and the generated Veyra set). Used by
-// scripts/calibration-harness.mjs and scripts/fusion-sim.mjs so both
-// measure "the evidence is in this result" the same way.
+// test/relevance/ (and the generated Veyra set), used by
+// scripts/fusion-sim.mjs to measure "the evidence is in this result".
 //
 // A set is either { questions: [...] } (Veyra style) or a flat array. A row
 // is answerable unless its class is one of UNANSWERABLE_CLASSES, its type

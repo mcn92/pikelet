@@ -2,7 +2,7 @@
 // it. Environment-neutral — the same module runs in Node (file path or
 // range source) and the browser (HTTP range source, via a bundler for the
 // CJS sketch-reader dependency). The query path needs no core HNSW engine:
-// encoder, sketch reference scan, hydration, and calibration all run in
+// encoder, sketch reference scan, hydration, and grounding all run in
 // pure JS; kind-3 artifacts load the reader-owned transformer WASM kernels,
 // and at scale the resident scan optionally accelerates through the
 // engine's SIMD scan kernel (options.sketchScanner — auto-staged in Node,
@@ -22,7 +22,6 @@
 // student-inline encoder kind were dropped in 0.17: such a file is refused
 // with a message saying it needs recompiling.
 
-import { createAbstentionScorer } from './retrieval-abstention.mjs';
 import { openLexicalIndex, openLexicalIndexLazy } from './lexical.mjs';
 import { groundQuery, GROUNDING_PASSAGES } from './grounding.mjs';
 import { parseRowMapSegment } from './rowmap.mjs';
@@ -38,10 +37,9 @@ import {
 } from './inline-transformer.mjs';
 
 export { httpRangeSource } from './sources.mjs';
-// Re-exported for the builder side: calibration fits coverage against the
-// same fused (vector+BM25) ranking the reader serves, which needs an
-// in-memory lexical searcher over the segment bytes already assembled by
-// buildLexicalSegment, before the artifact is written to disk.
+// Re-exported for the builder side and the BEIR benchmarks: an in-memory
+// lexical searcher over the segment bytes buildLexicalSegment assembled,
+// before the artifact is written to disk.
 export { openLexicalIndex } from './lexical.mjs';
 export { fuseCandidates, FUSION_DEFAULTS, ENCODER_FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
 import { fuseCandidates, fusionDefaultsFor } from './fusion.mjs';
@@ -76,16 +74,11 @@ const RECORD_CACHE = 256;
 const SKETCH_HEADER_BYTES = 256;
 // Hybrid retrieval: BM25 candidates fetched from the lexical segment per
 // query; the fusion rule and its constants live in fusion.mjs, shared with
-// the calibrator so fit-time rankings match what is served.
+// the chain reader and the BEIR ladder.
 export const LEXICAL_CANDIDATES = 24;
-// How many fused top records to hydrate in the shared batch so the coverage
-// term hits warm cache (asset.coverage.topK, 5 by default). A batch-sizing
-// choice only: too many costs a little bandwidth, too few a later fetch.
-const COVERAGE_BATCH_COUNT = 5;
 // Only BM25 hits scoring at least top / LEXICAL_CUTOFF join fusion:
 // common terms give every matching document a near-tied score that carries
-// no ranking information. Calibration retrieves through this reader, so it
-// is fit against the same cutoff.
+// no ranking information.
 export const LEXICAL_CUTOFF = 1.5;
 // Query-interpretation segments above this size open lazily (kind 3's
 // inline encoder is ~25 MiB); smaller ones keep the one-read eager path.
@@ -267,13 +260,6 @@ function toFloat32(vector, dim, what) {
         if (!Number.isFinite(v[d])) throw new Error(`${what} returned a non-finite component`);
     }
     return v;
-}
-
-export function base64Bytes(text) {
-    if (typeof text !== 'string') return new Uint8Array(0);
-    return typeof Buffer !== 'undefined'
-        ? Buffer.from(text, 'base64')
-        : Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 }
 
 // Contract 4.4 mode 2: a host-supplied encoder for a pinned external model
@@ -749,11 +735,10 @@ export async function openPikeletFile(input, options = {}) {
         // query-interp segment, the embedded sketch and the corpus tables fetch as
         // one concurrent wave instead of dependent rounds.
         // A large query-interp segment (kind 3's ~25 MiB encoder) is not read at
-        // open: its header joins the wave, the calibration region follows, and the
-        // encoder bytes arrive lazily (prefetched in the background, awaited by the
-        // first query). The header and calibration slices are byte-compared against
-        // the digest-verified segment before any query can complete, so nothing
-        // unverified influences a result.
+        // open: its header joins the wave and the encoder bytes arrive lazily
+        // (prefetched in the background, awaited by the first query). The header
+        // is byte-compared against the digest-verified segment before any query
+        // can complete, so nothing unverified influences a result.
         const qiDeferrable = qi.length > LAZY_QI_BYTES;
         const [qiFirst, sketch, tables, lexicalBytes, rowMapBytes] = await Promise.all([
             (async () => {
@@ -847,70 +832,21 @@ export async function openPikeletFile(input, options = {}) {
             }
             qiDeferred = false;
         }
-        // Deferred path: the calibration region arrives now (small), the
-        // encoder region stays remote. Both header and calibration are
-        // unverified until the full segment fetch cross-checks them.
-        const calibrationRegion = qiDeferred
-            ? await readChecked(source, qi.offset + 16 + encoderLen, calibrationLen, 'calibration region', maxReadBytes, fileBytes)
-            : qiBytes.subarray(16 + encoderLen);
+        // The calibration region (the second one) is reserved: packs before
+        // 0.17 could carry a fitted matchQuality model there, which this
+        // reader no longer scores, so it reads nothing from it. Its bytes are
+        // still covered by the segment digest like the rest.
         const encoderBytes = qiDeferred ? null : qiBytes.subarray(16, 16 + encoderLen);
-        let calibrationJson;
-        try { calibrationJson = JSON.parse(decoder.decode(calibrationRegion)); } catch (err) {
-            throw new Error('.pikelet calibration is not valid JSON', { cause: err });
-        }
-        if (!calibrationJson || typeof calibrationJson !== 'object') {
-            throw new Error('.pikelet calibration must be a JSON object');
-        }
 
         // kind 2 (external-transformers-v1): the encoder is a
         // pinned declaration the HOST must satisfy via options.encodeQuery,
-        // verified against the declaration's test vectors before serving;
-        // calibration scores retrieval signals + query text. kind 3
-        // (inline-transformer-v1): the pinned teacher as data, executed by
-        // reader-owned kernels, verified against its own test vectors.
+        // verified against the declaration's test vectors before serving.
+        // kind 3 (inline-transformer-v1): the pinned teacher as data,
+        // executed by reader-owned kernels, verified against its own test
+        // vectors.
         let embed;
-        let preScore = (_context) => null;
-        let scoreQuality;
         let encoderInfo;
         let encoderVerified = null;
-        const retrievalScorer = () => {
-            const scorer = createAbstentionScorer(calibrationJson.asset, base64Bytes(calibrationJson.vocabBloomBase64));
-            const VERDICTS = { answer: 'strong', weak: 'weak', abstain: 'none' };
-            return async (hits, context, fusedHits, scoreOptions) => {
-                if (!scorer) return { match_quality: 'unscored' };
-                // The coverage term grounds the verdict in the top passages' text, so they
-                // hydrate before scoring, from the fused order when there is one (as
-                // calibrate.mjs fits it) and from vector order otherwise. Hydration failures
-                // propagate: on format 2 a record that fails its digest must fail the query,
-                // not skew its verdict.
-                const passageSource = fusedHits?.length ? fusedHits : hits;
-                // A record's text starts with its heading (ingest.mjs). Coverage gives a
-                // heading match reduced credit, and this split must match
-                // retrieval-abstention.mjs's coverageFrac and calibrate.mjs exactly, or the
-                // thresholds score a different signal than the one they were fit on.
-                const splitHeadingBody = (text) => {
-                    const nl = String(text || '').indexOf('\n');
-                    return nl === -1 ? { heading: text, body: '' } : { heading: text.slice(0, nl), body: text.slice(nl + 1) };
-                };
-                // A chain supplies the passages itself (context.passages): its
-                // ids are GLOBAL, and this hydrate only knows this member's
-                // local ids, so letting it fetch them would throw on any id a
-                // layer owns. Single-file callers pass none and it hydrates.
-                const topTexts = Array.isArray(context.passages)
-                    ? context.passages.slice(0, scorer.passagesNeeded || 1).map(splitHeadingBody)
-                    : scorer.usesPassage && passageSource.length
-                        ? (await Promise.all(passageSource.slice(0, scorer.passagesNeeded || 1)
-                            .map((hit) => hydrate(hit.id)))).map((record) => splitHeadingBody(record?.text))
-                        : [];
-                // scoreOptions.vocabBloom is the chain's union bloom (4.5).
-                // Absent for a single-file pack, where the fit's own bloom is
-                // the whole vocabulary.
-                const scored = await scorer.score(context.text, hits, topTexts, {
-                    vocabBloom: scoreOptions?.vocabBloom,
-                });
-                return { match_quality: VERDICTS[scored.verdict] || scored.verdict, confidence: scored.p, grounding: scored.grounding || null };
-            };
-        };
         if (qiKind === 1) {
             throw new Error(`.pikelet uses the student-inline-v1 encoder: ${RECOMPILE}`);
         } else if (qiKind === 2) {
@@ -946,7 +882,6 @@ export async function openPikeletFile(input, options = {}) {
                 }
                 return { vector: toFloat32(await encodeQuery(text), dim, 'options.encodeQuery'), text };
             };
-            scoreQuality = retrievalScorer();
         } else if (qiKind === 3) {
             // Kernels are reader-owned (spec 3.6) and load dynamically so
             // kind-2 files never touch them; the node-only glue is hidden
@@ -980,12 +915,10 @@ export async function openPikeletFile(input, options = {}) {
                         }
                         blobCachePut(options.blobCache, qi.sha256, full);
                     }
-                    // The header and calibration slices used at open were
-                    // unverified; the digest-verified segment must contain
-                    // them byte for byte, or the open state is poisoned and
-                    // every query must fail.
-                    if (!bytesEqual(full.subarray(0, 16), openHeader)
-                        || !bytesEqual(full.subarray(16 + encoderLen), calibrationRegion)) {
+                    // The header used at open was unverified; the
+                    // digest-verified segment must contain it byte for byte,
+                    // or the open state is poisoned and every query must fail.
+                    if (!bytesEqual(full.subarray(0, 16), openHeader)) {
                         throw new Error('.pikelet query-interp segment bytes changed between open and encoder fetch');
                     }
                     encBytes = full.subarray(16, 16 + encoderLen);
@@ -1023,7 +956,6 @@ export async function openPikeletFile(input, options = {}) {
                 const { vector } = await embedder.embed(`${declaration.prefixPolicy?.query || ''}${text}`);
                 return { vector: toFloat32(vector, dim, 'inline transformer encoder'), text };
             };
-            scoreQuality = retrievalScorer();
         } else if (qiKind === 4 && acceptLayer) {
             // Kind 4, `inherited-v1` (layered profile 4.5): a layer carries a
             // COMMITMENT to the base's encoder, never encoder bytes. This open
@@ -1034,7 +966,6 @@ export async function openPikeletFile(input, options = {}) {
             embed = async () => {
                 throw new Error('a layer inherits its encoder from the base: query the chain, not the layer (4.5)');
             };
-            scoreQuality = null;
         } else {
             throw new Error(`unsupported query-interpretation kind ${qiKind}`);
         }
@@ -1263,11 +1194,8 @@ export async function openPikeletFile(input, options = {}) {
         const packFusion = fusionDefaultsFor(encoderInfo?.model);
 
         // The one retrieval path behind query(): resident sketch scan plus BM25
-        // candidates, exact rerank, rank fusion and phrase pinning. Calibration fits
-        // on exactly this through __calibrationEvidence. excludeIds removes records
-        // from both candidate sources before either is cut to size (calibration
-        // ablations only).
-        const retrieveCandidates = async (trimmed, context, k, queryOptions, excludeIds = null) => {
+        // candidates, exact rerank, rank fusion and phrase pinning.
+        const retrieveCandidates = async (trimmed, context, k, queryOptions) => {
             let fusedFull = null;
             // retrieval: 'hybrid' (default with a lexical segment) - BM25 top matches
             // join the exact rerank as extra candidates (recovering known items the
@@ -1277,8 +1205,6 @@ export async function openPikeletFile(input, options = {}) {
             // 'augmented' - lexical candidates join the rerank but order stays by pure
             // distance, for workloads scored against exact nearest neighbors.
             // 'vector' | 'lexical' - for measurement and debugging.
-            // Abstention scores the distance-sorted window identically in every mode;
-            // fusion changes result order only.
             const retrieval = queryOptions.retrieval ?? 'hybrid';
             if (!['hybrid', 'vector', 'lexical', 'augmented'].includes(retrieval)) {
                 throw new Error(`query() retrieval must be hybrid, vector, lexical, or augmented, got ${retrieval}`);
@@ -1287,23 +1213,8 @@ export async function openPikeletFile(input, options = {}) {
                 throw new Error('query() fusion must be an object of rrfK, lexicalWeight and guardMargin');
             }
             const fusion = queryOptions.fusion ? { ...packFusion, ...queryOptions.fusion } : packFusion;
-            // An excluded record must not take a candidate slot on either
-            // side, so both sources skip it before cutting to size — BM25
-            // before its top-n sort (scored with the full corpus's term
-            // statistics, the one way this differs from a corpus without
-            // those records) and the sketch before its top-C cut.
-            const excluded = excludeIds && excludeIds.size ? excludeIds : null;
-            let excludeBits = null;
-            if (excluded) {
-                excludeBits = new Uint8Array(Math.ceil(sketch.count / 8));
-                for (const id of excluded) {
-                    // With a row map, excluding a record masks every row it owns.
-                    const [from, to] = rowMap ? [rowMap.offsets[id], rowMap.offsets[id + 1]] : [id, id + 1];
-                    for (let row = from; row < to; row++) excludeBits[row >> 3] |= 1 << (row & 7);
-                }
-            }
             const lexicalRaw = lexicalIndex && retrieval !== 'vector'
-                ? await lexicalIndex.search(trimmed, LEXICAL_CANDIDATES, excluded ? { exclude: (id) => excluded.has(id) } : {})
+                ? await lexicalIndex.search(trimmed, LEXICAL_CANDIDATES)
                 : [];
             const lexicalHits = lexicalRaw.filter((h) => h.score >= lexicalRaw[0].score / LEXICAL_CUTOFF);
             // With a row map (3.9) the sketch searches rows: a record's lexical
@@ -1324,9 +1235,8 @@ export async function openPikeletFile(input, options = {}) {
                 // exceeds the scanner's buffers.
                 ...(scanner ? { scanner } : {}),
                 ...(extraRows.length ? { extraCandidates: extraRows } : {}),
-                ...(excludeBits ? { exclude: excludeBits } : {}),
-                // Return the full reranked list, not k: abstention is fit at a fixed
-                // top-10 window independent of the caller's k (retrieval-abstention.mjs).
+                // The full reranked list, not k: fusion ranks the whole window
+                // and grounding reads its top passages whatever the caller's k.
                 fullRerankOutput: true,
             })).results;
             // The rerank output is distance-ordered, so a record's first row
@@ -1342,8 +1252,8 @@ export async function openPikeletFile(input, options = {}) {
                 }
             }
             const hits = searched.slice(0, k);
-            // Full-window fused order for scoring: a k-truncated list would drop the
-            // fused top hit that coverage grades for callers asking for a small k.
+            // Full-window fused order: a k-truncated list would drop the fused top
+            // hit grounding grades for callers asking for a small k.
             if (retrieval === 'lexical') {
                 const byId = new Map(searched.map((hit) => [hit.id, hit]));
                 fusedFull = lexicalHits.map((h) => byId.get(h.id)).filter(Boolean);
@@ -1351,13 +1261,13 @@ export async function openPikeletFile(input, options = {}) {
                 const lexRank = new Map(lexicalHits.map((h, i) => [h.id, i]));
                 fusedFull = fuseCandidates(searched, lexicalHits.map((h) => h.id), fusion);
                 // One batched hydration for phrase pinning's candidates (top lexical hits)
-                // and coverage's (fusedFull's top few): over a range-read source each
+                // and grounding's (fusedFull's top few): over a range-read source each
                 // uncached hydrate() is a round trip, so the two stages share one. A record
                 // that fails here does not fail the query; it is just missing from the map,
                 // and a site that actually needs it hydrates (and fails) itself.
                 const phraseCandidates = lexicalHits.slice(0, 3);
-                const coverageCandidates = fusedFull.slice(0, COVERAGE_BATCH_COUNT);
-                const batchIds = [...new Set([...phraseCandidates, ...coverageCandidates].map((h) => h.id))];
+                const groundingCandidates = fusedFull.slice(0, GROUNDING_PASSAGES);
+                const batchIds = [...new Set([...phraseCandidates, ...groundingCandidates].map((h) => h.id))];
                 const batch = new Map();
                 await Promise.all(batchIds.map(async (id) => {
                     try { batch.set(id, await hydrate(id)); } catch { /* see comment above */ }
@@ -1479,63 +1389,24 @@ export async function openPikeletFile(input, options = {}) {
                 const trimmed = String(text || '').trim();
                 if (!trimmed) throw new Error('query text is required');
                 const context = await embed(trimmed);
-                const pre = preScore(context);
-                let hits = [];
-                let fused = null;
-                let searched = null;
-                let fusedFull = null;
-                if (!pre) ({ hits, fused, searched, fusedFull } = await retrieveCandidates(trimmed, context, k, queryOptions));
-                // Abstention scores the full reranked window (searched), not the
-                // k-truncated hits, because calibration fits at a fixed top-10 (top-5 for
-                // coverage). fusedFull lets coverage grade the passage fusion ranks first,
-                // while d0/margin/mean10 read vector order as calibrated. preScore (kind 1)
-                // runs before search and is unaffected.
-                const quality = pre || await scoreQuality(searched ?? hits, context, fusedFull);
-                // A 'none' verdict withholds results by default — the
-                // calibrated abstention signal is doing its job, and most
-                // callers want that. showAbstained is an explicit opt-out
-                // for a caller that wants the raw retrieval anyway (e.g. to
-                // inspect why the classifier abstained); it never changes
-                // matchQuality or confidence, only whether results ships.
-                const returned = quality.match_quality === 'none' && !queryOptions.showAbstained
-                    ? [] : (fused || hits);
+                const { hits, fused, searched, fusedFull } = await retrieveCandidates(trimmed, context, k, queryOptions);
                 // The search's id and distance are authoritative: they are
                 // written last so a corpus record carrying its own `id` or
                 // `distance` field cannot overwrite them (reserved names).
-                const results = await Promise.all(returned.map(async (hit) => {
+                const results = await Promise.all((fused || hits).map(async (hit) => {
                     const record = await hydrate(hit.id);
                     return { ...record, id: hit.id, distance: hit.distance, ...(hit.fusedRank ? { fusedRank: hit.fusedRank, lexicalRank: hit.lexicalRank, vectorRank: hit.vectorRank } : {}) };
                 }));
                 // Grounding: which query words the best of the top passages
                 // contains and which none does, so a consumer can tell a topical
-                // match ("much money darcy make year") from an answer. Computed
-                // for every pack (grounding.mjs), calibrated or not, from the
-                // passages fusion ranks first; recordId names the graded passage.
-                const passageOrder = (fusedFull?.length ? fusedFull : (searched ?? hits)).slice(0, GROUNDING_PASSAGES);
+                // match ("much money darcy make year") from an answer
+                // (grounding.mjs), from the passages fusion ranks first;
+                // recordId names the graded passage.
+                const passageOrder = (fusedFull?.length ? fusedFull : searched).slice(0, GROUNDING_PASSAGES);
                 const passageTexts = await Promise.all(passageOrder.map(async (hit) => (await hydrate(hit.id))?.text ?? ''));
                 const graded = groundQuery(trimmed, passageTexts);
                 const grounding = graded ? { ...graded, recordId: passageOrder[graded.passageIndex]?.id ?? null } : null;
-                return { matchQuality: quality.match_quality, confidence: quality.confidence, results, ...(grounding ? { grounding } : {}) };
-            },
-
-            /**
-             * The retrieval evidence query() scores, for compile-time
-             * calibration: `vector` is the distance-ordered rerank window
-             * d0/margin/mean10 read, `fused` the order coverage reads its
-             * passages from. Calibration consumes this instead of
-             * reimplementing retrieval, so a verdict is fit on the evidence
-             * it is later scored on. Not part of the documented reader API.
-             */
-            async __calibrationEvidence(text, { excludeIds = null } = {}) {
-                assertOpen();
-                const trimmed = String(text || '').trim();
-                if (!trimmed) throw new Error('query text is required');
-                // The 10-wide window calibration fits at; any k up to the
-                // pack's rerank depth gives query() the same candidates.
-                const k = Math.min(10, Math.max(recordCount, 1));
-                const { searched, fusedFull } = await retrieveCandidates(trimmed, await embed(trimmed), k, {}, excludeIds);
-                const plain = (list) => list.map((hit) => ({ id: hit.id, distance: hit.distance }));
-                return { vector: plain(searched), fused: plain(fusedFull?.length ? fusedFull : searched) };
+                return { results, ...(grounding ? { grounding } : {}) };
             },
 
             /** Hydrate one corpus record by id (verified per record on format 2). */
@@ -1697,50 +1568,17 @@ export async function openPikeletFile(input, options = {}) {
                                 const { vector } = await embedder.embed(`${prefix}${text}`);
                                 return vector;
                             },
-                            // A refit (6.3 step 4) embeds generated QUERIES,
-                            // which take the query prefix, not the passage one:
-                            // the asymmetry is the encoder's contract and
-                            // applying the wrong side puts the fit's probes in
-                            // a different space from the corpus it scores.
+                            // A chain query is a caller's vector, so a host
+                            // that searches a chain (the MCP server, the
+                            // journal) embeds its text here. Queries take the
+                            // query prefix, not the passage one: the asymmetry
+                            // is the encoder's contract.
                             embedQuery: async (text) => {
                                 const prefix = declaration.prefixPolicy?.query || '';
                                 const { vector } = await embedder.embed(`${prefix}${text}`);
                                 return vector;
                             },
-                            // Word-level vectors for the comparison feature.
-                            // Unprefixed by design -- a single word is not a
-                            // query needing an instruction prefix. Null when
-                            // the kernel cannot do it, which the caller reads
-                            // as "fit without that feature".
-                            embedWords: typeof embedder.embedWords === 'function'
-                                ? (text) => embedder.embedWords(text)
-                                : null,
                         };
-                    },
-                    // The base's own abstention scorer, for a chain serving
-                    // under `inherited` (5.5): "the base's
-                    // retrieval-signals-v1 scorer runs unchanged over the
-                    // merged searched window and fused passages, with the union
-                    // bloom of 4.5". Null when the base carries no fit, which
-                    // is what makes a chain report `none` rather than silently
-                    // omitting the verdict.
-                    scoreQuality: typeof scoreQuality === 'function' ? scoreQuality : null,
-                    // The base's fit, for a chain's calibration status (5.5).
-                    // It lives in the query-interp segment's calibration
-                    // region, not in the manifest — `asset` present means the
-                    // base carries a retrieval-signals fit, and
-                    // `asset.driftLimit` is the producer's declared validity
-                    // envelope when it declared one.
-                    calibrationJson,
-                    // A deferred kind-3 base read its calibration region at
-                    // open without a digest check; the region is verified
-                    // only when the full query-interp segment arrives (the
-                    // encoder load). A chain query takes a caller's vector
-                    // and never embeds, so it awaits this before trusting
-                    // calibrationJson. Rejects if the bytes did not verify.
-                    async calibrationVerified() {
-                        assertOpen();
-                        if (qiDeferred && resolveEmbedder) await resolveEmbedder();
                     },
                     // Raw segment bytes for the chain's structural parsing
                     // (tombstones, kind-4). Bounded and digest-checked exactly

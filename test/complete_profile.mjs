@@ -208,7 +208,7 @@ const A = buildSynthetic();
     const q = await search.query('rec 17', { k: 3 });
     check('query "rec 17" ranks record 17 first', q.results.length === 3 && q.results[0].id === 17, JSON.stringify(q.results.map((r) => r.id)));
     check('hydrated record matches the source bytes', q.results[0].title === 'rec 17' && q.results[0].sourcePath === 'docs/1/17.md');
-    check('calibration absent -> unscored, results still returned', q.matchQuality === 'unscored');
+    check('a query result carries no verdict', !('matchQuality' in q) && !('confidence' in q));
 
     const readsBefore = src.reads;
     const far = await search.query('rec 250', { k: 2 });
@@ -684,6 +684,38 @@ const A = buildSynthetic();
     check('...with segments byte-identical to the Buffer-built artifact',
         u8segments.length === bufSegments.length && u8segments.every((s, i) => s.sha256 === bufSegments[i].sha256));
     await u8.close();
+}
+
+// The query-interp segment's calibration region is reserved: the builder's
+// default is the bytes compile has always written there (so pack identities
+// do not move), and the reader ignores whatever a pack carries in it.
+{
+    const declBytes = Buffer.from(JSON.stringify(kind2Declaration()), 'utf8');
+    check('the default calibration region is the unscored placeholder compile wrote before 0.17',
+        buildQueryInterpSegment(2, declBytes).equals(buildQueryInterpSegment(2, declBytes, CALIBRATION)));
+    const fittedAsset = Buffer.from(JSON.stringify({
+        kind: 'retrieval-signals-v1',
+        asset: { features: ['d0'], weights: [-1], bias: 0, thresholds: { hard: 0.99, weak: 0.995 } },
+        vocabBloomBase64: '',
+    }), 'utf8');
+    for (const [label, region] of [['a pre-0.17 fitted asset', fittedAsset], ['bytes that are not JSON', Buffer.from([0xff, 0x00, 0x7b])]]) {
+        const corpus = buildCorpusSegment(RECORDS, { pageRecords: PAGE_RECORDS });
+        const outPath = path.join(tmp, `region-${region.length}.pikelet`);
+        assemblePikeletFile({
+            profile: PROFILE_V2, corpus: { ...corpus.corpus, provenance: null }, dim: DIM, metric: 'cosine',
+            encoder: { kind: 'external-transformers-v1' }, recommendedRerank: 40, sampleQueries: [],
+        }, [
+            { kind: 'index', bytes: SKETCH },
+            { kind: 'corpus', bytes: corpus.bytes },
+            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, declBytes, region) },
+            { kind: 'evaluation', bytes: EVALUATION },
+        ], outPath);
+        const pack = await openPikeletFile(outPath, { encodeQuery: hostEncode });
+        const out = await pack.query('rec 17', { k: 3 });
+        check(`a calibration region holding ${label} is ignored: results ship, no verdict`,
+            out.results.length === 3 && out.results[0].id === 17 && !('matchQuality' in out), JSON.stringify(Object.keys(out)));
+        await pack.close();
+    }
 }
 
 // canonicalJson follows JSON.stringify semantics for unsupported values.
@@ -1584,7 +1616,7 @@ console.log('\nD. lexical segment and hybrid retrieval');
 
 {
     // --- fuseCandidates (complete/fusion.mjs): the one fusion rule the
-    // reader, the calibrator and the BEIR ladder share ---
+    // reader, the chain reader and the BEIR ladder share ---
     const pool = [
         { id: 10, distance: 0.20 }, { id: 11, distance: 0.30 }, { id: 12, distance: 0.31 },
         { id: 13, distance: 0.40 }, { id: 14, distance: 0.50 },
@@ -1890,78 +1922,6 @@ console.log('inline encoder: the declared weight format is one the kernel runs')
         JSON.stringify({ C: met.recommendedRerank, ceiling: met.rerankCeiling, reached: met.targetReached }));
 }
 
-{
-    // A retrieval-signals asset that cannot be scored as calibrated must
-    // degrade to unscored (a null scorer), never answer everything.
-    const { createAbstentionScorer, MAX_COVERAGE_TOP_K } = await import('../packages/pikelet-wasm/complete/retrieval-abstention.mjs');
-    const base = {
-        features: ['d0'], weights: [-1], bias: 0,
-        standardize: { mean: { d0: 0.5 }, std: { d0: 0.1 } },
-        thresholds: { hard: 0.2, weak: 0.5 },
-        vocabBloom: { bits: 64 },
-    };
-    const bloom = new Uint8Array(8);
-    check('a well-formed asset yields a scorer', createAbstentionScorer(base, bloom) !== null);
-    const badThresholds = [
-        ['missing', {}],
-        ['non-numeric', { hard: '0.2', weak: '0.5' }],
-        ['NaN', { hard: NaN, weak: 0.5 }],
-        ['out of order', { hard: 0.6, weak: 0.5 }],
-        ['outside [0,1]', { hard: -0.1, weak: 1.5 }],
-    ];
-    for (const [label, thresholds] of badThresholds) {
-        check(`thresholds ${label} degrade to unscored`, createAbstentionScorer({ ...base, thresholds }, bloom) === null);
-    }
-    const coverage = { weight: 1, mean: 0.5, std: 0.2 };
-    check('coverage.topK 5 (what calibrate ships) is accepted',
-        createAbstentionScorer({ ...base, coverage: { ...coverage, topK: 5 } }, bloom)?.passagesNeeded === 5);
-    for (const topK of [0, 1.5, MAX_COVERAGE_TOP_K + 1, 1e6, '5']) {
-        check(`coverage.topK ${JSON.stringify(topK)} degrades to unscored`,
-            createAbstentionScorer({ ...base, coverage: { ...coverage, topK } }, bloom) === null);
-    }
-
-    // asset.gate: a distance-only model that alone decides "none". The main
-    // model here scores on known_frac only, so the two disagree on purpose.
-    const twoModel = {
-        features: ['known_frac'], weights: [4], bias: 0,
-        standardize: { mean: { known_frac: 0.5 }, std: { known_frac: 0.25 } },
-        thresholds: { hard: 0.2, weak: 0.6 },
-        vocabBloom: { bits: 64 },
-    };
-    const gate = { features: ['d0'], weights: [-4], bias: 0, standardize: { mean: { d0: 0.5 }, std: { d0: 0.1 } }, hard: 0.15 };
-    const near = [{ distance: 0.3 }, { distance: 0.6 }];
-    const far = [{ distance: 0.9 }, { distance: 0.95 }];
-    const gated = createAbstentionScorer({ ...twoModel, gate }, bloom);
-    const ungated = createAbstentionScorer(twoModel, bloom);
-    // An empty bloom makes every query word unknown: known_frac 0, so the
-    // main model alone would abstain.
-    const close = await gated.score('unfamiliar wording', near, []);
-    check('a near retrieval is shown even when the main model would hide it, as weak',
-        close.verdict === 'weak' && close.p < twoModel.thresholds.hard && close.pGate >= gate.hard, JSON.stringify(close));
-    check('without a gate the same retrieval is hidden, as before',
-        (await ungated.score('unfamiliar wording', near, [])).verdict === 'abstain');
-    const distant = await gated.score('unfamiliar wording', far, []);
-    check('a far retrieval is hidden by the gate', distant.verdict === 'abstain' && distant.pGate < gate.hard, JSON.stringify(distant));
-    const knownBloom = new Uint8Array(8).fill(0xff);
-    const strongNear = await createAbstentionScorer({ ...twoModel, gate }, knownBloom).score('familiar wording', near, []);
-    check('the main model still decides strong over weak', strongNear.verdict === 'answer', JSON.stringify(strongNear));
-    const strongFar = await createAbstentionScorer({ ...twoModel, gate }, knownBloom).score('familiar wording', far, []);
-    check('the gate hides even what the main model would call strong', strongFar.verdict === 'abstain', JSON.stringify(strongFar));
-    const badGates = [
-        ['not an object', 'd0'],
-        ['an unknown signal', { ...gate, features: ['coverage1'], standardize: { mean: { coverage1: 0.5 }, std: { coverage1: 0.1 } } }],
-        ['mismatched weights', { ...gate, weights: [-4, 1] }],
-        ['a zero std', { ...gate, standardize: { mean: { d0: 0.5 }, std: { d0: 0 } } }],
-        ['a non-finite weight', { ...gate, weights: [NaN] }],
-        ['a threshold above 1', { ...gate, hard: 1.5 }],
-        ['a missing threshold', { ...gate, hard: undefined }],
-        ['no features', { ...gate, features: [], weights: [] }],
-    ];
-    for (const [label, bad] of badGates) {
-        check(`a gate with ${label} degrades to unscored`, createAbstentionScorer({ ...twoModel, gate: bad }, bloom) === null);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Rerank coalescing gap: the manifest hint is a floor, the source may widen it
 // ---------------------------------------------------------------------------
@@ -2032,12 +1992,10 @@ console.log('row map: index rows group into records');
     const info = pack.info();
     check('info reports records and index rows separately', info.records === HALF && info.indexRows === COUNT, `${info.records}/${info.indexRows}`);
     check('info reports the row policy', info.rowMap?.kind === 'sentence-windows-v1' && info.rowMap?.sentences === 2);
-    const out = await pack.query('rec 17', { k: 10, showAbstained: true });
+    const out = await pack.query('rec 17', { k: 10 });
     check('a row hit returns the record that owns it', out.results[0]?.id === 8, String(out.results[0]?.id));
     check('each record appears once, however many of its rows matched',
         new Set(out.results.map((r) => r.id)).size === out.results.length && out.results.every((r) => r.id < HALF));
-    const ev = await pack.__calibrationEvidence('rec 17', { excludeIds: new Set([8]) });
-    check('excluding a record masks every row it owns', ev.vector.every((h) => h.id !== 8) && ev.fused.every((h) => h.id !== 8));
     await pack.close();
 
     await rejects('a declared row map with no row map segment is refused',
@@ -2055,12 +2013,12 @@ console.log('row map: index rows group into records');
 }
 
 // ---------------------------------------------------------------------------
-// Compile: no calibration, golden queries verified against the shipped file
+// Compile: golden queries verified against the shipped file
 // ---------------------------------------------------------------------------
-console.log('compile: an uncalibrated pack with golden queries that reproduce');
+console.log('compile: a pack with golden queries that reproduce');
 {
     const { execFileSync } = await import('node:child_process');
-    const docs = path.join(tmp, 'calibration-docs');
+    const docs = path.join(tmp, 'compile-docs');
     fs.mkdirSync(docs);
     const topics = {
         tides: ['Tides', 'The moon pulls on the ocean, raising two bulges of water, so most coasts see two high tides and two low tides each day.', 'Spring tides happen near new and full moon, when the sun and moon line up; neap tides happen at the quarter moons.'],
@@ -2075,7 +2033,7 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     for (const [file, [title, a, b]] of Object.entries(topics)) {
         fs.writeFileSync(path.join(docs, `${file}.md`), `# ${title}\n\n${a}\n\n${b}\n\n${a} ${b}\n`);
     }
-    const out = path.join(tmp, 'calibrated.pikelet');
+    const out = path.join(tmp, 'compiled.pikelet');
     const compileLog = execFileSync(process.execPath, [path.join(ROOT, 'packages', 'pikelet', 'bin', 'pikelet.mjs'),
         'compile', '--source', docs, '--out', out], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     check('compile fits no calibration and says how many golden queries it embedded',
@@ -2083,7 +2041,10 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     const pack = await openPikeletFile(out);
     const evaluation = await pack.evaluation();
     check('the evaluation segment carries no calibration figures', evaluation.calibration === undefined, JSON.stringify(evaluation.calibration));
-    check('a compiled pack is unscored', (await pack.query('what makes bread dough rise', { k: 5 })).matchQuality === 'unscored');
+    const breadOut = await pack.query('what makes bread dough rise', { k: 5 });
+    check('a compiled pack answers with results and grounding, and no verdict',
+        breadOut.results[0]?.title === 'Bread' && breadOut.grounding && !('matchQuality' in breadOut) && !('confidence' in breadOut),
+        JSON.stringify(Object.keys(breadOut)));
     const goldens = evaluation.goldenQueries;
     let reproduced = 0;
     for (const g of goldens) {
@@ -2110,63 +2071,35 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('--golden-queries embeds the author\'s question first and names the one that matches no record',
         authoredGoldens[0]?.text === 'why does dough get bigger before baking' && authoredGoldens.length <= 24
         && /no record is titled "Sourdough"/.test(authoredLog) && /\(1 of your 2 questions\)/.test(authoredLog), authoredLog.slice(-600));
-    const legacyName = execFileSync(process.execPath, [path.join(ROOT, 'packages', 'pikelet', 'bin', 'pikelet.mjs'),
-        'compile', docs, '--out', path.join(tmp, 'legacy-flags.pikelet'), '--calibration-queries', authored, '--skip-calibration'],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    check('--calibration-queries still works as the old name, and --skip-calibration is accepted',
-        /\(1 of your 2 questions\)/.test(legacyName), legacyName.slice(-300));
-    let bothNames = '';
-    try {
-        execFileSync(process.execPath, [path.join(ROOT, 'packages', 'pikelet', 'bin', 'pikelet.mjs'),
-            'compile', docs, '--out', path.join(tmp, 'both.pikelet'), '--calibration-queries', authored, '--golden-queries', authored],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (error) { bothNames = String(error.stderr); }
-    check('giving both --golden-queries and its old name is refused', /old name for --golden-queries/.test(bothNames), bothNames.slice(0, 200));
+    // The flags that went with the fitted matchQuality model are refused by
+    // name, with what replaced them, rather than as unknown.
+    const { parseArgs: parseCliArgs } = await import('../packages/pikelet/src/cli.mjs');
+    for (const args of [['--calibration', 'fit.json'], ['--skip-calibration'], ['--calibration-queries', authored],
+        ['--allow-drift'], ['--reader-drift-limit', '0.5'], ['--no-refit']]) {
+        let message = '';
+        try { parseCliArgs(['compile', docs, ...args]); } catch (error) { message = error.message; }
+        check(`${args[0]} is refused as removed in 0.17`, new RegExp(`^${args[0]} was removed in pikelet 0\\.17: `).test(message), message);
+    }
 
-    // Calibration retrieves through __calibrationEvidence, the same code
-    // query() serves from, so the evidence a fit sees is the evidence a
-    // query is scored on. Checked against query() itself, over the kinds of
-    // text calibration probes with: title questions, content words, and
-    // off-topic queries.
-    console.log('calibration evidence: the fit sees what query() scores');
+    // A caller's k changes how much query() returns, never the ranking or
+    // the grounding: both read the full rerank window.
+    console.log('query: ranking and grounding do not depend on k');
     const parity = await openPikeletFile(out);
     const probes = ['what is tides', 'tell me about volcanoes', 'yeast ferments sugars flour',
         'waggle dance direction distance', 'glaciers carve valleys', 'how do I renew my passport',
         'nginx 502 bad gateway fix', 'qzvxk plorbit wendash'];
     const ids = (list) => list.map((h) => h.id).join(',');
-    let vectorSame = 0, fusedSame = 0, distancesSame = 0, kStable = 0;
+    let kStable = 0;
     for (const q of probes) {
-        const ev = await parity.__calibrationEvidence(q);
-        const served = await parity.query(q, { k: 10, showAbstained: true });
-        const augmented = await parity.query(q, { k: 10, showAbstained: true, retrieval: 'augmented' });
-        if (ids(ev.vector.slice(0, 10)) === ids(augmented.results)) vectorSame++;
-        if (ev.vector.slice(0, 10).every((h, i) => h.distance === augmented.results[i]?.distance)) distancesSame++;
-        if (ids(ev.fused.slice(0, 10)) === ids(served.results)) fusedSame++;
-        // A caller's k up to the rerank depth changes how much is returned,
-        // never the evidence a verdict is scored on.
-        const atK = await Promise.all([1, 3, 5].map((k) => parity.query(q, { k, showAbstained: true })));
-        if (atK.every((r) => r.matchQuality === served.matchQuality && r.confidence === served.confidence
-            && JSON.stringify(r.grounding) === JSON.stringify(served.grounding)
+        const served = await parity.query(q, { k: 10 });
+        const atK = await Promise.all([1, 3, 5].map((k) => parity.query(q, { k })));
+        if (atK.every((r) => JSON.stringify(r.grounding) === JSON.stringify(served.grounding)
             && ids(r.results) === ids(served.results.slice(0, r.results.length)))) kStable++;
     }
-    check('calibration evidence has the vector top 10 query() ranks', vectorSame === probes.length, `${vectorSame}/${probes.length}`);
-    check('calibration evidence has the exact distances query() reads', distancesSame === probes.length, `${distancesSame}/${probes.length}`);
-    check('calibration evidence has the fused top 10 query() serves', fusedSame === probes.length, `${fusedSame}/${probes.length}`);
-    check('verdict, confidence and ranking agree across k = 1, 3, 5, 10', kStable === probes.length, `${kStable}/${probes.length}`);
-    // Ablation: excluded records leave both candidate sources before they
-    // are cut to size, so they never come back through BM25, and the
-    // window refills from what remains instead of shrinking.
-    const ablate = 'the moon pulls on the ocean raising two bulges of water';
-    const full = await parity.__calibrationEvidence(ablate);
-    const excludeIds = new Set(full.vector.slice(0, 5).map((h) => h.id));
-    const ablated = await parity.__calibrationEvidence(ablate, { excludeIds });
-    check('an excluded record never reappears in the vector window', ablated.vector.every((h) => !excludeIds.has(h.id)));
-    check('an excluded record never reappears through BM25 into the fused window', ablated.fused.every((h) => !excludeIds.has(h.id)));
-    check('excluding the whole unfiltered top 5 still yields a full window',
-        ablated.vector.length >= Math.min(10, full.vector.length - excludeIds.size), `${ablated.vector.length} of ${full.vector.length}`);
+    check('ranking and grounding agree across k = 1, 3, 5, 10', kStable === probes.length, `${kStable}/${probes.length}`);
     await parity.close();
 
-    // Reproducible builds: the evaluation segment's generatedAt is the only
+    // Reproducible builds:    // Reproducible builds: the evaluation segment's generatedAt is the only
     // wall-clock input, and SOURCE_DATE_EPOCH pins it, so two builds of the
     // same inputs are the same bytes and the same identity.
     console.log('reproducible builds: SOURCE_DATE_EPOCH pins the build time');
@@ -2204,25 +2137,23 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     try { compileAt(path.join(tmp, 'reproducible-bad.pikelet'), 'yesterday'); } catch (error) { refused = String(error.stderr); }
     check('a malformed SOURCE_DATE_EPOCH is refused', /SOURCE_DATE_EPOCH must be a whole number/.test(refused || ''), refused);
 
-    // Compaction ships the folded base unscored: the inherited fit may not
-    // cross it (LAYERED_PROFILE 6.3), and nothing refits one.
-    console.log('compaction: the folded base ships unscored and serves every live record');
-    const more = path.join(tmp, 'calibration-more');
+    // Compaction folds a chain into one base that serves every live record.
+    console.log('compaction: the folded base serves every live record');
+    const more = path.join(tmp, 'append-more');
     fs.mkdirSync(more);
     fs.writeFileSync(path.join(more, 'comets.md'), '# Comets\n\nA comet is a ball of ice and dust that grows a glowing coma and a long tail as it nears the sun.\n\n'
         + 'The solar wind pushes the ion tail straight away from the sun, while the dust tail curves along the orbit.\n');
     const cli = (args) => execFileSync(process.execPath, [path.join(ROOT, 'packages', 'pikelet', 'bin', 'pikelet.mjs'), ...args],
         { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    const layer = path.join(tmp, 'calibrated.0001.pikelet');
+    const layer = path.join(tmp, 'compiled.0001.pikelet');
     cli(['append', '--parent', out, '--source', more, '--out', layer]);
     const compacted = path.join(tmp, 'compacted.pikelet');
-    const compactLog = cli(['compact', '--head', out, '--head', layer, '--out', compacted]);
-    check('compaction refits nothing', !/Refitting|refit over/.test(compactLog) && !fs.existsSync(`${compacted}.uncalibrated`), compactLog.slice(-300));
+    cli(['compact', '--head', out, '--head', layer, '--out', compacted]);
     const folded = await openPikeletFile(compacted);
     for (const [q, title] of [['why does a comet grow a tail', 'Comets'], ['what makes bread dough rise', 'Bread']]) {
         const out = await folded.query(q, { k: 5 });
-        check(`the compacted pack is unscored and ranks the base's and the layer's records: ${q}`,
-            out.matchQuality === 'unscored' && out.results[0]?.title === title, `${out.matchQuality} ${out.results[0]?.title}`);
+        check(`the compacted pack ranks the base's and the layer's records: ${q}`,
+            out.results[0]?.title === title && !('matchQuality' in out), out.results[0]?.title);
     }
     await folded.close();
 
@@ -2242,13 +2173,12 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
         `${winfo.indexRows} rows / ${winfo.records} records`);
     let wSame = 0;
     for (const q of probes) {
-        const ev = await wpack.__calibrationEvidence(q);
-        const served = await wpack.query(q, { k: 10, showAbstained: true });
-        const augmented = await wpack.query(q, { k: 10, showAbstained: true, retrieval: 'augmented' });
-        if (ids(ev.fused.slice(0, 10)) === ids(served.results) && ids(ev.vector.slice(0, 10)) === ids(augmented.results)
-            && new Set(served.results.map((r) => r.id)).size === served.results.length) wSame++;
+        const served = await wpack.query(q, { k: 10 });
+        const augmented = await wpack.query(q, { k: 10, retrieval: 'augmented' });
+        const unique = (list) => new Set(list.map((r) => r.id)).size === list.length;
+        if (unique(served.results) && unique(augmented.results)) wSame++;
     }
-    check('windowed calibration evidence matches what query() serves, one result per record', wSame === probes.length, `${wSame}/${probes.length}`);
+    check('a windowed pack serves one result per record, fused or by distance', wSame === probes.length, `${wSame}/${probes.length}`);
     const wtop = (await wpack.query('how do bees tell each other where flowers are', { k: 5 })).results[0]?.title;
     check('a windowed pack ranks the passage that answers first', wtop === 'Honeybees', wtop);
     await wpack.close();
@@ -2258,7 +2188,7 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
 
     // A base from before compile recorded corpus.ingest: the first append
     // asserts the declaration (6.1), and later appends inherit it from the
-    // chain instead of asking again. The legacy base is the calibrated pack
+    // chain instead of asking again. The legacy base is the compiled pack
     // with corpus.ingest renamed to a key of the same length, so every
     // offset holds, and the header's manifest hash recomputed.
     console.log('append: an asserted chain keeps its declaration');
@@ -2280,14 +2210,12 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('the first append onto a base without corpus.ingest asks for an assertion', /--assert-ingest/.test(unasserted), unasserted.slice(0, 200));
     const legacy1 = path.join(tmp, 'legacy.0001.pikelet');
     cli(['append', '--parent', legacyBase, '--source', more, '--assert-ingest', assertFile, '--out', legacy1]);
-    const more2 = path.join(tmp, 'calibration-more-2');
+    const more2 = path.join(tmp, 'append-more-2');
     fs.mkdirSync(more2);
     fs.writeFileSync(path.join(more2, 'meteors.md'), '# Meteors\n\nA meteor is the streak of light a grain of dust makes as it burns up high in the atmosphere.\n\n'
         + 'Meteor showers come when the earth crosses the trail of dust a comet left along its orbit.\n');
     const legacy2 = path.join(tmp, 'legacy.0002.pikelet');
-    // The fixture is small enough that two new documents drift calibration
-    // past the limit; drift is not what this checks.
-    cli(['append', '--parent', legacyBase, '--parent', legacy1, '--source', more2, '--allow-drift', '--out', legacy2]);
+    cli(['append', '--parent', legacyBase, '--parent', legacy1, '--source', more2, '--out', legacy2]);
     const legacy2Manifest = layoutOf(fs.readFileSync(legacy2)).manifest;
     check('a later append inherits the asserted declaration without --assert-ingest',
         legacy2Manifest.layer?.ingestAsserted === true && canonicalJson(legacy2Manifest.layer?.ingest) === canonicalJson(declaration));
@@ -2309,8 +2237,9 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('mcp --help prints mcp\'s help instead of asking for a pack', /pikelet mcp --pack/.test(cli(['mcp', '--help'])));
     check('-h and help <command> reach a command\'s help',
         /pikelet append --parent/.test(cli(['append', '-h'])) && cli(['help', 'append']) === cli(['append', '--help']));
-    check('compile --help lists the flags compile takes', ['--license', '--golden-queries', '--calibration', '--sentence-windows']
-        .every((flag) => cli(['compile', '--help']).includes(flag)));
+    const compileHelp = cli(['compile', '--help']);
+    check('compile --help lists the flags compile takes, and not the removed --calibration',
+        ['--license', '--golden-queries', '--sentence-windows'].every((flag) => compileHelp.includes(flag)) && !compileHelp.includes('--calibration'));
 
     // Mistyped commands and flags fail with a message instead of being ignored.
     console.log('cli: unknown commands, short options, --version, --flag=value');
@@ -2367,7 +2296,7 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
     check('compile refuses a source given both ways', twoSources && /give one/.test(twoSources.stderr), JSON.stringify(twoSources).slice(0, 200));
 
     // Grounding needs only the passages' text, so every pack gets it.
-    console.log('grounding: computed for every pack, calibrated or not');
+    console.log('grounding: computed for every pack');
     check('grounding grades short tokens holding a digit and skips question scaffolding',
         JSON.stringify(groundingWords('How many cylinders does a V8 engine have in 3D?')) === JSON.stringify(['cylinders', 'v8', 'engine', '3d']),
         JSON.stringify(groundingWords('How many cylinders does a V8 engine have in 3D?')));
@@ -2378,16 +2307,13 @@ console.log('compile: an uncalibrated pack with golden queries that reproduce');
         JSON.stringify(graded));
     check('a heading-only match counts at half credit, and a query with no gradable word grades nothing',
         groundQuery('v8 engine', ['V8\nAn engine.']).coverage === 0.75 && groundQuery('what is it', ['anything']) === null);
-    const unscoredPack = path.join(tmp, 'unscored.pikelet');
-    cli(['compile', docs, '--out', unscoredPack, '--skip-calibration']);
-    const unscoredOpen = await openPikeletFile(unscoredPack);
-    const unscoredQuery = 'how do bees tell each other where flowers are';
-    const unscoredOut = await unscoredOpen.query(unscoredQuery, { k: 3 });
-    await unscoredOpen.close();
-    const g = unscoredOut.grounding;
-    check('an uncalibrated pack is unscored but still grades every query word against its top passages',
-        unscoredOut.matchQuality === 'unscored' && g && Number.isSafeInteger(g.recordId)
-        && JSON.stringify([...g.covered, ...g.uncovered].sort()) === JSON.stringify(groundingWords(unscoredQuery).sort()),
+    const groundedOpen = await openPikeletFile(out);
+    const groundedQuery = 'how do bees tell each other where flowers are';
+    const g = (await groundedOpen.query(groundedQuery, { k: 3 })).grounding;
+    await groundedOpen.close();
+    check('a compiled pack grades every query word against its top passages',
+        g && Number.isSafeInteger(g.recordId)
+        && JSON.stringify([...g.covered, ...g.uncovered].sort()) === JSON.stringify(groundingWords(groundedQuery).sort()),
         JSON.stringify(g));
 
     // pikelet query prints what the MCP search tool returns, readably.

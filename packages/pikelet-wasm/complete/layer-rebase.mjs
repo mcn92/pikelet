@@ -2,7 +2,7 @@
 //
 // Two producers appending to the same parent create a fork. Both chains are
 // valid; the ref names one head. The other layer is re-based onto it: its rows,
-// sketches, records, postings and bloom are copied verbatim (nothing is
+// sketches, records and postings are copied verbatim (nothing is
 // re-embedded, local ids do not change), and its rowBase, bitset, supersessions
 // and evaluation material are recomputed.
 //

@@ -1,9 +1,9 @@
-// Chain state — LAYERED_PROFILE.md 5.1 (steps 4-5), 5.2, 5.3, 5.5, 5.6.
+// Chain state — LAYERED_PROFILE.md 5.1 (steps 4-5), 5.2, 5.3, 5.4, 5.6.
 //
 // Everything a mounted chain needs that is not bytes: the ordered interval
 // table of search tiers, id ownership, the head mask projected onto each tier's
-// local range, the union supersession map, calibration drift, and the ancestry
-// used to scope citations.
+// local range, the union supersession map, global lexical statistics, and the
+// ancestry used to scope citations.
 //
 // Pure: the caller supplies already-verified per-member facts. That keeps the
 // whole of 5.2/5.3/5.6 testable without building files, and keeps the sharp
@@ -173,60 +173,14 @@ export function resolveSupersession(map, id) {
 }
 
 /**
- * Calibration drift (3.1):
- *   (sum of layer records for depth >= 1 + head tombstones) / base records
- *
- * It counts HISTORY, not current divergence: a record appended and later
- * tombstoned counts twice, and a supersession counts as one append plus one
- * tombstone. Intentionally conservative — the fit's population lost a member it
- * had seen and gained one it had not.
- */
-export function calibrationDrift(members, headTombstoneCount) {
-    const base = members[0];
-    if (!base || base.depth !== 0) throw new Error('calibrationDrift needs the base as the first member');
-    if (!Number.isSafeInteger(base.records) || base.records <= 0) {
-        throw new Error('calibrationDrift needs a base with at least one record');
-    }
-    let appended = 0;
-    for (const m of members) if (m.depth >= 1) appended += m.records;
-    return (appended + (headTombstoneCount || 0)) / base.records;
-}
-
-/**
- * Calibration status (5.5). The effective limit is
- * `min(producerEnvelope, readerLimit)`: a host can always be stricter than the
- * artifact, and an artifact can never make a host less strict.
- *
- * An absent producer envelope is +Infinity (no claim is no constraint), and the
- * reader's limit MUST be finite, so an artifact that declares nothing is still
- * gated.
- */
-export function calibrationStatus({ drift, producerEnvelope, readerLimit, baseHasFit, everyLayerShipsBloom }) {
-    if (!Number.isFinite(readerLimit)) {
-        throw new Error('readerLimit MUST be finite (5.5)');
-    }
-    const envelope = Number.isFinite(producerEnvelope) ? producerEnvelope : Infinity;
-    const effectiveLimit = Math.min(envelope, readerLimit);
-    if (!baseHasFit) {
-        return { status: 'none', drift, effectiveLimit, producerEnvelope: envelope, readerLimit };
-    }
-    // A layer WITH RECORDS whose calibration region is `none` while the base
-    // carries a fit degrades the chain to unscored (4.5, 5.5). The caller
-    // leaves tombstone-only layers out of everyLayerShipsBloom: they have no
-    // vocabulary for a bloom to carry.
-    const status = (drift <= effectiveLimit && everyLayerShipsBloom) ? 'inherited' : 'drift-exceeded';
-    return { status, drift, effectiveLimit, producerEnvelope: envelope, readerLimit };
-}
-
-/**
  * Global lexical statistics over search tiers (5.4). Tombstoned records are
  * counted in N, avgdl and df: removing them would require reading every posting
  * list at mount.
  *
- * The resulting scores differ from a from-scratch build over the live set. The
- * drift gate of 5.5 is a change-volume gate and implies no bound on that
- * difference; 13.3 measured it at under 0.005 nDCG@10 up to 25% drift on two
- * BEIR datasets, which is why no correction table ships. A reader MUST report
+ * The resulting scores differ from a from-scratch build over the live set;
+ * 13.3 measured the difference at under 0.005 nDCG@10 with up to 25% of the
+ * base appended or tombstoned, on two BEIR datasets, which is why no
+ * correction table ships. A reader MUST report
  * `statsIncludeTombstoned: true`.
  */
 export function globalLexicalStats(perTier) {

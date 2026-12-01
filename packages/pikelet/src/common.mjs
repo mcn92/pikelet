@@ -110,15 +110,6 @@ export function parsePositiveInt(value, name) {
   return Number(text);
 }
 
-export function parseFraction(value, name) {
-  const text = String(value).trim();
-  const parsed = /^(\d+(\.\d*)?|\.\d+)$/.test(text) ? Number(text) : Number.NaN;
-  if (!(parsed >= 0 && parsed <= 1)) {
-    throw new CliError(`${name} must be a number from 0 to 1, got ${JSON.stringify(String(value))}`);
-  }
-  return parsed;
-}
-
 /**
  * Refuse an --out that is one of the packs being read. --force allows
  * replacing an unrelated file, never an input: the new layer would name its

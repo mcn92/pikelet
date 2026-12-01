@@ -1,16 +1,12 @@
 // Grounding: which of the query's content words the best of the top
 // passages contains (covered) and which none of them does (uncovered). It
 // needs nothing from the pack but the passages' text, so every pack gets
-// it, calibrated or not; an agent reads `uncovered` to tell "the passage is
-// about this" from "the passage states this".
+// it; an agent reads `uncovered` to tell "the passage is about this" from
+// "the passage states this".
 //
-// The word rules follow the calibrated coverage term
-// (retrieval-abstention.mjs) — possessives stripped, light suffix stemming,
-// plural forms, heading-only matches at half credit — with two
-// differences: a token holding a digit counts whatever its length ("v8",
-// "3d", "4"), and every word weighs the same (the calibrated term discounts
-// corpus-common words through a bloom only a calibration asset carries).
-// The calibrated verdict keeps its own coverage term unchanged.
+// Word rules: possessives stripped, light suffix stemming, plural forms,
+// heading-only matches at half credit, a token holding a digit counted
+// whatever its length ("v8", "3d", "4"), and every word weighing the same.
 
 // How many passages grounding reads, in fused order.
 export const GROUNDING_PASSAGES = 5;

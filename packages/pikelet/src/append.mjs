@@ -13,7 +13,7 @@
 import fs from 'node:fs/promises';
 import fssync from 'node:fs';
 import path from 'node:path';
-import { CliError, loadCompleteModules, DEFAULT_CONFIG, parsePositiveInt, parseFraction } from './common.mjs';
+import { CliError, loadCompleteModules, DEFAULT_CONFIG, parsePositiveInt } from './common.mjs';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
 import { LOCAL_SOURCE_FILE, ingestFolder, ingestUrl, chunkDocs, describeDroppedDocs, MIN_CHUNK_TOKENS, dedupeChunks, ingestDeclaration, INGEST_CHUNKER } from './ingest.mjs';
 
@@ -103,8 +103,6 @@ export async function appendLayer(flags, options = {}) {
   // Numeric flags are parsed here, before any mount, so a bad value costs nothing.
   const maxPages = flags['max-pages'] !== undefined ? parsePositiveInt(flags['max-pages'], '--max-pages') : 500;
   const maxDepth = flags['max-depth'] !== undefined ? parsePositiveInt(flags['max-depth'], '--max-depth') : undefined;
-  const readerDriftLimit = flags['reader-drift-limit'] !== undefined
-    ? parseFraction(flags['reader-drift-limit'], '--reader-drift-limit') : undefined;
   const supersedePairs = toSupersedeList(flags.supersede);
   const sources = flags.source ? [].concat(flags.source) : [];
   const givenChunks = Array.isArray(options.chunks) ? options.chunks : null;
@@ -117,7 +115,7 @@ export async function appendLayer(flags, options = {}) {
 
   const { reader } = await loadCompleteModules();
   const {
-    planAppendability, planLayer, buildLayerSegments, checkAppendDrift, canonicalJson,
+    planAppendability, planLayer, buildLayerSegments, canonicalJson,
   } = await import('pikelet-wasm/complete/layer-append.mjs');
   const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
 
@@ -129,10 +127,7 @@ export async function appendLayer(flags, options = {}) {
   refuseOutputOverInput(outPath, members);
   // Before the mount and any embedding, so a bad --parent-locator costs nothing.
   const parentLocator = await parentLocatorFor(flags, members[members.length - 1], outPath, log);
-  const chain = await openPikeletChain(members, {
-    fetch: nodeFetch,
-    ...(readerDriftLimit !== undefined ? { readerDriftLimit } : {}),
-  });
+  const chain = await openPikeletChain(members, { fetch: nodeFetch });
   try {
     const info = chain.info();
     log(`Mounted chain: ${info.layers} member(s), ${info.records} records (${info.liveRecords} live), depth ${info.layers - 1}`);
@@ -206,8 +201,8 @@ export async function appendLayer(flags, options = {}) {
       // that wants "append only what is new" compares candidate digests against
       // the chain's live recordSha256 values as its own policy.
       // Chunk under the CHAIN's declaration, not this CLI's defaults: record
-      // granularity is part of what the calibration saw and must not change
-      // mid-chain (6.1). plan0.ingest is the chain's declaration — the base's
+      // granularity is part of what the base's records mean and must not
+      // change mid-chain (6.1). plan0.ingest is the chain's declaration — the base's
       // own when it carries one, the operator's assertion otherwise.
       const chunking = {
         targetTokens: plan0.ingest.targetTokens ?? DEFAULT_CONFIG.chunking.targetTokens,
@@ -244,25 +239,8 @@ export async function appendLayer(flags, options = {}) {
       ...(maxDepth !== undefined ? { maxDepth } : {}),
     });
 
-    // Drift: append MUST refuse past the effective limit unless --allow-drift.
-    // The gate protects an inherited fit; a base without one (every pack
-    // compile builds today) has nothing to outgrow, so it is not gated (5.5).
-    const gated = info.calibrationStatus !== 'none';
-    const drift = checkAppendDrift({
-      baseRecords: head.baseRecords,
-      appendedBefore: head.appendedBefore,
-      newRecords: plan.records,
-      headTombstones: plan.tombstones,
-      effectiveLimit: gated ? info.driftLimit : Infinity,
-      allowDrift: flags['allow-drift'] === true,
-    });
-
     log(`Planned layer: depth ${plan.depth}, rowBase ${plan.rowBase}, +${plan.records} record(s), `
       + `${plan.delta.length} new tombstone(s), ${plan.supersessions.length} supersession(s)`);
-    if (gated) {
-      log(`  calibrationDrift would be ${drift.drift.toFixed(4)} against limit ${info.driftLimit}`
-        + `${drift.exceedsLimit ? ' — EXCEEDED, the chain will serve unscored' : ''}`);
-    }
 
     // --- 6. Embed with the BASE's encoder (6.1 step 3) ----------------------
     // Not this CLI's packaged weights: the base's own, resolved by the base's
@@ -326,30 +304,8 @@ export async function appendLayer(flags, options = {}) {
       lexicalBytes = builder.buildLexicalSegment(chunks.map((c) => c.text || '')).bytes;
     }
 
-    // The layer's own vocabulary bloom, with the BASE's geometry (4.5, 6.1
-    // step 4). Without it the chain degrades to unscored: 4.5 says a layer
-    // shipping `{"kind":"none"}` while the base carries a fit takes the whole
-    // chain to drift-exceeded, and 5.3 says the union is what keeps the
-    // known-token signal from under-reading every query about a layer's
-    // content.
-    let layerBloom = null;
-    if (chunks.length && head.baseBloomGeometry) {
-      const { buildLayerVocabBloom, BLOOM_HASH_NAMES } = await import('./calibrate.mjs');
-      const geom = head.baseBloomGeometry;
-      const built = buildLayerVocabBloom(chunks, { bits: geom.bits, minCount: geom.minCount ?? 1 });
-      layerBloom = {
-        geometry: { bits: geom.bits, hashes: geom.hashes ?? BLOOM_HASH_NAMES },
-        bytes: built.bloom,
-      };
-      log(`Built the layer's vocabulary bloom: ${built.keptWords} term(s) at the base's geometry `
-        + `(${geom.bits} bits)`);
-    } else if (chunks.length) {
-      log('The base carries no calibration, so this layer ships no vocabulary bloom');
-    }
-
     const { buildLayerSegments } = await import('pikelet-wasm/complete/layer-append.mjs');
     const assembled = buildLayerSegments({
-      layerBloom,
       plan,
       baseIdentity: head.baseIdentity,
       parentIdentity: head.identity,
@@ -376,10 +332,6 @@ export async function appendLayer(flags, options = {}) {
     log(`Wrote ${outPath}`);
     log(`  ${(written.fileBytes / 1024).toFixed(1)} KiB, depth ${plan.depth}, +${plan.records} record(s), `
       + `identity ${written.identity}`);
-    if (gated) {
-      log(`  calibrationDrift ${drift.drift.toFixed(4)}`
-        + `${drift.exceedsLimit ? ' (drift-exceeded: the chain serves unscored)' : ''}`);
-    }
     // Mounting the newest layer walks its parent locators down to the base, and
     // the head identity pins every member. (The library's openPikeletChain
     // takes a query vector, not text, so it is no copy-paste next step.)

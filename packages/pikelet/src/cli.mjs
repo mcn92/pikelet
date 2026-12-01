@@ -193,10 +193,8 @@ append writes a small layer on top of a pack: new records from --source,
 tombstones from --remove (one id per flag), and replacements from
 --supersede <oldId>=<path>, which retires oldId in favour of the record
 ingested from that source path. --parent names the chain base-first, or
-just its head, whose ancestors are found by locator. On a chain whose base
-carries a calibration, it refuses when that calibration would drift past
-its limit unless --allow-drift (the chain then serves unscored);
---max-depth caps the chain depth. compact folds a
+just its head, whose ancestors are found by locator. --max-depth caps the
+chain depth. compact folds a
 chain into one fresh base. rebase moves a layer onto a different head, replaying only what
 that layer itself did; its original parent is found by the layer's locator
 or named with --old-parent. Every chain-member flag (--parent, --head,
@@ -291,9 +289,6 @@ Options:
   --golden-queries <file>
                         Your own questions (JSON-lines), embedded as golden
                         queries when they retrieve their source
-  --calibration <file>  Embed a prebuilt retrieval-signals calibration;
-                        pikelet-wasm's query() reports its matchQuality
-                        (pikelet mcp and query do not)
   --sentence-windows <n>
                         Also index every run of n consecutive sentences of
                         each chunk (2 recommended), so a one-sentence answer
@@ -364,7 +359,7 @@ hash-checked before use. --no-cache turns it off.
 write_note appends a note (handoff, decision, dead-end, measurement, summary,
 todo, preference) as an immutable layer, and latest lists notes newest first.
 Every other pack stays read-only. A bare name lives in ~/.pikelet/journals/;
-journal init creates one (unscored, one seed record), journal list prints its
+journal init creates one (one seed record), journal list prints its
 notes, journal compact folds its layers into one base (writes do this on
 their own every 8 notes).`,
   append: `Usage:
@@ -391,7 +386,7 @@ ${LAYER_TEXT}`,
 write_note appends a note (handoff, decision, dead-end, measurement, summary,
 todo, preference) as an immutable layer, and latest lists notes newest first.
 Every other pack stays read-only. A bare name lives in ~/.pikelet/journals/;
-journal init creates one (unscored, one seed record), journal list prints its
+journal init creates one (one seed record), journal list prints its
 notes, journal compact folds its layers into one base (writes do this on
 their own every 8 notes).`,
   doctor: `Usage:
@@ -407,15 +402,10 @@ function printHelp(command) {
 }
 
 const BOOLEAN_FLAGS = new Set([
-  'force', 'verbose', 'skip-calibration',
+  'force', 'verbose',
   'help', 'h', 'version',
   // query
   'json',
-  // append (LAYERED_PROFILE.md 6.1)
-  'allow-drift',
-  // compact: accepted and ignored since compact stopped refitting
-  // calibration. Boolean, so it does not consume the next argument.
-  'no-refit',
   // mcp: skip the on-disk cache of URL packs' committed regions.
   'no-cache',
 ]);
@@ -427,16 +417,28 @@ const BOOLEAN_FLAGS = new Set([
 const VALUE_FLAGS = new Set([
   'name', 'source', 'out', 'license',
   'include', 'exclude', 'include-url', 'exclude-url', 'max-pages',
-  'calibration', 'calibration-queries', 'golden-queries', 'git', 'git-rev', 'conversations', 'sentence-windows',
+  'golden-queries', 'git', 'git-rev', 'conversations', 'sentence-windows',
   'encoder-model', 'encoder-vocab', 'encoder-weights', 'encoder-pooling',
   'encoder-query-prefix', 'encoder-passage-prefix',
   // mcp
   'pack', 'shelf', 'client', 'server-name', 'journal',
   // append / compact / rebase (LAYERED_PROFILE.md 6)
   'parent', 'parent-locator', 'layer', 'remove', 'supersede', 'on-conflict', 'on-foreign',
-  'assert-ingest', 'reader-drift-limit', 'max-depth', 'head', 'onto', 'old-parent',
+  'assert-ingest', 'max-depth', 'head', 'onto', 'old-parent',
   // journal
   'kind', 'tag', 'limit',
+]);
+
+// Flags removed in 0.17 with the fitted matchQuality model, refused with what
+// replaced them rather than as unknown. Checked before a flag is read, so a
+// removed boolean never swallows the next argument.
+const REMOVED_FLAGS = new Map([
+  ['calibration', 'packs no longer carry a matchQuality calibration'],
+  ['skip-calibration', 'compile has not fitted a calibration since 0.15, so there is nothing to skip'],
+  ['calibration-queries', 'it is now --golden-queries'],
+  ['allow-drift', 'chains are no longer drift-gated, so append needs no override'],
+  ['reader-drift-limit', 'chains are no longer drift-gated'],
+  ['no-refit', 'compact has nothing to refit'],
 ]);
 
 export function parseArgs(args) {
@@ -475,9 +477,12 @@ export function parseArgs(args) {
     const eq = arg.indexOf('=');
     const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
     const inline = eq === -1 ? undefined : arg.slice(eq + 1);
+    if (REMOVED_FLAGS.has(name)) {
+      throw new CliError(`--${name} was removed in pikelet 0.17: ${REMOVED_FLAGS.get(name)}`);
+    }
     // Boolean flags take no value. A flag missing here silently swallows the
-    // NEXT argument as its value: `--allow-drift --out x` set
-    // allow-drift="--out" and left --out unset.
+    // NEXT argument as its value: `--force --out x` would set force="--out"
+    // and leave --out unset.
     if (BOOLEAN_FLAGS.has(name)) {
       if (inline !== undefined) throw new CliError(`--${name} takes no value`);
       flags[name] = true;
@@ -526,14 +531,7 @@ export async function compileArtifact(flags, { summary = true } = {}) {
   if (flags.conversations && sourceFilters.length) {
     throw new CliError('--include, --exclude, --include-url, --exclude-url and --max-pages filter --source, not --conversations');
   }
-  // compile no longer fits a calibration; these name what it used to do.
-  if (flags['skip-calibration']) {
-    process.stderr.write('note: compile no longer fits a calibration, so --skip-calibration has no effect\n');
-  }
-  if (flags['calibration-queries'] !== undefined && flags['golden-queries'] !== undefined) {
-    throw new CliError('--calibration-queries is the old name for --golden-queries; give one');
-  }
-  const goldenQueries = flags['golden-queries'] ?? flags['calibration-queries'];
+  const goldenQueries = flags['golden-queries'];
   // A pinned encoder (PINNED_ENCODERS) brings its own weights pin, kernel
   // layout, licence and query prefix. Any other non-default encoder needs
   // its own weights: the packaged encoder-weights.bin is MiniLM-L6's blob
@@ -636,10 +634,10 @@ export async function compileArtifact(flags, { summary = true } = {}) {
       // --golden-queries: the author's own questions, embedded as golden
       // queries ahead of the generated ones (goldens.mjs). Resolved to an
       // absolute path here: compile's projectDir is a temp directory
-      // deleted at the end of this function, and loadCalibrationQueries
+      // deleted at the end of this function, and loadGoldenQueries
       // resolves a relative path against it.
       ...(goldenQueries !== undefined
-        ? { calibrationQueries: path.resolve(process.cwd(), goldenQueries) }
+        ? { goldenQueries: path.resolve(process.cwd(), goldenQueries) }
         : {}),
       inlineEncoder: {
         vocabPath: flags['encoder-vocab']
@@ -651,7 +649,6 @@ export async function compileArtifact(flags, { summary = true } = {}) {
         // The kernel layout the blob fills, and the licence the declaration
         // records; without these the declaration describes MiniLM-L6.
         ...(pinned ? { layout: pinned.layout, license: pinned.license } : {}),
-        ...(flags.calibration ? { calibrationPath: path.resolve(process.cwd(), flags.calibration) } : {}),
       },
     },
     validation: { ...DEFAULT_CONFIG.validation },
