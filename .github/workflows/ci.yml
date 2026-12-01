@@ -149,3 +149,29 @@ jobs:
           done
       - name: Report runner SIMD capability
         run: grep -o 'avx512[a-z]*\|avx2\|sse2' /proc/cpuinfo | sort -u | tr '\n' ' '; echo
+
+  install-from-tarballs:
+    # Packs both packages as publish does and installs the tarballs into an
+    # empty project outside the workspace, then loads every pikelet-wasm
+    # export and runs compile, query and the MCP server from that install.
+    # Every other job runs the workspace; this one runs what npm users get.
+    name: Install from packed tarballs (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      # The tarball leaves out the 24 MiB MiniLM blob; the installed CLI
+      # fetches it by pinned digest on its first compile, as a user's does.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pikelet/models
+          key: pikelet-models-minilm-inline-3b14685a
+      - run: npm ci --ignore-scripts
+      - run: npm run test:tarball
