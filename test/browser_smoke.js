@@ -107,9 +107,7 @@ function stopProcess(proc) {
   });
 }
 
-async function runBrowserTest(browserType, url) {
-  const browser = await browserType.launch({ headless: true });
-
+async function runBrowserTest(browser, url) {
   try {
     const page = await browser.newPage();
     await page.goto(url, { waitUntil: 'networkidle' });
@@ -151,6 +149,13 @@ async function runBrowserTest(browserType, url) {
   }
 }
 
+function isMissingBrowser(error) {
+  return error.message.includes('missing dependencies')
+    || error.message.includes('Missing libraries')
+    || error.message.includes("Executable doesn't exist")
+    || error.message.includes('Please run the following command to download new browsers');
+}
+
 const BROWSERS = [
   { name: 'chromium', type: chromium },
   { name: 'firefox',  type: firefox },
@@ -170,26 +175,37 @@ async function main() {
     let passed = 0;
 
     for (const { name, type } of BROWSERS) {
+      // Only a browser that cannot launch may be skipped, and only outside
+      // CI: under CI every engine is required, so a runner that loses one
+      // fails instead of passing on the engines that remain.
+      let browser;
       try {
-        await runBrowserTest(type, URL);
+        browser = await type.launch({ headless: true });
+      } catch (error) {
+        const reason = error.message.split('\n')[0];
+        if (!process.env.CI && isMissingBrowser(error)) {
+          console.log(`  ${name}: skipped (${reason})`);
+          skipped.push(name);
+        } else {
+          console.error(`  ${name}: FAILED — cannot launch (${reason})`);
+          failures.push(name);
+        }
+        continue;
+      }
+      try {
+        await runBrowserTest(browser, URL);
         console.log(`  ${name}: passed`);
         passed++;
       } catch (error) {
-        if (error.message.includes('missing dependencies')
-            || error.message.includes('Missing libraries')
-            || error.message.includes("Executable doesn't exist")
-            || error.message.includes('Please run the following command to download new browsers')) {
-          console.log(`  ${name}: skipped (${error.message.split('\n')[0]})`);
-          skipped.push(name);
-        } else {
-          console.error(`  ${name}: FAILED — ${error.message}`);
-          failures.push(name);
-        }
+        console.error(`  ${name}: FAILED — ${error.message}`);
+        failures.push(name);
       }
     }
 
-    if (passed === 0) {
-      console.log(`Browser smoke test skipped: no browser engines available (${skipped.join(', ')})`);
+    if (failures.length === 0 && passed === 0) {
+      // Local only (CI turns a missing engine into a failure above). Nothing
+      // ran, so say so rather than report a pass.
+      console.log(`Browser smoke test NOT RUN: no browser engine could launch (${skipped.join(', ')})`);
       return;
     }
 
