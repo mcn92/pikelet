@@ -10,8 +10,9 @@
  * distance computation, but we don't know those until we scan the query. Asymmetric
  * avoids this chicken-and-egg problem and preserves query precision for better recall.
  *
- * Memory: ~(dims + 8) bytes/vector vs dims*4 bytes/vector for FloatHNSW.
- * At 1024D/100K: ~104 MB vs ~404 MB (3.9x savings).
+ * Rows live in one record each (16-byte header + dims bytes, see ROW_HEADER),
+ * so a query distance reads one contiguous block. Vector storage is ~(dims+20)
+ * bytes/vector vs dims*4 for FloatHNSW; at 1024D/100K, ~104 MB vs ~404 MB.
  */
 
 #include <vector>
@@ -194,12 +195,11 @@ public:
         , cached_insert_(nullptr)
     {
         validate_config(dims, config);
-        qdata_.reserve(max_elements_ * dims_);
-        scales_.reserve(max_elements_);
-        offsets_.reserve(max_elements_);
-        sum_q_.reserve(max_elements_);
+        row_stride_ = ROW_HEADER + ((dims_ + 15) / 16) * 16;
+        rows_.reserve(max_elements_ * row_stride_);
         sum_q2_.reserve(max_elements_);
         base_edges_.resize(max_elements_ * M0_);
+        base_ids_.assign(max_elements_ * (M0_ + 1), 0);
         base_sizes_.assign(max_elements_, 0);
         upper_.reserve(max_elements_);
         levels_.reserve(max_elements_);
@@ -241,27 +241,23 @@ public:
             float scale = range / 255.0f;
             float inv_scale = 255.0f / range;
 
-            scales_.push_back(scale);
-            offsets_.push_back(vmin);
-
-            size_t off = qdata_.size();
-            qdata_.resize(off + dims_);
+            rows_.resize(rows_.size() + row_stride_, 0);
+            uint8_t* bytes = mutable_row_bytes(id);
             for (size_t d = 0; d < dims_; d++) {
                 float q = (src[d] - vmin) * inv_scale + 0.5f;
                 if (q < 0.0f) q = 0.0f;
                 if (q > 255.0f) q = 255.0f;
-                qdata_[off + d] = static_cast<uint8_t>(q);
+                bytes[d] = static_cast<uint8_t>(q);
             }
 
             uint32_t sq = 0;
             uint32_t sq2 = 0;
-            size_t qoff = qdata_.size() - dims_;
             for (size_t d = 0; d < dims_; d++) {
-                uint32_t v = qdata_[qoff + d];
+                uint32_t v = bytes[d];
                 sq += v;
                 sq2 += v * v;
             }
-            sum_q_.push_back(sq);
+            write_row_header(id, scale, vmin, sq, sq2);
             sum_q2_.push_back(sq2);
         });
 
@@ -270,6 +266,7 @@ public:
         int level = random_level();
         levels_.push_back(level);
         base_sizes_[id] = 0;
+        sync_base_ids(id);
         upper_.push_back(std::vector<UpperLevel>(level > 0 ? static_cast<size_t>(level) : 0));
 
         if (entry_point_ == UINT32_MAX) {
@@ -326,6 +323,10 @@ public:
             });
             if (!candidates.empty()) curr = candidates[0].second;
         }
+        // Level 0 changed only for the new node and the neighbours it was
+        // appended to (append_edge_with_prune touches nothing else).
+        sync_base_ids(id);
+        for_each_edge(id, 0, [&](const Edge& edge) { sync_base_ids(edge.neighbor); });
 
         cached_insert_ = nullptr;
 
@@ -357,6 +358,7 @@ public:
             cached_query_ = query;
         }
 
+        prepare_query_terms();
         uint32_t curr = entry_point_;
         float curr_dist = distance_to_query(curr);
 
@@ -375,13 +377,14 @@ public:
             }
         }
 
-        auto candidates = search_layer_query(curr, std::max(ef_search, k), 0);
+        auto candidates = search_base_query(curr, std::max(ef_search, k));
         std::vector<std::pair<uint32_t, float>> results;
         for (size_t i = 0; i < std::min(k, candidates.size()); ++i) {
             if (!deleted_[candidates[i].second]) {
                 results.emplace_back(candidates[i].second, candidates[i].first);
             }
         }
+        rescore_results(results);
         return results;
     }
 
@@ -401,6 +404,7 @@ public:
             cached_query_ = query;
         }
 
+        prepare_query_terms();
         uint32_t curr = entry_point_;
         float curr_dist = distance_to_query(curr);
 
@@ -496,6 +500,7 @@ public:
         }
         std::reverse(out.begin(), out.end());
         if (out.size() > k) out.resize(k);
+        rescore_results(out);
         return out;
     }
 
@@ -573,6 +578,8 @@ public:
 
             // Only now discard the old graph — the replacement is known good.
             std::vector<Edge>().swap(base_edges_);
+            std::vector<uint32_t>().swap(base_ids_);
+            std::vector<uint8_t>().swap(rows_);
             std::vector<uint16_t>().swap(base_sizes_);
             decltype(upper_)().swap(upper_);
             std::vector<int>().swap(levels_);
@@ -590,10 +597,8 @@ public:
             if (!deleted_[old_id]) {
                 id_map[old_id] = new_id;
                 if (new_id != old_id) {
-                    std::memcpy(&qdata_[new_id * dims_], &qdata_[old_id * dims_], dims_);
-                    scales_[new_id] = scales_[old_id];
-                    offsets_[new_id] = offsets_[old_id];
-                    sum_q_[new_id] = sum_q_[old_id];
+                    std::memcpy(rows_.data() + static_cast<size_t>(new_id) * row_stride_,
+                                rows_.data() + static_cast<size_t>(old_id) * row_stride_, row_stride_);
                     sum_q2_[new_id] = sum_q2_[old_id];
                     base_sizes_[new_id] = base_sizes_[old_id];
                     if (base_sizes_[old_id] != 0) {
@@ -722,16 +727,14 @@ public:
         }
         if (entry_point_ == UINT32_MAX && new_id > 0) entry_point_ = 0;
 
-        qdata_.resize(new_id * dims_);
-        scales_.resize(new_id);
-        offsets_.resize(new_id);
-        sum_q_.resize(new_id);
+        rows_.resize(static_cast<size_t>(new_id) * row_stride_);
         sum_q2_.resize(new_id);
         upper_.resize(new_id);
         levels_.resize(new_id);
         deleted_.assign(new_id, 0);
         count_ = new_id;
         num_deleted_ = 0;
+        rebuild_base_ids();
     }
 
     // Refuses while ghosts are resident rather than silently serializing
@@ -780,10 +783,13 @@ public:
         push_u32(static_cast<uint32_t>(metric_));
         push_u32(static_cast<uint32_t>(ef_construction_));
 
-        for (size_t i = 0; i < count_; ++i) push_f32(scales_[i]);
-        for (size_t i = 0; i < count_; ++i) push_f32(offsets_[i]);
+        for (size_t i = 0; i < count_; ++i) push_f32(row_scale(static_cast<uint32_t>(i)));
+        for (size_t i = 0; i < count_; ++i) push_f32(row_offset(static_cast<uint32_t>(i)));
 
-        buffer.insert(buffer.end(), qdata_.begin(), qdata_.begin() + count_ * dims_);
+        for (size_t i = 0; i < count_; ++i) {
+            const uint8_t* bytes = row_bytes(static_cast<uint32_t>(i));
+            buffer.insert(buffer.end(), bytes, bytes + dims_);
+        }
 
         for (size_t i = 0; i < count_; ++i) {
             push_u32(static_cast<uint32_t>(levels_[i]));
@@ -811,10 +817,7 @@ public:
             count_ = 0;
             entry_point_ = UINT32_MAX;
             max_level_ = 0;
-            qdata_.clear();
-            scales_.clear();
-            offsets_.clear();
-            sum_q_.clear();
+            rows_.clear();
             sum_q2_.clear();
             std::fill(base_sizes_.begin(), base_sizes_.end(), 0);
             upper_.clear();
@@ -904,35 +907,40 @@ public:
         // count_ <= max_elements_, so count_*sizeof(float)*2 cannot overflow a
         // 32-bit size_t; use subtraction so a near-SIZE_MAX offset can't wrap.
         if (offset > data_size || data_size - offset < count_ * sizeof(float) * 2) return fail();
-        scales_.resize(count_);
-        offsets_.resize(count_);
+        // Read into locals: the row records are assembled once the bytes
+        // and their sums are known, below.
+        std::vector<float> scales(count_);
+        std::vector<float> offsets(count_);
         for (size_t i = 0; i < count_; ++i) {
-            if (!safe_read_f32(scales_[i])) return fail();
+            if (!safe_read_f32(scales[i])) return fail();
             uint32_t bits;
-            memcpy(&bits, &scales_[i], 4);
+            memcpy(&bits, &scales[i], 4);
             if (((bits >> 23) & 0xFF) == 0xFF) return fail();
             // A zero/negative scale collapses a vector to a constant and poisons
             // every distance to it; insert() never produces one (it guards
             // range < 1e-30f), so reject it from snapshots too.
-            if (scales_[i] <= 0.0f || scales_[i] > 1e20f) return fail();
+            if (scales[i] <= 0.0f || scales[i] > 1e20f) return fail();
         }
         for (size_t i = 0; i < count_; ++i) {
-            if (!safe_read_f32(offsets_[i])) return fail();
+            if (!safe_read_f32(offsets[i])) return fail();
             uint32_t bits;
-            memcpy(&bits, &offsets_[i], 4);
+            memcpy(&bits, &offsets[i], 4);
             if (((bits >> 23) & 0xFF) == 0xFF) return fail();
-            if (offsets_[i] > 1e20f || offsets_[i] < -1e20f) return fail();
+            if (offsets[i] > 1e20f || offsets[i] < -1e20f) return fail();
         }
 
         // count_ <= max_elements_ and dims_ is trusted, so count_*dims_ stays
         // within 32-bit size_t; use subtraction to avoid offset+len wraparound.
         size_t qdata_bytes = count_ * dims_;
         if (offset > data_size || data_size - offset < qdata_bytes) return fail();
-        qdata_.resize(qdata_bytes);
-        memcpy(qdata_.data(), data + offset, qdata_bytes);
+        rows_.assign(count_ * row_stride_, 0);
+        for (size_t i = 0; i < count_; ++i) {
+            memcpy(mutable_row_bytes(static_cast<uint32_t>(i)), data + offset + i * dims_, dims_);
+        }
         offset += qdata_bytes;
 
         base_edges_.assign(max_elements_ * M0_, Edge{0, 0.0f});
+        base_ids_.assign(max_elements_ * (M0_ + 1), 0);
         base_sizes_.assign(max_elements_, 0);
         upper_.clear();
         upper_.resize(count_);
@@ -1020,10 +1028,9 @@ public:
         // before the first is_visited() check, which bumps this generation to 1.
         visited_curr_ = 0;
 
-        sum_q_.resize(count_);
         sum_q2_.resize(count_);
         for (size_t i = 0; i < count_; ++i) {
-            const uint8_t* row = &qdata_[i * dims_];
+            const uint8_t* row = row_bytes(static_cast<uint32_t>(i));
             uint32_t sq = 0;
             uint32_t sq2 = 0;
             for (size_t d = 0; d < dims_; d++) {
@@ -1031,9 +1038,10 @@ public:
                 sq += v;
                 sq2 += v * v;
             }
-            sum_q_[i] = sq;
+            write_row_header(static_cast<uint32_t>(i), scales[i], offsets[i], sq, sq2);
             sum_q2_[i] = sq2;
         }
+        rebuild_base_ids();
 
         if (recompute_edge_distances) {
             for (uint32_t i = 0; i < count_; ++i) {
@@ -1057,9 +1065,10 @@ public:
     size_t dims() const { return dims_; }
 
     size_t memory_bytes() const {
-        size_t total = count_ * dims_;
-        total += count_ * sizeof(float) * 2;
+        size_t total = count_ * row_stride_;
+        total += count_ * sizeof(uint32_t);
         total += base_edges_.size() * sizeof(Edge);
+        total += base_ids_.size() * sizeof(uint32_t);
         total += base_sizes_.size() * sizeof(uint16_t);
         for (const auto& node_levels : upper_) {
             for (const auto& level : node_levels) {
@@ -1239,19 +1248,138 @@ private:
         slot[worst] = edge;
     }
 
+
+    // ---- Row records -------------------------------------------------------
+    // One record per row in rows_, row_stride_ bytes apart:
+    //   [0]  scale   f32
+    //   [4]  offset  f32
+    //   [8]  sum_q   u32   sum of the row's bytes
+    //   [12] norm2   f32   squared norm of the dequantized row,
+    //                      D*o^2 + 2*o*s*sum_q + s^2*sum_q2
+    //   [16] bytes   dims_ bytes, zero-padded to a multiple of 16
+    // Keeping a row's constants next to its bytes means one distance touches
+    // one contiguous block instead of a separate array per field.
+    static constexpr size_t ROW_HEADER = 16;
+
+    const uint8_t* row_record(uint32_t id) const { return rows_.data() + static_cast<size_t>(id) * row_stride_; }
+    const uint8_t* row_bytes(uint32_t id) const { return row_record(id) + ROW_HEADER; }
+    uint8_t* mutable_row_bytes(uint32_t id) { return rows_.data() + static_cast<size_t>(id) * row_stride_ + ROW_HEADER; }
+    float row_scale(uint32_t id) const { float v; memcpy(&v, row_record(id), 4); return v; }
+    float row_offset(uint32_t id) const { float v; memcpy(&v, row_record(id) + 4, 4); return v; }
+    uint32_t row_sum_q(uint32_t id) const { uint32_t v; memcpy(&v, row_record(id) + 8, 4); return v; }
+    float row_norm2(uint32_t id) const { float v; memcpy(&v, row_record(id) + 12, 4); return v; }
+
+    void write_row_header(uint32_t id, float scale, float offset, uint32_t sum_q, uint32_t sum_q2) {
+        uint8_t* rec = rows_.data() + static_cast<size_t>(id) * row_stride_;
+        float norm2 = static_cast<float>(static_cast<double>(dims_) * offset * offset
+            + 2.0 * offset * scale * static_cast<double>(sum_q)
+            + static_cast<double>(scale) * scale * static_cast<double>(sum_q2));
+        memcpy(rec, &scale, 4);
+        memcpy(rec + 4, &offset, 4);
+        memcpy(rec + 8, &sum_q, 4);
+        memcpy(rec + 12, &norm2, 4);
+    }
+
+    // ---- Compact base-layer ids ------------------------------------------
+    // base_ids_ mirrors the base layer as [count, id...] with stride M0_+1:
+    // the query loop reads 4-byte ids instead of 8-byte Edges (whose dist is
+    // only used by graph maintenance). Synced wherever level 0 changes.
+    void sync_base_ids(uint32_t node) {
+        uint32_t* out = base_ids_.data() + static_cast<size_t>(node) * (M0_ + 1);
+        const Edge* edges = base_slot(node);
+        uint16_t sz = base_sizes_[node];
+        out[0] = sz;
+        for (uint16_t i = 0; i < sz; ++i) out[1 + i] = edges[i].neighbor;
+    }
+
+    void rebuild_base_ids() {
+        for (uint32_t i = 0; i < count_; ++i) sync_base_ids(i);
+    }
+
+    // ---- Query-side distances --------------------------------------------
+    // Per query: sum(q) and ||q||^2. Per row: the record header. The only
+    // per-dimension work left is q . bytes.
+    void prepare_query_terms() {
+        double sum = 0.0, norm2 = 0.0;
+        for (size_t d = 0; d < dims_; d++) {
+            sum += cached_query_[d];
+            norm2 += static_cast<double>(cached_query_[d]) * cached_query_[d];
+        }
+        q_sum_ = static_cast<float>(sum);
+        q_norm2_ = norm2;
+    }
+
+    float query_dot_bytes(const uint8_t* bytes) const {
+        const float* query = cached_query_;
+        float raw = 0.0f;
+        size_t d = 0;
+#ifdef UINT8_HNSW_WASM_SIMD
+        v128_t acc0 = wasm_f32x4_splat(0.0f);
+        v128_t acc1 = acc0, acc2 = acc0, acc3 = acc0;
+        for (; d + 16 <= dims_; d += 16) {
+            v128_t v = wasm_v128_load(bytes + d);
+            v128_t lo = wasm_u16x8_extend_low_u8x16(v);
+            v128_t hi = wasm_u16x8_extend_high_u8x16(v);
+            acc0 = WFMA(acc0, wasm_v128_load(query + d),      wasm_f32x4_convert_i32x4(wasm_u32x4_extend_low_u16x8(lo)));
+            acc1 = WFMA(acc1, wasm_v128_load(query + d + 4),  wasm_f32x4_convert_i32x4(wasm_u32x4_extend_high_u16x8(lo)));
+            acc2 = WFMA(acc2, wasm_v128_load(query + d + 8),  wasm_f32x4_convert_i32x4(wasm_u32x4_extend_low_u16x8(hi)));
+            acc3 = WFMA(acc3, wasm_v128_load(query + d + 12), wasm_f32x4_convert_i32x4(wasm_u32x4_extend_high_u16x8(hi)));
+        }
+        v128_t acc = wasm_f32x4_add(wasm_f32x4_add(acc0, acc1), wasm_f32x4_add(acc2, acc3));
+        raw = wasm_f32x4_extract_lane(acc, 0) + wasm_f32x4_extract_lane(acc, 1) +
+              wasm_f32x4_extract_lane(acc, 2) + wasm_f32x4_extract_lane(acc, 3);
+#endif
+        for (; d < dims_; d++) raw += query[d] * static_cast<float>(bytes[d]);
+        return raw;
+    }
+
+    // ||q - (o + s*x)||^2 = ||q||^2 - 2*o*sum(q) + norm2(row) - 2*s*(q . x).
+    // Combined in double: the terms are large and nearly cancel for close rows.
+    float query_l2(uint32_t id) const {
+        const uint8_t* rec = row_record(id);
+        float s, o, norm2;
+        memcpy(&s, rec, 4);
+        memcpy(&o, rec + 4, 4);
+        memcpy(&norm2, rec + 12, 4);
+        float dot = query_dot_bytes(rec + ROW_HEADER);
+        return static_cast<float>(q_norm2_ + static_cast<double>(norm2)
+            - 2.0 * o * static_cast<double>(q_sum_) - 2.0 * s * static_cast<double>(dot));
+    }
+
+    // Same factored form as asymmetric_cosine(), with sum(q) hoisted out.
+    float query_cosine(uint32_t id) const {
+        const uint8_t* rec = row_record(id);
+        float s, o;
+        memcpy(&s, rec, 4);
+        memcpy(&o, rec + 4, 4);
+        float dot = o * q_sum_ + s * query_dot_bytes(rec + ROW_HEADER);
+        if (dot > 1.0f) dot = 1.0f;
+        else if (dot < -1.0f) dot = -1.0f;
+        return 1.0f - dot;
+    }
+
+    // Final results carry the exact per-dimension distance, ordered by
+    // (distance, id) as the heap-based search always returned them.
+    void rescore_results(std::vector<std::pair<uint32_t, float>>& results) const {
+        for (auto& r : results) r.second = exact_distance_to_query(r.first);
+        std::sort(results.begin(), results.end(), [](const auto& a, const auto& b) {
+            return a.second < b.second || (a.second == b.second && a.first < b.first);
+        });
+    }
+
     void dequantize(uint32_t id, float* dst) const {
-        const uint8_t* data = &qdata_[id * dims_];
-        float s = scales_[id];
-        float o = offsets_[id];
+        const uint8_t* data = row_bytes(id);
+        float s = row_scale(id);
+        float o = row_offset(id);
         for (size_t d = 0; d < dims_; d++) {
             dst[d] = o + s * static_cast<float>(data[d]);
         }
     }
 
     float asymmetric_cosine(const float* query, uint32_t db_id) const {
-        const uint8_t* data = &qdata_[db_id * dims_];
-        float s = scales_[db_id];
-        float o = offsets_[db_id];
+        const uint8_t* data = row_bytes(db_id);
+        float s = row_scale(db_id);
+        float o = row_offset(db_id);
         // Factored form: y*x = offset*sum(y) + scale*(y*q), applied once at
         // the end, instead of dequantizing (offset + scale*byte) per lane.
         float raw = 0.0f;
@@ -1446,9 +1574,9 @@ private:
     }
 
     float asymmetric_l2(const float* query, uint32_t db_id) const {
-        const uint8_t* data = &qdata_[db_id * dims_];
-        float s = scales_[db_id];
-        float o = offsets_[db_id];
+        const uint8_t* data = row_bytes(db_id);
+        float s = row_scale(db_id);
+        float o = row_offset(db_id);
         float sum = 0.0f;
         size_t d = 0;
 
@@ -1612,8 +1740,8 @@ private:
     }
 
     uint32_t uint8_dot(uint32_t a, uint32_t b) const {
-        const uint8_t* da = &qdata_[a * dims_];
-        const uint8_t* db = &qdata_[b * dims_];
+        const uint8_t* da = row_bytes(a);
+        const uint8_t* db = row_bytes(b);
         uint32_t sum = 0;
         size_t d = 0;
 
@@ -1690,28 +1818,28 @@ private:
     }
 
     float symmetric_l2_u8(uint32_t a, uint32_t b) const {
-        float sa = scales_[a], oa = offsets_[a];
-        float sb = scales_[b], ob = offsets_[b];
+        float sa = row_scale(a), oa = row_offset(a);
+        float sb = row_scale(b), ob = row_offset(b);
         float D = static_cast<float>(dims_);
         float diff_o = oa - ob;
         float dot_ab = static_cast<float>(uint8_dot(a, b));
 
         return D * diff_o * diff_o
-             + 2.0f * diff_o * (sa * static_cast<float>(sum_q_[a]) - sb * static_cast<float>(sum_q_[b]))
+             + 2.0f * diff_o * (sa * static_cast<float>(row_sum_q(a)) - sb * static_cast<float>(row_sum_q(b)))
              + sa * sa * static_cast<float>(sum_q2_[a])
              + sb * sb * static_cast<float>(sum_q2_[b])
              - 2.0f * sa * sb * dot_ab;
     }
 
     float symmetric_cosine_u8(uint32_t a, uint32_t b) const {
-        float sa = scales_[a], oa = offsets_[a];
-        float sb = scales_[b], ob = offsets_[b];
+        float sa = row_scale(a), oa = row_offset(a);
+        float sb = row_scale(b), ob = row_offset(b);
         float D = static_cast<float>(dims_);
         float dot_ab = static_cast<float>(uint8_dot(a, b));
 
         float dot = D * oa * ob
-                  + oa * sb * static_cast<float>(sum_q_[b])
-                  + ob * sa * static_cast<float>(sum_q_[a])
+                  + oa * sb * static_cast<float>(row_sum_q(b))
+                  + ob * sa * static_cast<float>(row_sum_q(a))
                   + sa * sb * dot_ab;
         if (dot > 1.0f) dot = 1.0f;
         else if (dot < -1.0f) dot = -1.0f;
@@ -1724,7 +1852,16 @@ private:
             : symmetric_l2_u8(a, b);
     }
 
+    // Traversal distance: the closed forms below, which reuse the per-query
+    // terms and read one row record. Results handed back to the caller are
+    // re-scored with exact_distance_to_query() (rescore_results()).
     float distance_to_query(uint32_t id) const {
+        return (metric_ == DistanceMetric::Cosine)
+            ? query_cosine(id)
+            : query_l2(id);
+    }
+
+    float exact_distance_to_query(uint32_t id) const {
         return (metric_ == DistanceMetric::Cosine)
             ? asymmetric_cosine(cached_query_, id)
             : asymmetric_l2(cached_query_, id);
@@ -1801,12 +1938,69 @@ private:
         );
     }
 
-    std::vector<std::pair<float, uint32_t>> search_layer_query(uint32_t entry, size_t ef, int level) {
-        return search_layer_impl(
-            [this](uint32_t id) { return distance_to_query(id); },
-            entry, ef, level, true
-        );
+    // Base-layer query search. Same visiting order and result rules as
+    // search_layer_impl(..., skip_deleted=true), restructured for memory:
+    // each expanded node's unvisited neighbours are gathered first, their
+    // records touched in a tight loop with no data-dependent branches, and
+    // only then scored. The touches start every neighbour's cache misses at
+    // once (WebAssembly has no prefetch instruction), so their latencies
+    // overlap instead of being paid one after another.
+    std::vector<std::pair<float, uint32_t>> search_base_query(uint32_t entry, size_t ef) {
+        std::priority_queue<std::pair<float, uint32_t>, std::vector<std::pair<float, uint32_t>>, std::greater<>> candidates;
+        std::priority_queue<std::pair<float, uint32_t>> results;
+
+        prepare_visited();
+        float d = distance_to_query(entry);
+        candidates.emplace(d, entry);
+        if (!deleted_[entry]) results.emplace(d, entry);
+        mark_visited(entry);
+
+        uint32_t pending[2 * MAX_M];
+        const size_t ids_stride = M0_ + 1;
+        const size_t last_byte = row_stride_ - 1;
+
+        while (!candidates.empty()) {
+            auto [curr_dist, curr] = candidates.top();
+            candidates.pop();
+            if (results.size() >= ef && curr_dist > results.top().first) break;
+
+            const uint32_t* ids = base_ids_.data() + static_cast<size_t>(curr) * ids_stride;
+            uint32_t n = ids[0];
+            uint32_t m = 0;
+            for (uint32_t j = 0; j < n; ++j) {
+                uint32_t neighbor = ids[1 + j];
+                if (is_visited(neighbor)) continue;
+                mark_visited(neighbor);
+                pending[m++] = neighbor;
+            }
+
+            uint32_t touched = 0;
+            for (uint32_t j = 0; j < m; ++j) {
+                const uint8_t* rec = row_record(pending[j]);
+                for (size_t b = 0; b < last_byte; b += 64) touched += rec[b];
+                touched += rec[last_byte];
+            }
+            touch_sink_ += touched;  // keeps the loads from being optimised away
+
+            for (uint32_t j = 0; j < m; ++j) {
+                uint32_t neighbor = pending[j];
+                float nd = distance_to_query(neighbor);
+                if (results.size() < ef || nd < results.top().first) {
+                    candidates.emplace(nd, neighbor);
+                    if (!deleted_[neighbor]) {
+                        results.emplace(nd, neighbor);
+                        if (results.size() > ef) results.pop();
+                    }
+                }
+            }
+        }
+
+        std::vector<std::pair<float, uint32_t>> res;
+        while (!results.empty()) { res.push_back(results.top()); results.pop(); }
+        std::reverse(res.begin(), res.end());
+        return res;
     }
+
 
     void select_neighbors_heuristic(uint32_t node, std::vector<std::pair<float, uint32_t>>& candidates, size_t M, int level) {
         std::vector<Edge> result;
@@ -1910,11 +2104,12 @@ private:
     std::mt19937 rng_;
     bool use_heuristic_;
 
-    std::vector<uint8_t> qdata_;
-    std::vector<float> scales_;
-    std::vector<float> offsets_;
-    std::vector<uint32_t> sum_q_;
-    std::vector<uint32_t> sum_q2_;
+    size_t row_stride_ = 0;
+    std::vector<uint8_t> rows_;        // row records, see ROW_HEADER
+    std::vector<uint32_t> sum_q2_;     // sum of squared bytes, graph build only
+    float q_sum_ = 0.0f;               // per-query terms, prepare_query_terms()
+    double q_norm2_ = 0.0;
+    mutable uint32_t touch_sink_ = 0;
 
     const float* cached_query_;
     const float* cached_insert_;
@@ -1922,6 +2117,7 @@ private:
     std::vector<float> norm_query_;
     mutable std::vector<float> scratch_norm_;
     std::vector<Edge> base_edges_;
+    std::vector<uint32_t> base_ids_;   // [count, id...] per node, stride M0_+1
     std::vector<uint16_t> base_sizes_;
     std::vector<std::vector<UpperLevel>> upper_;
     std::vector<int> levels_;

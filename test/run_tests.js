@@ -435,7 +435,7 @@ async function testCreation() {
         try { await Pikelet.create(big); } catch (e) { err = e; }
         assert(err && err.code === 'WASM_ALLOCATION_FAILED'
             && err.details && err.details.estimatedBytes > err.details.budgetBytes
-            && err.details.estimatedBytes === big.maxElements * (big.dim + 16 * big.M + 39)
+            && err.details.estimatedBytes === big.maxElements * (16 * Math.ceil(big.dim / 16) + 24 * big.M + 47)
             && err.details.quantized === true,
             'create() rejects an over-budget config using the quantized formula');
 
