@@ -24,6 +24,28 @@
  * All libraries use the same M and ef_construction, and every config is swept
  * across the configured ef_search range.
  *
+ * Measurement protocol (pareto-v2):
+ *   - Queries: the first 10,000 unique query vectors the dataset provides (all
+ *     of them when it provides fewer); --queries lowers it for smoke runs.
+ *   - Ground truth: exact top-k with distances, computed on worker threads,
+ *     cached by a digest of the base and query bytes, and checked against the
+ *     dataset's own neighbour matrix when it ships one.
+ *   - Recall: one pass per ef. Every result list is validated (at most k ids,
+ *     no duplicates, ids within the base set) and scored tie-aware: a row
+ *     within the k-th true distance counts, as in ann-benchmarks. id_recall,
+ *     plain id overlap, is reported beside it. The first ef of each config is
+ *     re-run on a sample to check that search is deterministic.
+ *   - Throughput: separate repetitions of whole passes with no per-query
+ *     timer, each at least --min-seconds (5); --min-reps (3) to --max-reps
+ *     (10), stopping once the QPS coefficient of variation is under
+ *     --target-cv (0.02). Nothing else runs while throughput is measured.
+ *   - Graphs are saved under --cache-dir and reused while every input they
+ *     depend on is unchanged (--rebuild-graphs, --no-graph-cache); each
+ *     measured point is checkpointed, and --resume skips points measured under
+ *     identical inputs on the same machine.
+ *   - USearch int8 on an L2 dataset with varying norms is labelled: its
+ *     float-to-i8 cast normalizes vectors, so it ranks by angle.
+ *
  * Usage:
  *   node benchmarks/engine/pareto_frontier.js --dataset dbpedia
  *   node benchmarks/engine/pareto_frontier.js --dataset sift
@@ -39,14 +61,20 @@
  *   node benchmarks/engine/pareto_frontier.js --dataset nytimes --zero-vector-policy fail
  *   node benchmarks/engine/pareto_frontier.js --dataset nytimes --library pikelet
  *   node benchmarks/engine/pareto_frontier.js --dataset nytimes --configs pikelet-wasm-u8,pikelet-wasm-fp32
+ *   node benchmarks/engine/pareto_frontier.js --dataset nytimes --resume
  */
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const Pikelet = require('pikelet-wasm');
 const { parseBenchmarkArgs, resolveSingleValue, resolveSweepValues } = require('./bench_args');
+const {
+  validateResult, scoreQuery, uniqueQueries, digestVectors, exactDistance, squaredNorm, tieThreshold,
+} = require('./lib/bench_eval');
+const groundTruthLib = require('./lib/ground_truth');
 
 // --- Optional libraries (each is independently optional; missing => skipped) ---
 let native;
@@ -184,7 +212,11 @@ const DATA_DIR = path.resolve(getStrArg('data-dir', DS.dir));
 const COUNT_LIMIT = hasArg('count') ? getIntArg('count', null) : DS.defaultCount;
 const N_BASE = COUNT_LIMIT || Number.MAX_SAFE_INTEGER;
 const READ_LIMIT = COUNT_LIMIT || undefined;
-const N_QUERIES = getIntArg('queries', 1_000);
+// Recall is measured over STANDARD_QUERIES unique queries when the dataset
+// provides that many (every ann-benchmarks set ships 10,000), else over all
+// it provides. --queries lowers it for smoke runs; the output records it.
+const STANDARD_QUERIES = 10_000;
+const N_QUERIES = hasArg('queries') ? getIntArg('queries', STANDARD_QUERIES) : STANDARD_QUERIES;
 const K = 10;
 const METRIC = DS.metric;
 
@@ -195,8 +227,32 @@ const EF_CONSTRUCTION = resolveSingleValue(parsedArgs.efConstruction, 75);
 // surrounding range needed to trace a QPS-recall frontier.
 const EF_SEARCH_VALUES = resolveSweepValues(parsedArgs, [10, 20, 40, 60, 80, 100, 150, 200, 300, 500, 800]);
 
-const REPETITIONS = 3;
+// Measurement protocol (recorded in every output and in checkpoint keys).
+//   recall      one validated pass over every query per ef; search is
+//               deterministic, which the first ef of each config checks
+//   throughput  separate repetitions, each running whole passes over the
+//               queries with no per-query timer until at least
+//               THROUGHPUT_MIN_SECONDS have elapsed; repetitions continue from
+//               MIN_REPS until the QPS coefficient of variation is under
+//               TARGET_CV, or MAX_REPS
+const PROTOCOL_VERSION = 'pareto-v2';
 const WARMUP_QUERIES = 200;
+const THROUGHPUT_MIN_SECONDS = Number(getStrArg('min-seconds', '5'));
+const MIN_REPS = getIntArg('min-reps', 3);
+const MAX_REPS = getIntArg('max-reps', 10);
+const TARGET_CV = Number(getStrArg('target-cv', '0.02'));
+const DETERMINISM_SAMPLE = 1000;
+const GRAPH_CACHE = !getBoolArg('no-graph-cache');
+const REBUILD_GRAPHS = getBoolArg('rebuild-graphs');
+const RESUME = getBoolArg('resume');
+const GT_THREADS = getIntArg('gt-threads', os.cpus().length);
+// Fraction of queries whose dataset-provided neighbours may disagree with the
+// computed ground truth before the run stops (see verifyAgainstProvided).
+const GT_MISMATCH_TOLERANCE = Number(getStrArg('gt-mismatch-tolerance', '0.001'));
+if (!(THROUGHPUT_MIN_SECONDS > 0) || !(MIN_REPS >= 1) || !(MAX_REPS >= MIN_REPS) || !(TARGET_CV > 0)) {
+  console.error('Invalid throughput protocol: need --min-seconds > 0, 1 <= --min-reps <= --max-reps, --target-cv > 0.');
+  process.exit(1);
+}
 const WRITE_PLOT = !getBoolArg('no-plot');
 const DEFAULT_ZERO_VECTOR_POLICY = METRIC === 'cosine' ? 'sentinel' : 'drop';
 const ZERO_VECTOR_POLICY = getStrArg('zero-vector-policy', DEFAULT_ZERO_VECTOR_POLICY).toLowerCase();
@@ -471,66 +527,8 @@ print(json.dumps(info))
   }
 }
 
-// --- Ground truth (metric-aware brute force, cached) ---
-const CACHE_DIR = path.join(RESULTS_DIR, 'cache');
-if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
-const GT_COUNT_LABEL = COUNT_LIMIT ? String(COUNT_LIMIT) : 'all';
-// Built-in datasets have a fixed source, so their name identifies the data.
-// A custom dataset does not: two different --base-file/--hdf5-file sources
-// with the same shape would share one cache entry and silently corrupt
-// recall numbers, so fingerprint the source files into the cache key.
-function customGtSourceFingerprint() {
-  const crypto = require('crypto');
-  const hash = crypto.createHash('sha256');
-  for (const file of [CUSTOM_HDF5_FILE, CUSTOM_BASE_FILE, CUSTOM_QUERY_FILE]) {
-    if (!file) continue;
-    const resolved = path.resolve(file);
-    const stat = fs.statSync(resolved);
-    hash.update(`${resolved}\0${stat.size}\0${stat.mtimeMs}\0`);
-  }
-  return hash.digest('hex').slice(0, 12);
-}
-const GT_DATASET_LABEL = DATASET === 'custom' ? `custom_${customGtSourceFingerprint()}` : DATASET;
-const GT_CACHE_PATH = path.join(CACHE_DIR, `gt_${GT_DATASET_LABEL}_${METRIC}_n${GT_COUNT_LABEL}_q${N_QUERIES}_k${K}.bin`);
-
-function saveGroundTruth(gt) {
-  const buf = Buffer.alloc(8 + gt.length * K * 4);
-  buf.writeUInt32LE(gt.length, 0);
-  buf.writeUInt32LE(K, 4);
-  let offset = 8;
-  for (const row of gt) for (let j = 0; j < K; j++) { buf.writeInt32LE(row[j], offset); offset += 4; }
-  fs.writeFileSync(GT_CACHE_PATH, buf);
-  log(`  Cached ground truth to ${GT_CACHE_PATH}`);
-}
-function loadGroundTruth() {
-  if (!fs.existsSync(GT_CACHE_PATH)) return null;
-  const buf = fs.readFileSync(GT_CACHE_PATH);
-  const nq = buf.readUInt32LE(0);
-  const k = buf.readUInt32LE(4);
-  if (k !== K) return null;
-  const gt = new Array(nq);
-  let offset = 8;
-  for (let i = 0; i < nq; i++) {
-    gt[i] = new Array(k);
-    for (let j = 0; j < k; j++) { gt[i][j] = buf.readInt32LE(offset); offset += 4; }
-  }
-  return gt;
-}
-function distanceForMetric(a, b, dim) {
-  if (METRIC === 'l2') {
-    let sum = 0;
-    for (let d = 0; d < dim; d++) { const diff = a[d] - b[d]; sum += diff * diff; }
-    return sum;
-  }
-
-  let dot = 0, an = 0, bn = 0;
-  for (let d = 0; d < dim; d++) {
-    dot += a[d] * b[d];
-    an += a[d] * a[d];
-    bn += b[d] * b[d];
-  }
-  return 1 - dot / ((Math.sqrt(an) || 1) * (Math.sqrt(bn) || 1));
-}
+// --- Caches: ground truth, graphs, checkpoints ---
+const CACHE_DIR = path.resolve(getStrArg('cache-dir', path.join(RESULTS_DIR, 'cache')));
 
 function vectorStatus(vec, dim) {
   let normSq = 0;
@@ -583,36 +581,7 @@ function prepareIndexableVectors(vectors, dim, label) {
   return { vectors: kept, dropped, replaced };
 }
 
-function computeGroundTruth(train, queries, dim) {
-  const nq = queries.length;
-  log(`Computing brute-force ${METRIC} ground truth (${nq} x ${train.length} x ${dim}D)... this can take minutes.`);
-  const t0 = performance.now();
-  const gt = new Array(nq);
-  for (let q = 0; q < nq; q++) {
-    const query = queries[q];
-    const dists = new Float32Array(train.length);
-    for (let i = 0; i < train.length; i++) dists[i] = distanceForMetric(query, train[i], dim);
-    const indices = new Array(train.length);
-    for (let i = 0; i < train.length; i++) indices[i] = i;
-    indices.sort((a, b) => dists[a] - dists[b]);
-    gt[q] = indices.slice(0, K);
-    if ((q + 1) % 25 === 0) {
-      const elapsed = (performance.now() - t0) / 1000;
-      const eta = (elapsed / (q + 1)) * (nq - q - 1);
-      process.stdout.write(`  ${q + 1}/${nq} (${elapsed.toFixed(0)}s elapsed, ~${eta.toFixed(0)}s remaining)\r`);
-    }
-  }
-  log(`  Ground truth computed in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
-  return gt;
-}
-
 // --- Metric helpers ---
-function recall(predicted, truth) {
-  const truthSet = new Set(truth);
-  let hits = 0;
-  for (const id of predicted) if (truthSet.has(id)) hits++;
-  return hits / truth.length;
-}
 function percentile(sorted, p) { return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]; }
 function mean(arr) { return arr.reduce((a, b) => a + b, 0) / arr.length; }
 function stddev(arr) { const m = mean(arr); return Math.sqrt(arr.reduce((a, b) => a + (b - m) ** 2, 0) / arr.length); }
@@ -667,8 +636,14 @@ function plotTitle({ train, test, dim }) {
 }
 
 // =====================================================================
-// Per-library build + query adapters.
-// Each build* returns a handle object; each query* returns {latencies, meanRecall}.
+// Per-library build + search adapters.
+// Each build* returns a handle object. Each make*Searcher(built, ef) returns
+//   prepare(vec)  per-query conversion, done once outside any timing
+//   run(q)        one search; the only call timed
+//   ids(raw)      the ids from run()'s result, read before the next run()
+//   close()
+// so recall, latency and throughput are measured by the same code
+// (measurePoint) for every library.
 // =====================================================================
 
 // --- Pikelet WASM ---
@@ -691,18 +666,14 @@ async function buildPikeletWasm({ train, dim, dtype }) {
   log(`  [${dtype} wasm] build: ${(buildMs / 1000).toFixed(1)}s, logical index: ${formatMB(index.memory)} (wasm heap ${formatMB(heapBytes)}, rss +${formatMB(rssDelta)})`);
   return { index, buildMs, memBytes: index.memory, memorySource: 'logical_index', wasmHeapBytes: heapBytes, rssDeltaBytes: rssDelta };
 }
-function queryPikeletWasm(built, test, gt, ef) {
+function makePikeletWasmSearcher(built, ef) {
   built.index.setEfSearch(ef);
-  for (let i = 0; i < WARMUP_QUERIES && i < test.length; i++) built.index.search(test[i], K);
-  const latencies = new Array(test.length);
-  let totalRecall = 0;
-  for (let i = 0; i < test.length; i++) {
-    const st = performance.now();
-    const results = built.index.search(test[i], K);
-    latencies[i] = performance.now() - st;
-    totalRecall += recall(results.map(r => r.id), gt[i]);
-  }
-  return { latencies, meanRecall: totalRecall / test.length };
+  return {
+    prepare: (q) => q,
+    run: (q) => built.index.search(q, K),
+    ids: (raw) => raw.map(r => r.id),
+    close() {},
+  };
 }
 
 // --- Pikelet native ---
@@ -726,18 +697,14 @@ function buildPikeletNative({ train, dim, dtype }) {
   log(`  [${dtype} native] build: ${(buildMs / 1000).toFixed(1)}s, logical index: ${formatMB(memBytes)} (rss +${formatMB(rssDelta)})`);
   return { handle: h, buildMs, memBytes, memorySource: 'logical_index', rssDeltaBytes: rssDelta };
 }
-function queryPikeletNative(built, test, gt, ef) {
+function makePikeletNativeSearcher(built, ef) {
   native.pikelet_set_ef(built.handle, ef);
-  for (let i = 0; i < WARMUP_QUERIES && i < test.length; i++) native.pikelet_query(built.handle, test[i], K);
-  const latencies = new Array(test.length);
-  let totalRecall = 0;
-  for (let i = 0; i < test.length; i++) {
-    const st = performance.now();
-    const result = native.pikelet_query(built.handle, test[i], K);
-    latencies[i] = performance.now() - st;
-    totalRecall += recall(Array.from(result.ids), gt[i]);
-  }
-  return { latencies, meanRecall: totalRecall / test.length };
+  return {
+    prepare: (q) => q,
+    run: (q) => native.pikelet_query(built.handle, q, K),
+    ids: (raw) => Array.from(raw.ids),
+    close() {},
+  };
 }
 
 // --- USearch ---
@@ -753,7 +720,9 @@ function buildUsearch({ train, dim, dtype }) {
     quantization, expansion_add: EF_CONSTRUCTION, expansion_search: EF_SEARCH_VALUES[0],
   });
   const t0 = performance.now();
-  for (let i = 0; i < train.length; i++) index.add(BigInt(i), train[i]);
+  // threads=1: the binding reads an omitted count as "all cores" and starts
+  // a thread pool on every call; every other engine here runs single-threaded.
+  for (let i = 0; i < train.length; i++) index.add(BigInt(i), train[i], 1);
   const buildMs = performance.now() - t0;
   const rssDelta = rssDeltaBytes(rssBefore, measureRssBytes());
   const savePath = path.join(RESULTS_DIR, `_usearch_${dtype}_${timestamp}.bin`);
@@ -762,22 +731,18 @@ function buildUsearch({ train, dim, dtype }) {
   log(`  [usearch-${dtype}] build: ${(buildMs / 1000).toFixed(1)}s, serialized index: ${formatMB(fileBytes)} (rss +${formatMB(rssDelta)}, saved to ${savePath})`);
   return { buildMs, memBytes: fileBytes, memorySource: 'serialized_index', rssDeltaBytes: rssDelta, savePath, quantization, dim, metric };
 }
-function queryUsearch(built, test, gt, ef) {
+function makeUsearchSearcher(built, ef) {
   const view = new usearch.Index({
     metric: built.metric, connectivity: M, dimensions: built.dim,
     quantization: built.quantization, expansion_search: ef,
   });
   view.view(built.savePath);
-  for (let i = 0; i < WARMUP_QUERIES && i < test.length; i++) view.search(test[i], K);
-  const latencies = new Array(test.length);
-  let totalRecall = 0;
-  for (let i = 0; i < test.length; i++) {
-    const st = performance.now();
-    const results = view.search(test[i], K);
-    latencies[i] = performance.now() - st;
-    totalRecall += recall(Array.from(results.keys).map(Number), gt[i]);
-  }
-  return { latencies, meanRecall: totalRecall / test.length };
+  return {
+    prepare: (q) => q,
+    run: (q) => view.search(q, K, 1), // single-threaded, as in buildUsearch
+    ids: (raw) => Array.from(raw.keys, Number),
+    close() {},
+  };
 }
 
 // --- USearch WASM ---
@@ -1069,10 +1034,20 @@ async function buildUsearchWasm({ train, dim, dtype, wasmPath }) {
   }
 }
 
-function queryUsearchWasm(built, test, gt, ef) {
+function makeUsearchWasmSearcher(built, ef) {
   const runtime = built.runtime;
   const sp = runtime.stackSave();
   let viewHandle = 0;
+  const free = () => {
+    if (viewHandle) {
+      try {
+        const errPtr = runtime.stackAlloc(4);
+        runtime.freeIndex(viewHandle, errPtr);
+      } catch (_) {}
+      viewHandle = 0;
+    }
+    runtime.stackRestore(sp);
+  };
   try {
     const errPtr = runtime.stackAlloc(4);
     const queryPtr = runtime.stackAlloc(built.dim * 4);
@@ -1082,36 +1057,27 @@ function queryUsearchWasm(built, test, gt, ef) {
     runtime.resetError(errPtr);
     runtime.fn('usearch_view_buffer', 'A')(viewHandle, built.snapshotPtr, built.snapshotBytes, errPtr);
     runtime.checkError(errPtr, 'usearch_view_buffer');
-
-    const search = (queryVec) => {
-      runtime.f32().set(queryVec, queryPtr >> 2);
-      runtime.resetError(errPtr);
-      const count = runtime.fn('usearch_search', 'J')(viewHandle, queryPtr, USEARCH_WASM_SCALAR.f32, K, keysPtr, distancesPtr, errPtr);
-      runtime.checkError(errPtr, 'usearch_search');
-      const data = runtime.dataView();
-      const ids = new Array(Number(count));
-      for (let j = 0; j < ids.length; j++) ids[j] = Number(data.getBigUint64(keysPtr + j * 8, true));
-      return ids;
+    const searchFn = runtime.fn('usearch_search', 'J');
+    return {
+      prepare: (q) => q,
+      run(q) {
+        runtime.f32().set(q, queryPtr >> 2);
+        runtime.resetError(errPtr);
+        const count = searchFn(viewHandle, queryPtr, USEARCH_WASM_SCALAR.f32, K, keysPtr, distancesPtr, errPtr);
+        runtime.checkError(errPtr, 'usearch_search');
+        return Number(count);
+      },
+      ids(count) {
+        const data = runtime.dataView();
+        const ids = new Array(count);
+        for (let j = 0; j < count; j++) ids[j] = Number(data.getBigUint64(keysPtr + j * 8, true));
+        return ids;
+      },
+      close: free,
     };
-
-    for (let i = 0; i < WARMUP_QUERIES && i < test.length; i++) search(test[i]);
-    const latencies = new Array(test.length);
-    let totalRecall = 0;
-    for (let i = 0; i < test.length; i++) {
-      const st = performance.now();
-      const ids = search(test[i]);
-      latencies[i] = performance.now() - st;
-      totalRecall += recall(ids, gt[i]);
-    }
-    return { latencies, meanRecall: totalRecall / test.length };
-  } finally {
-    if (viewHandle) {
-      try {
-        const errPtr = runtime.stackAlloc(4);
-        runtime.freeIndex(viewHandle, errPtr);
-      } catch (_) {}
-    }
-    runtime.stackRestore(sp);
+  } catch (e) {
+    free();
+    throw e;
   }
 }
 
@@ -1129,19 +1095,15 @@ function buildHnswlib({ train, dim }) {
   log(`  [hnswlib-f32] build: ${(buildMs / 1000).toFixed(1)}s, rss delta: ${formatMB(rssDelta)} (no index-size API)`);
   return { index, buildMs, memBytes: null, memorySource: null, rssDeltaBytes: rssDelta };
 }
-function queryHnswlib(built, test, gt, ef) {
+function makeHnswlibSearcher(built, ef) {
   built.index.setEf(ef);
-  for (let i = 0; i < WARMUP_QUERIES && i < test.length; i++) built.index.searchKnn(Array.from(test[i]), K);
-  const latencies = new Array(test.length);
-  let totalRecall = 0;
-  for (let i = 0; i < test.length; i++) {
-    const query = Array.from(test[i]);
-    const st = performance.now();
-    const results = built.index.searchKnn(query, K);
-    latencies[i] = performance.now() - st;
-    totalRecall += recall(results.neighbors, gt[i]);
-  }
-  return { latencies, meanRecall: totalRecall / test.length };
+  return {
+    // hnswlib-node takes a plain array; converting is not part of the search.
+    prepare: (q) => Array.from(q),
+    run: (q) => built.index.searchKnn(q, K),
+    ids: (raw) => raw.neighbors,
+    close() {},
+  };
 }
 
 // --- Dispatch ---
@@ -1157,21 +1119,19 @@ async function build(config, dataset) {
     case 'hnswlib': return buildHnswlib({ train, dim });
   }
 }
-function query(config, built, dataset, ef) {
-  const { test, groundTruth } = dataset;
+function makeSearcher(config, built, ef) {
   switch (config.library) {
     case 'pikelet':
-      return config.runtime === 'wasm'
-        ? queryPikeletWasm(built, test, groundTruth, ef)
-        : queryPikeletNative(built, test, groundTruth, ef);
-    case 'usearch': return queryUsearch(built, test, groundTruth, ef);
-    case 'usearch-wasm': return queryUsearchWasm(built, test, groundTruth, ef);
-    case 'hnswlib': return queryHnswlib(built, test, groundTruth, ef);
+      return config.runtime === 'wasm' ? makePikeletWasmSearcher(built, ef) : makePikeletNativeSearcher(built, ef);
+    case 'usearch': return makeUsearchSearcher(built, ef);
+    case 'usearch-wasm': return makeUsearchWasmSearcher(built, ef);
+    case 'hnswlib': return makeHnswlibSearcher(built, ef);
   }
+  throw new Error(`no searcher for ${config.library}`);
 }
 function cleanup(config, built) {
   if (config.library === 'pikelet' && config.runtime === 'native') native.pikelet_dispose(built.handle);
-  else if (config.library === 'usearch-wasm' && built.runtime) {
+  else if (config.library === 'usearch-wasm' && built.runtime && built.handle) {
     const sp = built.runtime.stackSave();
     try {
       const errPtr = built.runtime.stackAlloc(4);
@@ -1181,56 +1141,301 @@ function cleanup(config, built) {
     }
   }
   else if (built.index && typeof built.index.dispose === 'function') built.index.dispose();
-  if (built.savePath && fs.existsSync(built.savePath)) fs.unlinkSync(built.savePath);
+  if (built.savePath && !built.keepSavePath && fs.existsSync(built.savePath)) fs.unlinkSync(built.savePath);
+}
+
+// =====================================================================
+// Graph cache
+// A built graph is saved once and reused by later runs. Its key covers
+// everything the graph depends on: the config, M, ef_construction, the
+// metric, the base vectors' digest and the engine's own identity (package
+// version and platform, or the WASM binary's sha256), so a changed engine
+// rebuilds rather than reusing a graph it did not make. Build time and size
+// are recorded when the graph is built and reported from that record.
+// =====================================================================
+const GRAPH_FORMAT = 'pareto-graph-v1';
+
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+function packageRoot(name) {
+  let dir = path.dirname(require.resolve(name));
+  for (;;) {
+    const manifest = path.join(dir, 'package.json');
+    if (fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest, 'utf8')).name === name) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error(`no package.json found for ${name}`);
+    dir = parent;
+  }
+}
+function packageVersion(name) {
+  return JSON.parse(fs.readFileSync(path.join(packageRoot(name), 'package.json'), 'utf8')).version;
+}
+const engineFingerprints = new Map();
+// null when the config's graphs are not cached (the archived native addon).
+function engineFingerprint(config) {
+  if (engineFingerprints.has(config.label)) return engineFingerprints.get(config.label);
+  let fp = null;
+  if (config.library === 'pikelet' && config.runtime === 'wasm') {
+    const dist = path.join(packageRoot('pikelet-wasm'), 'dist');
+    fp = `pikelet-wasm@${packageVersion('pikelet-wasm')} engine.wasm:${sha256File(path.join(dist, 'engine.wasm'))}`
+      + ` engine.scalar.wasm:${sha256File(path.join(dist, 'engine.scalar.wasm'))}`;
+  } else if (config.library === 'usearch') {
+    fp = `usearch@${packageVersion('usearch')} ${process.platform}-${process.arch}`;
+  } else if (config.library === 'usearch-wasm') {
+    fp = `usearch-wasm ${sha256File(config.wasmPath)}`;
+  } else if (config.library === 'hnswlib' && typeof HierarchicalNSW.prototype.writeIndexSync === 'function') {
+    fp = `hnswlib-node@${packageVersion('hnswlib-node')} ${process.platform}-${process.arch}`;
+  }
+  engineFingerprints.set(config.label, fp);
+  return fp;
+}
+// Identifies the graph a measurement ran on, whether or not it is cached.
+function graphIdentity(config, dataset) {
+  return crypto.createHash('sha256').update(JSON.stringify({
+    format: GRAPH_FORMAT, label: config.label, library: config.library, runtime: config.runtime || null,
+    dtype: config.dtype, M, efConstruction: EF_CONSTRUCTION, metric: METRIC,
+    trainDigest: dataset.trainDigest, engine: engineFingerprint(config),
+  })).digest('hex');
+}
+
+const GRAPH_STORES = {
+  pikelet: {
+    save: (built, file) => fs.writeFileSync(file, built.index.export()),
+    load: async (config, file) => ({
+      index: await Pikelet.restore(new Uint8Array(fs.readFileSync(file)), { efSearch: EF_SEARCH_VALUES[0] }),
+    }),
+  },
+  usearch: {
+    save: (built, file) => fs.copyFileSync(built.savePath, file),
+    load: async (config, file, dataset) => ({
+      savePath: file, keepSavePath: true, quantization: config.dtype, dim: dataset.dim, metric: usearchMetricValue(),
+    }),
+  },
+  'usearch-wasm': {
+    save: (built, file) => fs.writeFileSync(file, Buffer.from(built.runtime.memory().buffer, built.snapshotPtr, built.snapshotBytes)),
+    load: async (config, file, dataset) => {
+      const runtime = new UsearchWasmRuntime(await loadUsearchWasmModule(config.wasmPath));
+      const bytes = fs.readFileSync(file);
+      const snapshotPtr = runtime.alloc(bytes.length, 16);
+      new Uint8Array(runtime.memory().buffer, snapshotPtr, bytes.length).set(bytes);
+      return {
+        runtime, handle: 0, snapshotPtr, snapshotBytes: bytes.length, dim: dataset.dim,
+        metric: usearchMetricValue(), quantization: USEARCH_WASM_SCALAR[config.dtype], wasmPath: config.wasmPath,
+      };
+    },
+  },
+  hnswlib: {
+    save: (built, file) => built.index.writeIndexSync(file),
+    load: async (config, file, dataset) => {
+      const index = new HierarchicalNSW(hnswlibMetricValue(), dataset.dim);
+      index.readIndexSync(file);
+      return { index };
+    },
+  },
+};
+
+async function getGraph(config, dataset) {
+  const key = graphIdentity(config, dataset);
+  const store = GRAPH_STORES[config.library];
+  if (!GRAPH_CACHE || !store || engineFingerprint(config) == null) {
+    return { built: await build(config, dataset), cached: false, key };
+  }
+  const file = path.join(CACHE_DIR, 'graphs', `${config.label}_${key.slice(0, 16)}.graph`);
+  const metaFile = `${file}.json`;
+  if (!REBUILD_GRAPHS && fs.existsSync(file) && fs.existsSync(metaFile)) {
+    const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+    if (meta.key === key) {
+      log(`  [${config.label}] cached graph ${path.basename(file)} (built ${meta.builtAt}, ${(meta.buildMs / 1000).toFixed(1)}s)`);
+      const loaded = await store.load(config, file, dataset);
+      return {
+        built: { ...loaded, buildMs: meta.buildMs, memBytes: meta.memBytes, memorySource: meta.memorySource,
+          wasmHeapBytes: meta.wasmHeapBytes, rssDeltaBytes: meta.rssDeltaBytes },
+        cached: true, key,
+      };
+    }
+  }
+  const built = await build(config, dataset);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}`;
+  await store.save(built, tmp);
+  fs.renameSync(tmp, file);
+  fs.writeFileSync(metaFile, JSON.stringify({
+    key, label: config.label, engine: engineFingerprint(config), M, efConstruction: EF_CONSTRUCTION, metric: METRIC,
+    trainDigest: dataset.trainDigest, buildMs: built.buildMs, memBytes: built.memBytes ?? null,
+    memorySource: built.memorySource ?? null, wasmHeapBytes: built.wasmHeapBytes ?? null,
+    rssDeltaBytes: built.rssDeltaBytes ?? null, builtAt: new Date().toISOString(),
+  }, null, 2) + '\n');
+  log(`  [${config.label}] graph saved to ${file}`);
+  return { built, cached: false, key };
+}
+
+// =====================================================================
+// Checkpoints
+// Every measured (config, ef) point is appended to a JSONL file. Its key
+// covers the protocol, the graph identity, the query and ground-truth sets
+// and the machine, so --resume reuses a point only when nothing that
+// produced it has changed.
+// =====================================================================
+const CHECKPOINT_PATH = path.join(CACHE_DIR, 'checkpoints', `pareto_${DATASET}_${METRIC}.jsonl`);
+function machineIdentity() {
+  const cpus = os.cpus() || [];
+  return { hostname: os.hostname(), cpu: cpus[0]?.model || 'unknown', logicalCpus: cpus.length, node: process.version };
+}
+function pointKey(graphKey, ef, dataset) {
+  return crypto.createHash('sha256').update(JSON.stringify({
+    protocol: PROTOCOL_VERSION, graphKey, ef, k: K, queryDigest: dataset.queryDigest, gtKey: dataset.gtKey,
+    warmup: WARMUP_QUERIES, minSeconds: THROUGHPUT_MIN_SECONDS, minReps: MIN_REPS, maxReps: MAX_REPS,
+    targetCv: TARGET_CV, machine: machineIdentity(),
+  })).digest('hex');
+}
+function loadCheckpoints() {
+  const map = new Map();
+  if (!fs.existsSync(CHECKPOINT_PATH)) return map;
+  for (const line of fs.readFileSync(CHECKPOINT_PATH, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try { const rec = JSON.parse(line); if (rec.key) map.set(rec.key, rec); } catch (_) { /* a torn last line */ }
+  }
+  return map;
+}
+function appendCheckpoint(rec) {
+  fs.mkdirSync(path.dirname(CHECKPOINT_PATH), { recursive: true });
+  fs.appendFileSync(CHECKPOINT_PATH, JSON.stringify(rec) + '\n');
 }
 
 // =====================================================================
 // Sweep driver
 // =====================================================================
-async function sweepOne(config, dataset) {
+// One (config, ef) measurement: a validated recall pass that also records
+// per-query latency, a determinism check when asked, then throughput.
+function measurePoint(config, searcher, dataset, ef, checkDeterminism) {
+  const { train, test, gt, trainNorms, queryNorms } = dataset;
+  const nq = test.length;
+  const n = train.length;
+  const prepared = test.map(searcher.prepare);
+  for (let i = 0; i < WARMUP_QUERIES; i++) searcher.run(prepared[i % nq]);
+
+  const latencies = new Float64Array(nq);
+  let recallSum = 0;
+  let idRecallSum = 0;
+  let shortResults = 0;
+  const sample = checkDeterminism ? [] : null;
+  for (let i = 0; i < nq; i++) {
+    const st = performance.now();
+    const raw = searcher.run(prepared[i]);
+    latencies[i] = performance.now() - st;
+    const ids = validateResult(searcher.ids(raw), { k: K, n, context: `${config.label} ef=${ef} query ${i}` });
+    if (ids.length < K) shortResults++;
+    const score = scoreQuery(ids, {
+      k: K, truthIds: gt.ids.subarray(i * K, (i + 1) * K), kthDistance: gt.dists[i * K + K - 1],
+      metric: METRIC, query: test[i], queryNorm: queryNorms ? queryNorms[i] : undefined, train, trainNorms,
+    });
+    recallSum += score.recall;
+    idRecallSum += score.idRecall;
+    if (sample && i < DETERMINISM_SAMPLE) sample.push(ids);
+  }
+  if (sample) {
+    for (let i = 0; i < sample.length; i++) {
+      const again = validateResult(searcher.ids(searcher.run(prepared[i])), { k: K, n, context: `${config.label} ef=${ef} repeat ${i}` });
+      if (again.length !== sample[i].length || again.some((id, j) => id !== sample[i][j])) {
+        throw new Error(`${config.label} ef=${ef}: query ${i} returned different ids on a repeat; recall from one pass would not be reproducible`);
+      }
+    }
+  }
+
+  // Throughput: whole passes, no per-query timer, at least THROUGHPUT_MIN_SECONDS each.
+  const reps = [];
+  for (;;) {
+    let queries = 0;
+    let seconds = 0;
+    const t0 = performance.now();
+    do {
+      for (let i = 0; i < nq; i++) searcher.run(prepared[i]);
+      queries += nq;
+      seconds = (performance.now() - t0) / 1000;
+    } while (seconds < THROUGHPUT_MIN_SECONDS);
+    reps.push({ qps: queries / seconds, seconds, queries });
+    if (reps.length >= MAX_REPS) break;
+    if (reps.length >= MIN_REPS) {
+      const q = reps.map(r => r.qps);
+      if (stddev(q) / mean(q) < TARGET_CV) break;
+    }
+  }
+  const qps = reps.map(r => r.qps);
+  const sorted = Array.from(latencies).sort((a, b) => a - b);
+  return {
+    ef_search: ef,
+    recall_mean: recallSum / nq, recall_std: 0,
+    id_recall: idRecallSum / nq,
+    short_results: shortResults,
+    queries: nq,
+    qps_mean: mean(qps), qps_std: stddev(qps), qps_cv: stddev(qps) / mean(qps),
+    throughput_reps: reps.length,
+    mean_latency_ms: mean(Array.from(latencies)),
+    p50_mean: percentile(sorted, 0.5), p95_mean: percentile(sorted, 0.95), p99_mean: percentile(sorted, 0.99),
+    reps,
+  };
+}
+
+async function sweepOne(config, dataset, checkpoints) {
   log(`\n${'='.repeat(70)}`);
   log(`Config: ${config.label}`);
   log('='.repeat(70));
+  const note = dataset.notes[config.label] || null;
+  if (note) log(`  NOTE: ${note}`);
 
-  const built = await build(config, dataset);
+  const graphKey = graphIdentity(config, dataset);
+  const keys = EF_SEARCH_VALUES.map(ef => pointKey(graphKey, ef, dataset));
+  const resumed = keys.map(key => (RESUME ? checkpoints.get(key) : undefined));
+  let graph = null;
+  let graphMeta = resumed.find(Boolean)?.graph || null;
   const points = [];
+  let determinismChecked = false;
 
-  for (const ef of EF_SEARCH_VALUES) {
+  for (let e = 0; e < EF_SEARCH_VALUES.length; e++) {
+    const ef = EF_SEARCH_VALUES[e];
     log(`\n  ef_search=${ef}`);
-    const reps = [];
-    for (let rep = 0; rep < REPETITIONS; rep++) {
-      const { latencies, meanRecall } = query(config, built, dataset, ef);
-      const sorted = [...latencies].sort((a, b) => a - b);
-      const avgLatency = mean(latencies);
-      reps.push({
-        recall: meanRecall, qps: 1000 / avgLatency, meanLatencyMs: avgLatency,
-        p50: percentile(sorted, 0.5), p95: percentile(sorted, 0.95), p99: percentile(sorted, 0.99),
-      });
-      log(`    rep ${rep + 1}: recall=${(meanRecall * 100).toFixed(2)}%  qps=${(1000 / avgLatency).toFixed(0)}  `
-        + `p50=${percentile(sorted, 0.5).toFixed(3)}ms  p99=${percentile(sorted, 0.99).toFixed(3)}ms`);
+    if (resumed[e]) {
+      points.push(resumed[e].point);
+      log(`    resumed: recall=${(resumed[e].point.recall_mean * 100).toFixed(2)}%  qps=${resumed[e].point.qps_mean.toFixed(0)}`);
+      continue;
     }
-    const summary = {
-      ef_search: ef,
-      recall_mean: mean(reps.map(r => r.recall)), recall_std: stddev(reps.map(r => r.recall)),
-      qps_mean: mean(reps.map(r => r.qps)),       qps_std: stddev(reps.map(r => r.qps)),
-      p50_mean: mean(reps.map(r => r.p50)), p95_mean: mean(reps.map(r => r.p95)), p99_mean: mean(reps.map(r => r.p99)),
-      reps,
-    };
-    log(`    summary: recall=${(summary.recall_mean * 100).toFixed(2)}% (+/-${(summary.recall_std * 100).toFixed(2)}) `
-      + `qps=${summary.qps_mean.toFixed(0)} (+/-${summary.qps_std.toFixed(0)})`);
-    points.push(summary);
+    if (!graph) {
+      graph = await getGraph(config, dataset);
+      graphMeta = {
+        cached: graph.cached, buildMs: graph.built.buildMs, memBytes: graph.built.memBytes ?? null,
+        memorySource: graph.built.memorySource ?? null, wasmHeapBytes: graph.built.wasmHeapBytes ?? null,
+        rssDeltaBytes: graph.built.rssDeltaBytes ?? null,
+      };
+    }
+    const searcher = makeSearcher(config, graph.built, ef);
+    let point;
+    try {
+      point = measurePoint(config, searcher, dataset, ef, !determinismChecked);
+    } finally {
+      searcher.close();
+    }
+    determinismChecked = true;
+    log(`    recall=${(point.recall_mean * 100).toFixed(2)}% (id ${(point.id_recall * 100).toFixed(2)}%)`
+      + `  qps=${point.qps_mean.toFixed(0)} (cv ${(point.qps_cv * 100).toFixed(1)}%, ${point.throughput_reps} reps)`
+      + `  p50=${point.p50_mean.toFixed(3)}ms  p99=${point.p99_mean.toFixed(3)}ms`
+      + (point.short_results ? `  short lists: ${point.short_results}` : ''));
+    appendCheckpoint({ key: keys[e], label: config.label, ef, graph: graphMeta, point, writtenAt: new Date().toISOString() });
+    points.push(point);
   }
-
-  cleanup(config, built);
+  if (graph) cleanup(config, graph.built);
 
   return {
     label: config.label, library: config.library, runtime: config.runtime || null,
     dtype: config.dtype, tunable: true,
-    buildMs: built.buildMs,
-    memMB: bytesToMB(built.memBytes),
-    memorySource: built.memorySource || (built.memBytes != null ? 'reported' : null),
-    wasmHeapMB: bytesToMB(built.wasmHeapBytes),
-    rssDeltaMB: bytesToMB(built.rssDeltaBytes),
+    buildMs: graphMeta.buildMs,
+    graphCached: graphMeta.cached,
+    graphKey,
+    memMB: bytesToMB(graphMeta.memBytes),
+    memorySource: graphMeta.memorySource || (graphMeta.memBytes != null ? 'reported' : null),
+    wasmHeapMB: bytesToMB(graphMeta.wasmHeapBytes),
+    rssDeltaMB: bytesToMB(graphMeta.rssDeltaBytes),
+    note,
     params: { M, ef_construction: EF_CONSTRUCTION, K },
     points,
   };
@@ -1338,7 +1543,8 @@ function buildAnalysis(allResults) {
 function writeRawCsv(allResults, p) {
   const rows = [['label', 'library', 'runtime', 'dtype', 'tunable', 'ef_search',
                  'recall', 'recall_std', 'qps', 'qps_std', 'p50_ms', 'p95_ms', 'p99_ms',
-                 'build_s', 'memory_mb', 'memory_source', 'wasm_heap_mb', 'rss_delta_mb']];
+                 'build_s', 'memory_mb', 'memory_source', 'wasm_heap_mb', 'rss_delta_mb',
+                 'id_recall', 'short_results', 'queries', 'qps_cv', 'throughput_reps', 'graph_cached', 'note']];
   for (const r of allResults) for (const pt of r.points) {
     rows.push([
       r.label, r.library, r.runtime || '', r.dtype, r.tunable, pt.ef_search,
@@ -1350,6 +1556,8 @@ function writeRawCsv(allResults, p) {
       r.memorySource || '',
       r.wasmHeapMB == null ? '' : r.wasmHeapMB.toFixed(2),
       r.rssDeltaMB == null ? '' : r.rssDeltaMB.toFixed(2),
+      pt.id_recall.toFixed(5), pt.short_results, pt.queries, pt.qps_cv.toFixed(4), pt.throughput_reps,
+      r.graphCached ? 1 : 0, r.note ? `"${r.note.replace(/"/g, "'")}"` : '',
     ]);
   }
   fs.writeFileSync(p, rows.map(r => r.join(',')).join('\n') + '\n');
@@ -1435,70 +1643,144 @@ async function main() {
   logSystemInfo(sysInfo);
   log(`Configs: ${CONFIGS.map(c => c.label).join(', ')}`);
   log('\nLoading dataset...');
+  // Every query the dataset provides is read, so duplicates can be dropped
+  // before the first N_QUERIES unique ones are kept.
   const loaded = hdf5Path
-    ? loadHdf5Dataset(hdf5Path, READ_LIMIT, N_QUERIES)
+    ? loadHdf5Dataset(hdf5Path, READ_LIMIT, 0)
     : idxImagePath
-      ? readIdxImages(idxImagePath, READ_LIMIT, N_QUERIES)
+      ? readIdxImages(idxImagePath, READ_LIMIT, Number.MAX_SAFE_INTEGER)
       : (() => {
         const { vectors: train, dim } = readFvecs(basePath, READ_LIMIT);
-        const { vectors: test } = readFvecs(queryPath, N_QUERIES);
+        const { vectors: test } = readFvecs(queryPath);
         return { train, test, dim, groundTruth: null };
       })();
-  let { train, test, dim } = loaded;
-  let forceGroundTruthRecompute = false;
+  let { train, dim } = loaded;
+  const providedQueries = loaded.test.length;
   const preparedTrain = prepareIndexableVectors(train, dim, 'base');
-  const preparedTest = prepareIndexableVectors(test, dim, 'query');
-  if (
-    preparedTrain.dropped.length || preparedTest.dropped.length ||
-    preparedTrain.replaced.length || preparedTest.replaced.length
-  ) {
-    train = preparedTrain.vectors;
-    test = preparedTest.vectors;
-    forceGroundTruthRecompute = true;
-    if (train.length < K) {
-      log(`ERROR: only ${train.length} indexable base vectors remain, fewer than k=${K}.`);
-      process.exit(1);
-    }
-    if (test.length === 0) {
-      log('ERROR: no indexable query vectors remain.');
-      process.exit(1);
-    }
-    log('  Recomputing ground truth because vector preparation changed the benchmark inputs.');
+  const preparedTest = prepareIndexableVectors(loaded.test, dim, 'query');
+  // Dropping a base row shifts every later id, so a provided neighbour matrix
+  // no longer lines up; replacing a zero vector in place does not.
+  const baseShifted = preparedTrain.dropped.length > 0;
+  train = preparedTrain.vectors;
+  if (train.length < K) {
+    log(`ERROR: only ${train.length} indexable base vectors remain, fewer than k=${K}.`);
+    process.exit(1);
   }
+  // Source row of each prepared query (dropped rows removed, replaced rows kept).
+  const droppedQueries = new Set(preparedTest.dropped);
+  const preparedSource = [];
+  for (let i = 0; i < loaded.test.length; i++) if (!droppedQueries.has(i)) preparedSource.push(i);
+  const unique = uniqueQueries(preparedTest.vectors, N_QUERIES);
+  const test = unique.vectors;
+  const querySource = unique.sourceIndex.map(i => preparedSource[i]);
+  if (test.length === 0) {
+    log('ERROR: no indexable query vectors remain.');
+    process.exit(1);
+  }
+  if (unique.duplicates) log(`  Dropped ${unique.duplicates.toLocaleString()} duplicate query vector(s).`);
+  if (test.length < STANDARD_QUERIES) {
+    log(`  NOTE: ${test.length.toLocaleString()} queries, under the standard ${STANDARD_QUERIES.toLocaleString()}`
+      + (hasArg('queries') ? ' (--queries)' : ` (the dataset provides ${providedQueries.toLocaleString()})`) + '.');
+  }
+
   log(`  Base:    ${train.length.toLocaleString()} vectors, ${dim}D`);
-  log(`  Queries: ${test.length.toLocaleString()}`);
+  log(`  Queries: ${test.length.toLocaleString()} unique`);
   log(`  Metric:  ${METRIC}`);
   log(`  k=${K}, M=${M}, ef_construction=${EF_CONSTRUCTION}`);
   log(`  ef_search sweep: [${EF_SEARCH_VALUES.join(', ')}]`);
-  log(`  Repetitions: ${REPETITIONS}, Warmup: ${WARMUP_QUERIES}`);
+  log(`  Protocol ${PROTOCOL_VERSION}: warmup ${WARMUP_QUERIES}; throughput >= ${THROUGHPUT_MIN_SECONDS}s per rep, `
+    + `${MIN_REPS}-${MAX_REPS} reps until qps cv < ${(TARGET_CV * 100).toFixed(1)}%`);
 
-  // Precomputed .ivecs/HDF5 neighbor matrices are aligned to the full base set.
-  // When --count selects a subset, recompute metric-aware GT against that subset
-  // so recall is not compared to neighbors that were never indexed.
-  const usesFullBuiltInBase = !DS.defaultCount || train.length >= DS.defaultCount;
-  const canUsePrecomputedGt = !REGENERATE_GT && !forceGroundTruthRecompute && usesFullBuiltInBase;
-  let groundTruth;
-  if (loaded.groundTruth && canUsePrecomputedGt) {
-    groundTruth = loaded.groundTruth;
-  } else if (gtPath && canUsePrecomputedGt) {
-    groundTruth = readIvecs(gtPath, N_QUERIES);
-    log(`  Loaded precomputed ground truth: ${groundTruth.length} rows, first ${K} neighbors each`);
+  const trainDigest = digestVectors(train);
+  const queryDigest = digestVectors(test);
+  const trainNorms = METRIC === 'cosine' ? Float64Array.from(train, v => Math.sqrt(squaredNorm(v))) : null;
+  const queryNorms = METRIC === 'cosine' ? Float64Array.from(test, v => Math.sqrt(squaredNorm(v))) : null;
+
+  // Ground truth: computed here (ids and distances), cached by input digest,
+  // and checked against the dataset's own neighbour matrix when it ships one
+  // that still lines up (full base, no base vector dropped or replaced).
+  const gtKey = groundTruthLib.groundTruthKey({ trainDigest, queryDigest, metric: METRIC, k: K });
+  const gtFile = path.join(CACHE_DIR, `gt_${DATASET}_${METRIC}_${gtKey.slice(0, 16)}.bin`);
+  let cachedGt = REGENERATE_GT ? null : groundTruthLib.readCache(gtFile, gtKey);
+  let gt;
+  let verification;
+  if (cachedGt) {
+    gt = cachedGt.gt;
+    verification = cachedGt.meta.verification;
+    log(`\nLoaded cached ground truth (${gt.nq.toLocaleString()} queries) from ${gtFile}`);
   } else {
-    if ((loaded.groundTruth || gtPath) && !usesFullBuiltInBase) {
-      log(`  Subset run detected: indexed ${train.length.toLocaleString()} of ${DS.defaultCount.toLocaleString()} base vectors.`);
-      log('  Recomputing ground truth for the selected subset.');
-    } else if ((loaded.groundTruth || gtPath) && REGENERATE_GT) {
-      log('  --regenerate-gt set; recomputing ground truth instead of using precomputed neighbors.');
+    log(`\nComputing ${METRIC} ground truth (${test.length.toLocaleString()} x ${train.length.toLocaleString()} x ${dim}D) on ${GT_THREADS} threads...`);
+    const t0 = performance.now();
+    let lastLog = 0;
+    gt = await groundTruthLib.computeGroundTruth({
+      train, queries: test, dim, metric: METRIC, k: K, threads: GT_THREADS,
+      onProgress: (done, total) => {
+        const now = performance.now();
+        if (now - lastLog > 5000 || done === total) {
+          lastLog = now;
+          process.stdout.write(`  ${done}/${total} (${((now - t0) / 1000).toFixed(0)}s)\r`);
+        }
+      },
+    });
+    log(`\n  Ground truth computed in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+    const usesFullBuiltInBase = !DS.defaultCount || loaded.train.length >= DS.defaultCount;
+    const provided = !baseShifted && usesFullBuiltInBase
+      ? (loaded.groundTruth || (gtPath ? readIvecs(gtPath) : null))
+      : null;
+    if (provided) {
+      const result = groundTruthLib.verifyAgainstProvided({
+        // A zero query replaced by the sentinel has no meaningful provided row.
+        gt, provided, sourceIndex: querySource, skipSource: new Set(preparedTest.replaced), train, queries: test, metric: METRIC,
+        trainNorms, tieThreshold, exactDistance,
+      });
+      verification = { against: hdf5Path ? 'hdf5 neighbors' : 'ivecs', ...result };
+    } else {
+      verification = { against: null, reason: baseShifted ? 'base vectors dropped, so provided ids no longer line up' : 'no provided neighbours for this base' };
     }
-    groundTruth = (REGENERATE_GT || forceGroundTruthRecompute) ? null : loadGroundTruth();
-    if (groundTruth) log(`\nLoaded cached ground truth (${groundTruth.length} queries) from ${GT_CACHE_PATH}`);
-    else { groundTruth = computeGroundTruth(train, test, dim); saveGroundTruth(groundTruth); }
+    groundTruthLib.writeCache(gtFile, gt, {
+      key: gtKey, dataset: DATASET, metric: METRIC, trainDigest, queryDigest, verification,
+      computedAt: new Date().toISOString(),
+    });
+    log(`  Cached ground truth to ${gtFile}`);
+  }
+  if (verification.against) {
+    log(`  Ground truth checked against ${verification.against}: ${verification.mismatched} of ${verification.checked} queries disagree`
+      + (verification.skipped ? ` (${verification.skipped} replaced zero queries skipped)` : ''));
+    for (const ex of verification.examples || []) log(`    query ${ex.query}: provided id ${ex.providedId} at ${ex.distance} > ${ex.threshold}`);
+    if (verification.checked > 0 && verification.mismatched / verification.checked > GT_MISMATCH_TOLERANCE) {
+      log(`ERROR: more than ${(GT_MISMATCH_TOLERANCE * 100).toFixed(2)}% of queries disagree with the provided neighbours (--gt-mismatch-tolerance).`);
+      process.exit(1);
+    }
+  } else {
+    log(`  Ground truth not checked against provided neighbours: ${verification.reason}`);
   }
 
-  const dataset = { train, test, groundTruth, dim };
+  // USearch's float-to-i8 cast scales every vector to unit length before
+  // quantizing (cast_to_i8_gt in its index_plugins.hpp), so an "l2sq" int8
+  // index ranks by angle. On an L2 dataset whose norms vary, its rows are not
+  // an L2 result; they are labelled rather than dropped.
+  const notes = {};
+  let normCv = null;
+  if (METRIC === 'l2') {
+    const norms = train.map(v => Math.sqrt(squaredNorm(v)));
+    normCv = stddev(norms) / mean(norms);
+    if (normCv > 1e-3) {
+      for (const c of CONFIGS) {
+        if ((c.library === 'usearch' || c.library === 'usearch-wasm') && c.dtype === 'i8') {
+          notes[c.label] = `cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv ${normCv.toFixed(3)}), so this is not an L2 result`;
+        }
+      }
+    }
+  }
+
+  const dataset = {
+    train, test, dim, gt, trainNorms, queryNorms, trainDigest, queryDigest, gtKey, notes,
+  };
+  const checkpoints = loadCheckpoints();
+  if (RESUME) log(`\nResume: ${checkpoints.size} checkpointed point(s) in ${CHECKPOINT_PATH}`);
 
   const allResults = [];
-  for (const config of CONFIGS) allResults.push(await sweepOne(config, dataset));
+  for (const config of CONFIGS) allResults.push(await sweepOne(config, dataset, checkpoints));
 
   const analysis = buildAnalysis(allResults);
 
@@ -1510,6 +1792,11 @@ async function main() {
       name: DATASET,
       vectors: train.length,
       queries: test.length,
+      queriesProvided: providedQueries,
+      duplicateQueriesDropped: unique.duplicates,
+      trainDigest,
+      queryDigest,
+      baseNormCv: normCv,
       dim,
       metric: METRIC,
       zeroVectorPolicy: ZERO_VECTOR_POLICY,
@@ -1524,13 +1811,20 @@ async function main() {
       note: 'memory_mb is the stable index-size proxy: Pikelet reports logical index bytes, while USearch uses serialized index bytes. hnswlib-node does not expose index size, so memory_mb is null for hnswlib. wasm_heap_mb reports the full WebAssembly heap buffer when available. rss_delta_mb is process RSS growth during build and is approximate/runtime-dependent.',
     },
     system: sysInfo,
+    groundTruth: { key: gtKey, file: gtFile, verification, tieRule: 'distance <= kth + max(1e-7, 1e-5*|kth|)' },
     params: {
       K,
       M,
       EF_CONSTRUCTION,
       EF_SEARCH_VALUES,
-      REPETITIONS,
+      PROTOCOL_VERSION,
       WARMUP_QUERIES,
+      THROUGHPUT_MIN_SECONDS,
+      MIN_REPS,
+      MAX_REPS,
+      TARGET_CV,
+      DETERMINISM_SAMPLE,
+      recall: 'one validated pass per ef over every query; tie-aware (distance <= k-th true distance); id_recall is plain id overlap',
       CONFIGS: CONFIGS.map(c => c.label),
     },
     results: allResults,
