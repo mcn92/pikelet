@@ -917,9 +917,12 @@ function createPikeletApi(loadEngineImpl) {
         // std::bad_alloc inside pikelet_init — reject it here with the
         // estimate instead. Per-element cost mirrors the constructor
         // allocations (uint8_float_hnsw.hpp / float_hnsw.hpp): quantized rows
-        // cost dim bytes plus 16*M edge bytes plus ~39 bytes of bookkeeping;
-        // float rows cost 4*dim plus 8*M plus ~23.
-        const bytesPerElement = isQuantized ? dim + 16 * M + 39 : 4 * dim + 8 * M + 23;
+        // cost a 16-byte header plus dim bytes padded to 16, 16*M edge bytes,
+        // a 4*(2M+1)-byte compact id list and ~23 bytes of bookkeeping; float
+        // rows cost 4*dim plus 8*M plus ~23.
+        const bytesPerElement = isQuantized
+            ? 16 * Math.ceil(dim / 16) + 24 * M + 43
+            : 4 * dim + 8 * M + 23;
         const estimatedBytes = maxElements * bytesPerElement;
         if (estimatedBytes > MAX_INDEX_ARENA_BYTES) {
             throw pikeletError(PIKELET_ERROR_CODES.WASM_ALLOCATION_FAILED,

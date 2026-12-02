@@ -435,7 +435,7 @@ async function testCreation() {
         try { await Pikelet.create(big); } catch (e) { err = e; }
         assert(err && err.code === 'WASM_ALLOCATION_FAILED'
             && err.details && err.details.estimatedBytes > err.details.budgetBytes
-            && err.details.estimatedBytes === big.maxElements * (big.dim + 16 * big.M + 39)
+            && err.details.estimatedBytes === big.maxElements * (16 * Math.ceil(big.dim / 16) + 24 * big.M + 43)
             && err.details.quantized === true,
             'create() rejects an over-budget config using the quantized formula');
 
@@ -713,6 +713,48 @@ async function testSearchMetrics() {
         assertNear(results[1].distance, 1.0, 0.01, 'l2: unit distance ≈ 1');
         assertNear(results[2].distance, 5.0, 0.01, 'l2: (3,4) distance ≈ 5');
 
+        idx.dispose();
+    }
+
+    // L2 with a large offset shared by every vector. Traversal uses an
+    // expanded distance; formed naively, its float32 terms (~D * 1e10) lose
+    // the bits that separate these rows, and k=1 returned the row at
+    // distance 8 instead of the exact match.
+    {
+        const D = 64;
+        const idx = await Pikelet.create({ ...DEFAULT_CONFIG, dim: D, metric: 'l2', maxElements: 10 });
+        const near = idx.add(new Float32Array(D).fill(100001));  // l2 dist = 8
+        const exact = idx.add(new Float32Array(D).fill(100000)); // l2 dist = 0
+        const query = new Float32Array(D).fill(100000);
+        const top1 = idx.search(query, 1, { efSearch: 10 });
+        assert(top1.length === 1 && top1[0].id === exact && top1[0].distance === 0,
+            'l2 with a large shared offset: k=1 returns the exact match');
+        const top2 = idx.search(query, 2, { efSearch: 10 });
+        assert(top2.length === 2 && top2[0].id === exact && top2[1].id === near,
+            'l2 with a large shared offset: k=2 orders exact match, then neighbour');
+        assertNear(top2[1].distance, 8.0, 0.01, 'l2 with a large shared offset: neighbour distance ≈ 8');
+        idx.dispose();
+    }
+
+    // Every stored vector finds itself first when all rows sit far from the
+    // origin (offset 1e5, unit spread).
+    {
+        const D = 32;
+        const idx = await Pikelet.create({ ...DEFAULT_CONFIG, dim: D, metric: 'l2', maxElements: 300 });
+        let s = 12345;
+        const rand = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 0x100000000; };
+        const rows = [];
+        for (let i = 0; i < 300; i++) {
+            const v = Float32Array.from({ length: D }, () => 100000 + rand() * 2 - 1);
+            rows.push(v);
+            idx.add(v);
+        }
+        let misses = 0;
+        rows.forEach((v, i) => {
+            const r = idx.search(v, 1, { efSearch: 50 });
+            if (r.length !== 1 || r[0].id !== i) misses++;
+        });
+        assert(misses === 0, `l2 with a large shared offset: every row finds itself first (${misses} of 300 missed)`);
         idx.dispose();
     }
 }
