@@ -197,7 +197,6 @@ public:
         validate_config(dims, config);
         row_stride_ = ROW_HEADER + ((dims_ + 15) / 16) * 16;
         rows_.reserve(max_elements_ * row_stride_);
-        sum_q2_.reserve(max_elements_);
         base_edges_.resize(max_elements_ * M0_);
         base_ids_.assign(max_elements_ * (M0_ + 1), 0);
         base_sizes_.assign(max_elements_, 0);
@@ -258,7 +257,6 @@ public:
                 sq2 += v * v;
             }
             write_row_header(id, scale, vmin, sq, sq2);
-            sum_q2_.push_back(sq2);
         });
 
         deleted_.push_back(0);
@@ -379,12 +377,16 @@ public:
 
         auto candidates = search_base_query(curr, std::max(ef_search, k));
         std::vector<std::pair<uint32_t, float>> results;
-        for (size_t i = 0; i < std::min(k, candidates.size()); ++i) {
-            if (!deleted_[candidates[i].second]) {
-                results.emplace_back(candidates[i].second, candidates[i].first);
+        results.reserve(candidates.size());
+        for (const auto& candidate : candidates) {
+            if (!deleted_[candidate.second]) {
+                results.emplace_back(candidate.second, candidate.first);
             }
         }
+        // Order the whole candidate set by the exact distance before taking
+        // k, so a traversal-distance error cannot decide the cut.
         rescore_results(results);
+        if (results.size() > k) results.resize(k);
         return results;
     }
 
@@ -499,8 +501,8 @@ public:
             out.emplace_back(id, dist);
         }
         std::reverse(out.begin(), out.end());
-        if (out.size() > k) out.resize(k);
         rescore_results(out);
+        if (out.size() > k) out.resize(k);
         return out;
     }
 
@@ -599,7 +601,6 @@ public:
                 if (new_id != old_id) {
                     std::memcpy(rows_.data() + static_cast<size_t>(new_id) * row_stride_,
                                 rows_.data() + static_cast<size_t>(old_id) * row_stride_, row_stride_);
-                    sum_q2_[new_id] = sum_q2_[old_id];
                     base_sizes_[new_id] = base_sizes_[old_id];
                     if (base_sizes_[old_id] != 0) {
                         std::memcpy(base_slot(new_id), base_slot(old_id), static_cast<size_t>(base_sizes_[old_id]) * sizeof(Edge));
@@ -728,7 +729,6 @@ public:
         if (entry_point_ == UINT32_MAX && new_id > 0) entry_point_ = 0;
 
         rows_.resize(static_cast<size_t>(new_id) * row_stride_);
-        sum_q2_.resize(new_id);
         upper_.resize(new_id);
         levels_.resize(new_id);
         deleted_.assign(new_id, 0);
@@ -818,7 +818,6 @@ public:
             entry_point_ = UINT32_MAX;
             max_level_ = 0;
             rows_.clear();
-            sum_q2_.clear();
             std::fill(base_sizes_.begin(), base_sizes_.end(), 0);
             upper_.clear();
             levels_.clear();
@@ -1028,7 +1027,6 @@ public:
         // before the first is_visited() check, which bumps this generation to 1.
         visited_curr_ = 0;
 
-        sum_q2_.resize(count_);
         for (size_t i = 0; i < count_; ++i) {
             const uint8_t* row = row_bytes(static_cast<uint32_t>(i));
             uint32_t sq = 0;
@@ -1039,7 +1037,6 @@ public:
                 sq2 += v * v;
             }
             write_row_header(static_cast<uint32_t>(i), scales[i], offsets[i], sq, sq2);
-            sum_q2_[i] = sq2;
         }
         rebuild_base_ids();
 
@@ -1066,7 +1063,6 @@ public:
 
     size_t memory_bytes() const {
         size_t total = count_ * row_stride_;
-        total += count_ * sizeof(uint32_t);
         total += base_edges_.size() * sizeof(Edge);
         total += base_ids_.size() * sizeof(uint32_t);
         total += base_sizes_.size() * sizeof(uint16_t);
@@ -1254,9 +1250,11 @@ private:
     //   [0]  scale   f32
     //   [4]  offset  f32
     //   [8]  sum_q   u32   sum of the row's bytes
-    //   [12] norm2   f32   squared norm of the dequantized row,
-    //                      D*o^2 + 2*o*s*sum_q + s^2*sum_q2
+    //   [12] sum_q2  u32   sum of the row's squared bytes
     //   [16] bytes   dims_ bytes, zero-padded to a multiple of 16
+    // The header holds exact integers, not a precomputed squared norm: a
+    // float32 norm of a row with a large offset (D*o^2) has lost the bits
+    // that separate nearby rows before any distance is formed.
     // Keeping a row's constants next to its bytes means one distance touches
     // one contiguous block instead of a separate array per field.
     static constexpr size_t ROW_HEADER = 16;
@@ -1267,17 +1265,14 @@ private:
     float row_scale(uint32_t id) const { float v; memcpy(&v, row_record(id), 4); return v; }
     float row_offset(uint32_t id) const { float v; memcpy(&v, row_record(id) + 4, 4); return v; }
     uint32_t row_sum_q(uint32_t id) const { uint32_t v; memcpy(&v, row_record(id) + 8, 4); return v; }
-    float row_norm2(uint32_t id) const { float v; memcpy(&v, row_record(id) + 12, 4); return v; }
+    uint32_t row_sum_q2(uint32_t id) const { uint32_t v; memcpy(&v, row_record(id) + 12, 4); return v; }
 
     void write_row_header(uint32_t id, float scale, float offset, uint32_t sum_q, uint32_t sum_q2) {
         uint8_t* rec = rows_.data() + static_cast<size_t>(id) * row_stride_;
-        float norm2 = static_cast<float>(static_cast<double>(dims_) * offset * offset
-            + 2.0 * offset * scale * static_cast<double>(sum_q)
-            + static_cast<double>(scale) * scale * static_cast<double>(sum_q2));
         memcpy(rec, &scale, 4);
         memcpy(rec + 4, &offset, 4);
         memcpy(rec + 8, &sum_q, 4);
-        memcpy(rec + 12, &norm2, 4);
+        memcpy(rec + 12, &sum_q2, 4);
     }
 
     // ---- Compact base-layer ids ------------------------------------------
@@ -1297,20 +1292,63 @@ private:
     }
 
     // ---- Query-side distances --------------------------------------------
-    // Per query: sum(q) and ||q||^2. Per row: the record header. The only
-    // per-dimension work left is q . bytes.
+    // The only per-dimension work left in a query distance is q . bytes; the
+    // rest comes from per-query terms and the row header.
+    //
+    // L2 is computed against a centred query. Translating both vectors by
+    // the query's mean mu leaves the distance unchanged, and it removes the
+    // large shared term that would otherwise cancel: with q~ = q - mu and
+    // o~ = o - mu,
+    //   ||q - (o + s*x)||^2 = ||q~||^2 + D*o~^2 + s^2*sum(x^2)
+    //                         + 2*o~*s*sum(x) - 2*o~*sum(q~) - 2*s*(q~ . x).
+    // Everything but q~ . x is formed in double from exact inputs.
     void prepare_query_terms() {
-        double sum = 0.0, norm2 = 0.0;
-        for (size_t d = 0; d < dims_; d++) {
-            sum += cached_query_[d];
-            norm2 += static_cast<double>(cached_query_[d]) * cached_query_[d];
+        if (metric_ == DistanceMetric::Cosine) {
+            q_sum_ = kernel_order_sum(cached_query_);
+            return;
         }
-        q_sum_ = static_cast<float>(sum);
-        q_norm2_ = norm2;
+        double sum = 0.0;
+        for (size_t d = 0; d < dims_; d++) sum += cached_query_[d];
+        q_mean_ = sum / static_cast<double>(dims_);
+        centered_query_.resize(dims_);
+        double csum = 0.0, cnorm2 = 0.0;
+        for (size_t d = 0; d < dims_; d++) {
+            float c = static_cast<float>(static_cast<double>(cached_query_[d]) - q_mean_);
+            centered_query_[d] = c;
+            csum += c;
+            cnorm2 += static_cast<double>(c) * c;
+        }
+        q_centered_sum_ = csum;
+        q_centered_norm2_ = cnorm2;
     }
 
-    float query_dot_bytes(const uint8_t* bytes) const {
-        const float* query = cached_query_;
+    // sum(q) accumulated in the same lanes and order as asymmetric_cosine()
+    // accumulates it, so the hoisted value is bit-identical to the one that
+    // kernel recomputed for every row. Cosine distances near the clamp at 0
+    // differ only in their last bits; matching them keeps cosine traversal
+    // identical to the per-row kernel.
+    float kernel_order_sum(const float* query) const {
+        float qsum = 0.0f;
+        size_t d = 0;
+#ifdef UINT8_HNSW_WASM_SIMD
+        v128_t qacc0 = wasm_f32x4_splat(0.0f);
+        v128_t qacc1 = qacc0, qacc2 = qacc0, qacc3 = qacc0;
+        for (; d + 16 <= dims_; d += 16) {
+            qacc0 = wasm_f32x4_add(qacc0, wasm_v128_load(query + d));
+            qacc1 = wasm_f32x4_add(qacc1, wasm_v128_load(query + d + 4));
+            qacc2 = wasm_f32x4_add(qacc2, wasm_v128_load(query + d + 8));
+            qacc3 = wasm_f32x4_add(qacc3, wasm_v128_load(query + d + 12));
+        }
+        v128_t qacc = wasm_f32x4_add(wasm_f32x4_add(qacc0, qacc1),
+                                     wasm_f32x4_add(qacc2, qacc3));
+        qsum = wasm_f32x4_extract_lane(qacc, 0) + wasm_f32x4_extract_lane(qacc, 1) +
+               wasm_f32x4_extract_lane(qacc, 2) + wasm_f32x4_extract_lane(qacc, 3);
+#endif
+        for (; d < dims_; d++) qsum += query[d];
+        return qsum;
+    }
+
+    float query_dot_bytes(const float* query, const uint8_t* bytes) const {
         float raw = 0.0f;
         size_t d = 0;
 #ifdef UINT8_HNSW_WASM_SIMD
@@ -1333,17 +1371,30 @@ private:
         return raw;
     }
 
-    // ||q - (o + s*x)||^2 = ||q||^2 - 2*o*sum(q) + norm2(row) - 2*s*(q . x).
-    // Combined in double: the terms are large and nearly cancel for close rows.
+    // The positive terms bound the size of what cancels; q~ . x is the one
+    // float32 input, accurate to a small multiple of 2^-24 of that size.
+    // A result below 2^-10 of it is too close to that error to order rows
+    // by, so it falls back to the per-dimension formula. On ordinary data
+    // that is near-duplicates only.
     float query_l2(uint32_t id) const {
         const uint8_t* rec = row_record(id);
-        float s, o, norm2;
+        float s, o;
+        uint32_t sum_x, sum_x2;
         memcpy(&s, rec, 4);
         memcpy(&o, rec + 4, 4);
-        memcpy(&norm2, rec + 12, 4);
-        float dot = query_dot_bytes(rec + ROW_HEADER);
-        return static_cast<float>(q_norm2_ + static_cast<double>(norm2)
-            - 2.0 * o * static_cast<double>(q_sum_) - 2.0 * s * static_cast<double>(dot));
+        memcpy(&sum_x, rec + 8, 4);
+        memcpy(&sum_x2, rec + 12, 4);
+        const float dot = query_dot_bytes(centered_query_.data(), rec + ROW_HEADER);
+        const double sd = s;
+        const double oc = static_cast<double>(o) - q_mean_;
+        const double magnitude = q_centered_norm2_ + static_cast<double>(dims_) * oc * oc
+            + sd * sd * static_cast<double>(sum_x2);
+        const double dist = magnitude
+            + 2.0 * oc * sd * static_cast<double>(sum_x)
+            - 2.0 * oc * q_centered_sum_
+            - 2.0 * sd * static_cast<double>(dot);
+        if (dist <= magnitude * (1.0 / 1024.0)) return asymmetric_l2(cached_query_, id);
+        return static_cast<float>(dist);
     }
 
     // Same factored form as asymmetric_cosine(), with sum(q) hoisted out.
@@ -1352,7 +1403,7 @@ private:
         float s, o;
         memcpy(&s, rec, 4);
         memcpy(&o, rec + 4, 4);
-        float dot = o * q_sum_ + s * query_dot_bytes(rec + ROW_HEADER);
+        float dot = o * q_sum_ + s * query_dot_bytes(cached_query_, rec + ROW_HEADER);
         if (dot > 1.0f) dot = 1.0f;
         else if (dot < -1.0f) dot = -1.0f;
         return 1.0f - dot;
@@ -1826,8 +1877,8 @@ private:
 
         return D * diff_o * diff_o
              + 2.0f * diff_o * (sa * static_cast<float>(row_sum_q(a)) - sb * static_cast<float>(row_sum_q(b)))
-             + sa * sa * static_cast<float>(sum_q2_[a])
-             + sb * sb * static_cast<float>(sum_q2_[b])
+             + sa * sa * static_cast<float>(row_sum_q2(a))
+             + sb * sb * static_cast<float>(row_sum_q2(b))
              - 2.0f * sa * sb * dot_ab;
     }
 
@@ -2106,9 +2157,12 @@ private:
 
     size_t row_stride_ = 0;
     std::vector<uint8_t> rows_;        // row records, see ROW_HEADER
-    std::vector<uint32_t> sum_q2_;     // sum of squared bytes, graph build only
-    float q_sum_ = 0.0f;               // per-query terms, prepare_query_terms()
-    double q_norm2_ = 0.0;
+    // Per-query terms, set by prepare_query_terms().
+    float q_sum_ = 0.0f;               // cosine: sum(q)
+    double q_mean_ = 0.0;              // l2: mu, and the query centred on it
+    std::vector<float> centered_query_;
+    double q_centered_sum_ = 0.0;
+    double q_centered_norm2_ = 0.0;
     mutable uint32_t touch_sink_ = 0;
 
     const float* cached_query_;
