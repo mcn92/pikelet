@@ -22,7 +22,7 @@ first.
 
 ### Changed
 
-- **Quantized (u8) search is 1.6-1.8x faster.** Most of a query's time
+- **Quantized (u8) search is 1.3-1.8x faster.** Most of a query's time
   was spent waiting on memory, so the base-layer search now reads less
   of it, and reads it in parallel:
   - each row's scale, offset and sums sit in a 16-byte header in front of
@@ -32,8 +32,9 @@ first.
     computed once per query, leaving one multiply-add per dimension. L2
     centres the query on its own mean first, so a large offset shared by
     query and rows cancels exactly instead of swamping float32 precision,
-    and a distance too small to trust against the remaining rounding is
-    recomputed per dimension;
+    and a distance too small to trust against the float32 rounding of
+    its one remaining dot product (a worst-case bound, computed per row)
+    is recomputed per dimension;
   - the search reads 4-byte neighbour ids from a compact list, not the
     8-byte edges that carry graph-maintenance distances;
   - before scoring a node's unvisited neighbours, it touches each one's
@@ -43,7 +44,10 @@ first.
   Through the `Pikelet` API on one core, ef 40/100/200 went from 4,840 /
   2,360 / 1,330 to 8,660 / 4,320 / 2,410 queries/s on SIFT-1M (L2) and
   from 4,690 / 2,350 / 1,340 to 7,630 / 4,000 / 2,260 on NYTimes-256
-  (cosine). Results are unchanged: the whole candidate set is re-scored
+  (cosine). Long rows gain less, because more of their time is
+  arithmetic: on DBpedia-50K (1,536 dimensions) ef 40/100/200 went from
+  2,555 / 1,298 / 742 to 3,544 / 1,772 / 997 (L2) and from 2,893 / 1,459 /
+  837 to 3,611 / 1,830 / 1,024 (cosine). Results are unchanged: the whole candidate set is re-scored
   with the same per-dimension distance as before and ordered by it before
   the top k are taken, and on recorded queries (L2 and cosine, u8 and
   float32, after deletes, compaction, a snapshot round trip and inserts
