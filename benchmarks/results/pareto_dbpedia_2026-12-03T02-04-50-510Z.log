@@ -1,0 +1,551 @@
+======================================================================
+Pareto-Frontier Benchmark (DBPEDIA, l2)
+======================================================================
+System: linux/x64, Node v26.12.1
+CPU: AMD Ryzen 9 4900HS with Radeon Graphics (8 logical), RAM 11963.7 MB
+Configs: pikelet-wasm-u8, pikelet-wasm-fp32, usearch-native-int8, usearch-native-f16, usearch-native-fp32, usearch-wasm-int8, usearch-wasm-fp32, hnswlib-fp32
+
+Loading dataset...
+  Loading /mnt/c/pancake1.0.0/dbpedia/dbpedia_base_100k.fvecs (first 50,000)...
+  Loading /mnt/c/pancake1.0.0/dbpedia/dbpedia_query.fvecs...
+  Base:    50,000 vectors, 1536D
+  Queries: 10,000 unique
+  Metric:  l2
+  k=10, M=12, ef_construction=75
+  ef_search sweep: [10, 20, 40, 60, 80, 100, 150, 200, 300, 500, 800]
+  Protocol pareto-v2: warmup 200; throughput >= 5s per rep, 3-10 reps until qps cv < 2.0%
+
+Loaded cached ground truth (10,000 queries) from /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/cache/gt_dbpedia_l2_11a03bd2e288aac4.bin
+  Ground truth not checked against provided neighbours: no provided neighbours for this base
+
+Resume: 88 checkpointed point(s) in /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/cache/checkpoints/pareto_dbpedia_l2.jsonl
+
+======================================================================
+Config: pikelet-wasm-u8
+======================================================================
+
+  ef_search=10
+  [u8 wasm] build (M=12, ef_c=75, metric=l2)...
+  [u8 wasm] build: 68.0s, logical index: 88.4 MB (wasm heap 106.8 MB, rss +103.8 MB)
+  [pikelet-wasm-u8] graph saved to /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/cache/graphs/pikelet-wasm-u8_8668fb49adeb7e20.graph
+    recall=81.54% (id 81.53%)  qps=7364 (cv 1.9%, 5 reps)  p50=0.130ms  p99=0.251ms
+
+  ef_search=20
+    recall=89.45% (id 89.44%)  qps=5128 (cv 0.7%, 3 reps)  p50=0.190ms  p99=0.335ms
+
+  ef_search=40
+    recall=93.68% (id 93.67%)  qps=3225 (cv 1.0%, 3 reps)  p50=0.303ms  p99=0.452ms
+
+  ef_search=60
+    recall=95.12% (id 95.11%)  qps=2331 (cv 3.8%, 10 reps)  p50=0.410ms  p99=0.607ms
+
+  ef_search=80
+    recall=95.92% (id 95.91%)  qps=1845 (cv 4.7%, 10 reps)  p50=0.538ms  p99=0.882ms
+
+  ef_search=100
+    recall=96.27% (id 96.26%)  qps=1637 (cv 1.9%, 3 reps)  p50=0.619ms  p99=0.880ms
+
+  ef_search=150
+    recall=96.77% (id 96.76%)  qps=1152 (cv 1.2%, 3 reps)  p50=0.885ms  p99=1.280ms
+
+  ef_search=200
+    recall=97.00% (id 96.99%)  qps=874 (cv 1.0%, 3 reps)  p50=1.162ms  p99=1.848ms
+
+  ef_search=300
+    recall=97.19% (id 97.19%)  qps=651 (cv 2.2%, 10 reps)  p50=1.645ms  p99=2.615ms
+
+  ef_search=500
+    recall=97.34% (id 97.33%)  qps=434 (cv 1.0%, 3 reps)  p50=2.280ms  p99=3.056ms
+
+  ef_search=800
+    recall=97.38% (id 97.37%)  qps=290 (cv 0.6%, 3 reps)  p50=3.444ms  p99=4.574ms
+
+======================================================================
+Config: pikelet-wasm-fp32
+======================================================================
+
+  ef_search=10
+  [f32 wasm] build (M=12, ef_c=75, metric=l2)...
+  [f32 wasm] build: 130.3s, logical index: 297.9 MB (wasm heap 351.7 MB, rss +39.1 MB)
+  [pikelet-wasm-fp32] graph saved to /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/cache/graphs/pikelet-wasm-fp32_7d63fde82b9ae481.graph
+    recall=82.17% (id 82.16%)  qps=3998 (cv 1.9%, 5 reps)  p50=0.235ms  p99=0.435ms
+
+  ef_search=20
+    recall=90.54% (id 90.54%)  qps=2726 (cv 0.7%, 3 reps)  p50=0.361ms  p99=0.621ms
+
+  ef_search=40
+    recall=95.53% (id 95.53%)  qps=1730 (cv 0.6%, 3 reps)  p50=0.580ms  p99=0.868ms
+
+  ef_search=60
+    recall=97.15% (id 97.15%)  qps=1296 (cv 0.6%, 3 reps)  p50=0.787ms  p99=1.113ms
+
+  ef_search=80
+    recall=98.04% (id 98.04%)  qps=1056 (cv 0.6%, 3 reps)  p50=0.970ms  p99=1.352ms
+
+  ef_search=100
+    recall=98.53% (id 98.53%)  qps=882 (cv 0.6%, 3 reps)  p50=1.140ms  p99=1.583ms
+
+  ef_search=150
+    recall=99.13% (id 99.13%)  qps=645 (cv 0.3%, 3 reps)  p50=1.558ms  p99=2.181ms
+
+  ef_search=200
+    recall=99.42% (id 99.42%)  qps=514 (cv 0.2%, 3 reps)  p50=1.975ms  p99=2.776ms
+
+  ef_search=300
+    recall=99.64% (id 99.64%)  qps=362 (cv 2.0%, 3 reps)  p50=2.729ms  p99=3.851ms
+
+  ef_search=500
+    recall=99.83% (id 99.83%)  qps=240 (cv 1.2%, 3 reps)  p50=4.317ms  p99=6.194ms
+
+  ef_search=800
+    recall=99.91% (id 99.91%)  qps=156 (cv 0.3%, 3 reps)  p50=6.362ms  p99=9.329ms
+
+======================================================================
+Config: usearch-native-int8
+======================================================================
+
+  ef_search=10
+    resumed: recall=73.65%  qps=9377
+
+  ef_search=20
+    resumed: recall=81.67%  qps=6418
+
+  ef_search=40
+    resumed: recall=85.83%  qps=4162
+
+  ef_search=60
+    resumed: recall=87.22%  qps=3048
+
+  ef_search=80
+    resumed: recall=87.82%  qps=2447
+
+  ef_search=100
+    resumed: recall=88.16%  qps=2035
+
+  ef_search=150
+    resumed: recall=88.61%  qps=1460
+
+  ef_search=200
+    resumed: recall=88.84%  qps=1147
+
+  ef_search=300
+    resumed: recall=89.01%  qps=813
+
+  ef_search=500
+    resumed: recall=89.13%  qps=534
+
+  ef_search=800
+    resumed: recall=89.20%  qps=356
+
+======================================================================
+Config: usearch-native-f16
+======================================================================
+
+  ef_search=10
+    resumed: recall=77.14%  qps=5639
+
+  ef_search=20
+    resumed: recall=87.37%  qps=3914
+
+  ef_search=40
+    resumed: recall=93.73%  qps=2515
+
+  ef_search=60
+    resumed: recall=95.99%  qps=1866
+
+  ef_search=80
+    resumed: recall=97.18%  qps=1497
+
+  ef_search=100
+    resumed: recall=97.88%  qps=1263
+
+  ef_search=150
+    resumed: recall=98.70%  qps=920
+
+  ef_search=200
+    resumed: recall=99.10%  qps=729
+
+  ef_search=300
+    resumed: recall=99.48%  qps=524
+
+  ef_search=500
+    resumed: recall=99.74%  qps=345
+
+  ef_search=800
+    resumed: recall=99.86%  qps=230
+
+======================================================================
+Config: usearch-native-fp32
+======================================================================
+
+  ef_search=10
+    resumed: recall=77.19%  qps=4088
+
+  ef_search=20
+    resumed: recall=87.42%  qps=2803
+
+  ef_search=40
+    resumed: recall=93.73%  qps=1766
+
+  ef_search=60
+    resumed: recall=95.98%  qps=1316
+
+  ef_search=80
+    resumed: recall=97.18%  qps=1093
+
+  ef_search=100
+    resumed: recall=97.88%  qps=923
+
+  ef_search=150
+    resumed: recall=98.71%  qps=671
+
+  ef_search=200
+    resumed: recall=99.11%  qps=533
+
+  ef_search=300
+    resumed: recall=99.49%  qps=385
+
+  ef_search=500
+    resumed: recall=99.75%  qps=251
+
+  ef_search=800
+    resumed: recall=99.87%  qps=170
+
+======================================================================
+Config: usearch-wasm-int8
+======================================================================
+
+  ef_search=10
+    resumed: recall=73.44%  qps=3064
+
+  ef_search=20
+    resumed: recall=81.47%  qps=2118
+
+  ef_search=40
+    resumed: recall=85.81%  qps=1362
+
+  ef_search=60
+    resumed: recall=87.18%  qps=1024
+
+  ef_search=80
+    resumed: recall=87.82%  qps=829
+
+  ef_search=100
+    resumed: recall=88.18%  qps=700
+
+  ef_search=150
+    resumed: recall=88.63%  qps=507
+
+  ef_search=200
+    resumed: recall=88.85%  qps=402
+
+  ef_search=300
+    resumed: recall=89.01%  qps=288
+
+  ef_search=500
+    resumed: recall=89.14%  qps=183
+
+  ef_search=800
+    resumed: recall=89.21%  qps=127
+
+======================================================================
+Config: usearch-wasm-fp32
+======================================================================
+
+  ef_search=10
+    resumed: recall=77.22%  qps=3337
+
+  ef_search=20
+    resumed: recall=87.40%  qps=2245
+
+  ef_search=40
+    resumed: recall=93.76%  qps=1425
+
+  ef_search=60
+    resumed: recall=96.03%  qps=1068
+
+  ef_search=80
+    resumed: recall=97.16%  qps=865
+
+  ef_search=100
+    resumed: recall=97.90%  qps=720
+
+  ef_search=150
+    resumed: recall=98.72%  qps=528
+
+  ef_search=200
+    resumed: recall=99.12%  qps=418
+
+  ef_search=300
+    resumed: recall=99.49%  qps=299
+
+  ef_search=500
+    resumed: recall=99.75%  qps=194
+
+  ef_search=800
+    resumed: recall=99.86%  qps=132
+
+======================================================================
+Config: hnswlib-fp32
+======================================================================
+
+  ef_search=10
+    resumed: recall=77.09%  qps=3171
+
+  ef_search=20
+    resumed: recall=87.53%  qps=2530
+
+  ef_search=40
+    resumed: recall=93.83%  qps=1869
+
+  ef_search=60
+    resumed: recall=96.04%  qps=1496
+
+  ef_search=80
+    resumed: recall=97.22%  qps=1279
+
+  ef_search=100
+    resumed: recall=97.89%  qps=1103
+
+  ef_search=150
+    resumed: recall=98.72%  qps=841
+
+  ef_search=200
+    resumed: recall=99.12%  qps=684
+
+  ef_search=300
+    resumed: recall=99.50%  qps=504
+
+  ef_search=500
+    resumed: recall=99.74%  qps=335
+
+  ef_search=800
+    resumed: recall=99.86%  qps=229
+  plot:           skipped (--no-plot)
+
+======================================================================
+Pareto frontiers (non-dominated QPS-recall points)
+======================================================================
+
+  pikelet-wasm-u8
+       ef    recall        qps
+       10    81.54%       7364
+       20    89.45%       5128
+       40    93.68%       3225
+       60    95.12%       2331
+       80    95.92%       1845
+      100    96.27%       1637
+      150    96.77%       1152
+      200    97.00%        874
+      300    97.19%        651
+      500    97.34%        434
+      800    97.38%        290
+
+  pikelet-wasm-fp32
+       ef    recall        qps
+       10    82.17%       3998
+       20    90.54%       2726
+       40    95.53%       1730
+       60    97.15%       1296
+       80    98.04%       1056
+      100    98.53%        882
+      150    99.13%        645
+      200    99.42%        514
+      300    99.64%        362
+      500    99.83%        240
+      800    99.91%        156
+
+  usearch-native-int8
+       ef    recall        qps
+       10    73.65%       9377
+       20    81.67%       6418
+       40    85.83%       4162
+       60    87.22%       3048
+       80    87.82%       2447
+      100    88.16%       2035
+      150    88.61%       1460
+      200    88.84%       1147
+      300    89.01%        813
+      500    89.13%        534
+      800    89.20%        356
+
+  usearch-native-f16
+       ef    recall        qps
+       10    77.14%       5639
+       20    87.37%       3914
+       40    93.73%       2515
+       60    95.99%       1866
+       80    97.18%       1497
+      100    97.88%       1263
+      150    98.70%        920
+      200    99.10%        729
+      300    99.48%        524
+      500    99.74%        345
+      800    99.86%        230
+
+  usearch-native-fp32
+       ef    recall        qps
+       10    77.19%       4088
+       20    87.42%       2803
+       40    93.73%       1766
+       60    95.98%       1316
+       80    97.18%       1093
+      100    97.88%        923
+      150    98.71%        671
+      200    99.11%        533
+      300    99.49%        385
+      500    99.75%        251
+      800    99.87%        170
+
+  usearch-wasm-int8
+       ef    recall        qps
+       10    73.44%       3064
+       20    81.47%       2118
+       40    85.81%       1362
+       60    87.18%       1024
+       80    87.82%        829
+      100    88.18%        700
+      150    88.63%        507
+      200    88.85%        402
+      300    89.01%        288
+      500    89.14%        183
+      800    89.21%        127
+
+  usearch-wasm-fp32
+       ef    recall        qps
+       10    77.22%       3337
+       20    87.40%       2245
+       40    93.76%       1425
+       60    96.03%       1068
+       80    97.16%        865
+      100    97.90%        720
+      150    98.72%        528
+      200    99.12%        418
+      300    99.49%        299
+      500    99.75%        194
+      800    99.86%        132
+
+  hnswlib-fp32
+       ef    recall        qps
+       10    77.09%       3171
+       20    87.53%       2530
+       40    93.83%       1869
+       60    96.04%       1496
+       80    97.22%       1279
+      100    97.89%       1103
+      150    98.72%        841
+      200    99.12%        684
+      300    99.50%        504
+      500    99.74%        335
+      800    99.86%        229
+
+======================================================================
+Interpolated equal-recall QPS (log-linear along each frontier)
+  Blank = recall target outside that library's frontier span.
+======================================================================
+
+   recall     pikelet-wasm-u8   pikelet-wasm-fp32 usearch-native-int8  usearch-native-f16 usearch-native-fp32   usearch-wasm-int8   usearch-wasm-fp32        hnswlib-fp32
+  -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+    73.4%                 n/a                 n/a                 n/a                 n/a                 n/a                3064                 n/a                 n/a
+    73.7%                 n/a                 n/a                9377                 n/a                 n/a                3034                 n/a                 n/a
+    76.7%                 n/a                 n/a                8099                 n/a                 n/a                2632                 n/a                 n/a
+    77.1%                 n/a                 n/a                7968                 n/a                 n/a                2590                 n/a                3171
+    77.1%                 n/a                 n/a                7951                5639                 n/a                2585                 n/a                3167
+    77.2%                 n/a                 n/a                7931                5629                4088                2579                 n/a                3164
+    77.2%                 n/a                 n/a                7921                5623                4084                2575                3337                3162
+    80.1%                 n/a                 n/a                6925                5081                3678                2260                2988                2974
+    81.5%                 n/a                 n/a                6477                4831                3490                2118                2828                2884
+    81.5%                7364                 n/a                6457                4820                3482                2105                2821                2880
+    81.7%                7321                 n/a                6418                4798                3466                2077                2807                2872
+    82.2%                7154                3998                6090                4712                3402                1973                2752                2841
+    83.4%                6773                3785                5378                4515                3255                1746                2627                2768
+    85.8%                6058                3385                4173                4138                2975                1362                2389                2626
+    85.8%                6051                3382                4162                4135                2972                1355                2387                2624
+    86.7%                5822                3253                3445                4012                2881                1137                2309                2577
+    87.2%                5688                3179                3074                3940                2827                1024                2264                2549
+    87.2%                5678                3173                3048                3934                2823                1011                2261                2546
+    87.4%                5640                3152                2888                3914                2808                 962                2248                2538
+    87.4%                5631                3147                2853                3905                2804                 952                2245                2537
+    87.4%                5627                3144                2836                3900                2803                 947                2242                2536
+    87.5%                5598                3129                2724                3870                2780                 913                2225                2530
+    87.8%                5525                3088                2450                3793                2722                 829                2179                2495
+    87.8%                5524                3087                2447                3792                2721                 828                2179                2494
+    88.2%                5439                3039                2035                3704                2654                 705                2126                2454
+    88.2%                5435                3037                2012                3700                2651                 700                2124                2452
+    88.6%                5328                2977                1460                3589                2568                 512                2059                2401
+    88.6%                5324                2976                1440                3586                2565                 507                2057                2400
+    88.8%                5273                2947                1147                3533                2526                 405                2026                2375
+    88.8%                5271                2946                1134                3532                2525                 402                2025                2375
+    89.0%                5231                2924                 813                3491                2494                 288                2001                2356
+    89.0%                5231                2924                 811                3491                2494                 288                2001                2356
+    89.1%                5203                2908                 534                3463                2472                 191                1984                2342
+    89.1%                5200                2906                 497                3460                2470                 183                1982                2341
+    89.2%                5187                2899                 356                3446                2460                 133                1974                2335
+    89.2%                5185                2898                 n/a                3444                2459                 127                1973                2334
+    89.4%                5128                2866                 n/a                3387                2416                 n/a                1940                2307
+    90.0%                4835                2796                 n/a                3263                2323                 n/a                1867                2248
+    90.5%                4549                2726                 n/a                3139                2230                 n/a                1794                2189
+    93.3%                3365                2122                 n/a                2592                1823                 n/a                1474                1918
+    93.7%                3225                2048                 n/a                2523                1772                 n/a                1433                1883
+    93.7%                3191                2039                 n/a                2515                1766                 n/a                1428                1878
+    93.7%                3188                2038                 n/a                2515                1765                 n/a                1428                1878
+    93.8%                3169                2033                 n/a                2506                1759                 n/a                1425                1875
+    93.8%                3117                2020                 n/a                2481                1742                 n/a                1412                1869
+    95.1%                2331                1796                 n/a                2093                1473                 n/a                1198                1641
+    95.5%                2065                1730                 n/a                1981                1396                 n/a                1137                1574
+    95.9%                1845                1615                 n/a                1884                1328                 n/a                1083                1514
+    96.0%                1804                1596                 n/a                1867                1316                 n/a                1074                1504
+    96.0%                1801                1595                 n/a                1866                1315                 n/a                1073                1503
+    96.0%                1778                1584                 n/a                1853                1308                 n/a                1068                1498
+    96.0%                1769                1580                 n/a                1848                1305                 n/a                1065                1496
+    96.3%                1637                1517                 n/a                1771                1259                 n/a                1021                1451
+    96.6%                1296                1430                 n/a                1665                1196                 n/a                 960                1389
+    96.8%                1152                1388                 n/a                1614                1165                 n/a                 930                1358
+    97.0%                 874                1331                 n/a                1545                1124                 n/a                 891                1316
+    97.2%                 692                1296                 n/a                1502                1098                 n/a                 866                1290
+    97.2%                 688                1294                 n/a                1501                1097                 n/a                 865                1290
+    97.2%                 670                1289                 n/a                1497                1094                 n/a                 862                1287
+    97.2%                 666                1288                 n/a                1495                1093                 n/a                 861                1286
+    97.2%                 651                1284                 n/a                1490                1089                 n/a                 858                1283
+    97.2%                 599                1275                 n/a                1479                1082                 n/a                 851                1279
+    97.3%                 434                1242                 n/a                1440                1053                 n/a                 828                1247
+    97.4%                 290                1229                 n/a                1423                1040                 n/a                 818                1233
+    97.9%                 n/a                1096                 n/a                1263                 923                 n/a                 723                1104
+    97.9%                 n/a                1096                 n/a                1263                 923                 n/a                 723                1104
+    97.9%                 n/a                1094                 n/a                1260                 921                 n/a                 722                1103
+    97.9%                 n/a                1092                 n/a                1255                 917                 n/a                 720                1099
+    98.0%                 n/a                1056                 n/a                1186                 868                 n/a                 681                1048
+    98.5%                 n/a                 882                 n/a                 981                 718                 n/a                 565                 894
+    98.7%                 n/a                 808                 n/a                 920                 673                 n/a                 530                 846
+    98.7%                 n/a                 805                 n/a                 916                 671                 n/a                 529                 844
+    98.7%                 n/a                 802                 n/a                 912                 669                 n/a                 528                 842
+    98.7%                 n/a                 800                 n/a                 910                 667                 n/a                 526                 841
+    99.1%                 n/a                 654                 n/a                 729                 536                 n/a                 423                 688
+    99.1%                 n/a                 652                 n/a                 724                 533                 n/a                 421                 685
+    99.1%                 n/a                 651                 n/a                 722                 532                 n/a                 420                 684
+    99.1%                 n/a                 648                 n/a                 718                 529                 n/a                 418                 680
+    99.1%                 n/a                 645                 n/a                 711                 524                 n/a                 414                 675
+    99.4%                 n/a                 514                 n/a                 551                 408                 n/a                 319                 536
+    99.5%                 n/a                 470                 n/a                 524                 388                 n/a                 303                 512
+    99.5%                 n/a                 463                 n/a                 516                 385                 n/a                 300                 508
+    99.5%                 n/a                 459                 n/a                 512                 382                 n/a                 299                 506
+    99.5%                 n/a                 455                 n/a                 508                 378                 n/a                 296                 504
+    99.6%                 n/a                 362                 n/a                 402                 298                 n/a                 232                 396
+    99.7%                 n/a                 293                 n/a                 345                 255                 n/a                 197                 337
+    99.7%                 n/a                 291                 n/a                 341                 254                 n/a                 196                 335
+    99.7%                 n/a                 288                 n/a                 334                 251                 n/a                 194                 329
+    99.7%                 n/a                 287                 n/a                 333                 250                 n/a                 194                 328
+    99.8%                 n/a                 240                 n/a                 253                 191                 n/a                 147                 250
+    99.9%                 n/a                 206                 n/a                 230                 175                 n/a                 133                 229
+    99.9%                 n/a                 202                 n/a                 n/a                 173                 n/a                 132                 n/a
+    99.9%                 n/a                 197                 n/a                 n/a                 170                 n/a                 n/a                 n/a
+    99.9%                 n/a                 156                 n/a                 n/a                 n/a                 n/a                 n/a                 n/a
+
+======================================================================
+Outputs:
+  log:            /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/pareto_dbpedia_2026-12-03T02-04-50-510Z.log
+  json:           /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/pareto_dbpedia_2026-12-03T02-04-50-510Z.json
+  raw sweep csv:  /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/pareto_dbpedia_2026-12-03T02-04-50-510Z.csv
+  frontier csv:   /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/pareto_dbpedia_2026-12-03T02-04-50-510Z_frontier.csv
+  equal-recall:   /home/mcn9284/pikelet-scratch/bench-v2/dbpedia/pareto_dbpedia_2026-12-03T02-04-50-510Z_equalrecall.csv
+  plot png:       (not written)

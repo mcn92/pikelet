@@ -1,0 +1,89 @@
+label,library,runtime,dtype,tunable,ef_search,recall,recall_std,qps,qps_std,p50_ms,p95_ms,p99_ms,build_s,memory_mb,memory_source,wasm_heap_mb,rss_delta_mb,id_recall,short_results,queries,qps_cv,throughput_reps,graph_cached,note
+pikelet-wasm-u8,pikelet,wasm,u8,true,10,0.69902,0.00000,17914.55,20.60,0.0670,0.1175,0.1496,368.931,426.03,logical_index,499.13,0.00,0.69835,0,9999,0.0011,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,20,0.81802,0.00000,12327.58,92.28,0.0803,0.1193,0.1574,368.931,426.03,logical_index,499.13,0.00,0.81735,0,9999,0.0075,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,40,0.90308,0.00000,7914.79,12.17,0.1264,0.1742,0.2182,368.931,426.03,logical_index,499.13,0.00,0.90244,0,9999,0.0015,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,60,0.93609,0.00000,5873.90,51.65,0.1705,0.2234,0.2663,368.931,426.03,logical_index,499.13,0.00,0.93564,0,9999,0.0088,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,80,0.95253,0.00000,4733.00,43.13,0.2121,0.2701,0.3110,368.931,426.03,logical_index,499.13,0.00,0.95218,0,9999,0.0091,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,100,0.96174,0.00000,3984.41,0.92,0.2549,0.3229,0.3683,368.931,426.03,logical_index,499.13,0.00,0.96148,0,9999,0.0002,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,150,0.97373,0.00000,2838.93,20.95,0.3588,0.4376,0.4866,368.931,426.03,logical_index,499.13,0.00,0.97352,0,9999,0.0074,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,200,0.97878,0.00000,2231.46,9.83,0.4611,0.5584,0.6152,368.931,426.03,logical_index,499.13,0.00,0.97861,0,9999,0.0044,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,300,0.98256,0.00000,1564.03,12.72,0.6628,0.7957,0.8598,368.931,426.03,logical_index,499.13,0.00,0.98241,0,9999,0.0081,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,500,0.98475,0.00000,970.33,2.66,1.0649,1.2592,1.3394,368.931,426.03,logical_index,499.13,0.00,0.98464,0,9999,0.0027,3,0,
+pikelet-wasm-u8,pikelet,wasm,u8,true,800,0.98544,0.00000,632.64,1.80,1.6381,1.9473,2.1064,368.931,426.03,logical_index,499.13,0.00,0.98533,0,9999,0.0028,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,10,0.70074,0.00000,8984.98,63.23,0.1191,0.2344,0.3936,499.954,585.90,logical_index,689.31,0.00,0.70010,0,9999,0.0070,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,20,0.82126,0.00000,5969.70,55.49,0.1660,0.2303,0.2685,499.954,585.90,logical_index,689.31,0.00,0.82060,0,9999,0.0093,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,40,0.90794,0.00000,3723.88,5.93,0.2726,0.3459,0.3885,499.954,585.90,logical_index,689.31,0.00,0.90735,0,9999,0.0016,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,60,0.94238,0.00000,2727.53,9.33,0.3755,0.4627,0.5101,499.954,585.90,logical_index,689.31,0.00,0.94203,0,9999,0.0034,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,80,0.95900,0.00000,2176.63,15.35,0.4846,0.6211,0.7292,499.954,585.90,logical_index,689.31,0.00,0.95873,0,9999,0.0071,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,100,0.96816,0.00000,1814.39,13.42,0.5711,0.6880,0.7377,499.954,585.90,logical_index,689.31,0.00,0.96794,0,9999,0.0074,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,150,0.98021,0.00000,1296.30,5.68,0.8053,0.9648,1.0347,499.954,585.90,logical_index,689.31,0.00,0.98010,0,9999,0.0044,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,200,0.98553,0.00000,1023.07,7.27,1.0290,1.2370,1.3178,499.954,585.90,logical_index,689.31,0.00,0.98546,0,9999,0.0071,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,300,0.99000,0.00000,726.47,1.30,1.4498,1.7584,1.8949,499.954,585.90,logical_index,689.31,0.00,0.98996,0,9999,0.0018,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,500,0.99229,0.00000,471.18,1.66,2.2157,2.7298,2.9160,499.954,585.90,logical_index,689.31,0.00,0.99228,0,9999,0.0035,3,0,
+pikelet-wasm-fp32,pikelet,wasm,f32,true,800,0.99298,0.00000,316.90,0.79,3.2757,4.0720,4.3447,499.954,585.90,logical_index,689.31,0.00,0.99298,0,9999,0.0025,3,0,
+usearch-native-int8,usearch,native,i8,true,10,0.63062,0.00000,15961.82,252.06,0.0700,0.4237,1.0813,204.585,233.36,serialized_index,,299.72,0.62994,0,9999,0.0158,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,20,0.75013,0.00000,10823.62,39.41,0.0922,0.1388,0.1806,204.585,233.36,serialized_index,,299.72,0.74935,0,9999,0.0036,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,40,0.83683,0.00000,6533.85,273.13,0.1515,0.2104,0.2542,204.585,233.36,serialized_index,,299.72,0.83608,0,9999,0.0418,10,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,60,0.86817,0.00000,4902.16,47.03,0.2129,0.2857,0.3509,204.585,233.36,serialized_index,,299.72,0.86744,0,9999,0.0096,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,80,0.88368,0.00000,3901.39,35.47,0.2641,0.3440,0.3938,204.585,233.36,serialized_index,,299.72,0.88297,0,9999,0.0091,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,100,0.89320,0.00000,3252.03,4.67,0.3175,0.4055,0.4581,204.585,233.36,serialized_index,,299.72,0.89251,0,9999,0.0014,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,150,0.90369,0.00000,2245.77,22.10,0.4660,0.6035,0.6974,204.585,233.36,serialized_index,,299.72,0.90305,0,9999,0.0098,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,200,0.90840,0.00000,1786.67,31.84,0.5885,0.7737,0.8903,204.585,233.36,serialized_index,,299.72,0.90778,0,9999,0.0178,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,300,0.91226,0.00000,1276.42,12.41,0.8411,1.0883,1.2329,204.585,233.36,serialized_index,,299.72,0.91167,0,9999,0.0097,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,500,0.91424,0.00000,799.18,32.89,1.3012,1.6243,1.7832,204.585,233.36,serialized_index,,299.72,0.91366,0,9999,0.0412,10,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-int8,usearch,native,i8,true,800,0.91512,0.00000,536.89,2.09,1.9478,2.4076,2.6019,204.585,233.36,serialized_index,,299.72,0.91454,0,9999,0.0039,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-native-f16,usearch,native,f16,true,10,0.64204,0.00000,9896.22,149.96,0.1244,0.3574,0.4810,335.578,355.43,serialized_index,,427.59,0.64121,0,9999,0.0152,3,0,
+usearch-native-f16,usearch,native,f16,true,20,0.77957,0.00000,6797.18,18.72,0.1498,0.2159,0.2560,335.578,355.43,serialized_index,,427.59,0.77861,0,9999,0.0028,3,0,
+usearch-native-f16,usearch,native,f16,true,40,0.88418,0.00000,4177.63,24.26,0.2534,0.5930,0.9241,335.578,355.43,serialized_index,,427.59,0.88325,0,9999,0.0058,3,0,
+usearch-native-f16,usearch,native,f16,true,60,0.92679,0.00000,3043.64,26.19,0.3393,0.4374,0.4924,335.578,355.43,serialized_index,,427.59,0.92598,0,9999,0.0086,3,0,
+usearch-native-f16,usearch,native,f16,true,80,0.94778,0.00000,2411.72,18.22,0.4346,0.5499,0.6106,335.578,355.43,serialized_index,,427.59,0.94696,0,9999,0.0076,3,0,
+usearch-native-f16,usearch,native,f16,true,100,0.96159,0.00000,1975.97,7.75,0.5318,0.6669,0.7283,335.578,355.43,serialized_index,,427.59,0.96082,0,9999,0.0039,3,0,
+usearch-native-f16,usearch,native,f16,true,150,0.97912,0.00000,1390.95,0.70,0.7657,0.9614,1.0638,335.578,355.43,serialized_index,,427.59,0.97844,0,9999,0.0005,3,0,
+usearch-native-f16,usearch,native,f16,true,200,0.98652,0.00000,1080.61,5.14,0.9747,1.2243,1.3270,335.578,355.43,serialized_index,,427.59,0.98590,0,9999,0.0048,3,0,
+usearch-native-f16,usearch,native,f16,true,300,0.99334,0.00000,766.90,4.98,1.3666,1.6687,1.7662,335.578,355.43,serialized_index,,427.59,0.99274,0,9999,0.0065,3,0,
+usearch-native-f16,usearch,native,f16,true,500,0.99697,0.00000,493.74,1.27,2.1252,2.6075,2.7818,335.578,355.43,serialized_index,,427.59,0.99639,0,9999,0.0026,3,0,
+usearch-native-f16,usearch,native,f16,true,800,0.99824,0.00000,324.26,7.95,3.1933,3.9431,4.2528,335.578,355.43,serialized_index,,427.59,0.99766,0,9999,0.0245,10,0,
+usearch-native-fp32,usearch,native,f32,true,10,0.64204,0.00000,8450.35,106.80,0.1254,0.2761,0.4997,391.775,599.58,serialized_index,,671.71,0.64121,0,9999,0.0126,3,0,
+usearch-native-fp32,usearch,native,f32,true,20,0.77957,0.00000,5795.53,40.12,0.1729,0.2617,0.3182,391.775,599.58,serialized_index,,671.71,0.77861,0,9999,0.0069,3,0,
+usearch-native-fp32,usearch,native,f32,true,40,0.88418,0.00000,3555.53,71.06,0.2884,0.3873,0.4495,391.775,599.58,serialized_index,,671.71,0.88325,0,9999,0.0200,3,0,
+usearch-native-fp32,usearch,native,f32,true,60,0.92679,0.00000,2586.19,30.99,0.3900,0.5018,0.5630,391.775,599.58,serialized_index,,671.71,0.92598,0,9999,0.0120,3,0,
+usearch-native-fp32,usearch,native,f32,true,80,0.94778,0.00000,2048.47,31.45,0.5044,0.6362,0.7040,391.775,599.58,serialized_index,,671.71,0.94696,0,9999,0.0154,3,0,
+usearch-native-fp32,usearch,native,f32,true,100,0.96159,0.00000,1669.62,29.99,0.6121,0.7650,0.8350,391.775,599.58,serialized_index,,671.71,0.96082,0,9999,0.0180,3,0,
+usearch-native-fp32,usearch,native,f32,true,150,0.97912,0.00000,1196.69,6.49,0.8916,1.5869,1.9694,391.775,599.58,serialized_index,,671.71,0.97844,0,9999,0.0054,3,0,
+usearch-native-fp32,usearch,native,f32,true,200,0.98652,0.00000,949.00,8.69,1.1156,1.3625,1.4480,391.775,599.58,serialized_index,,671.71,0.98590,0,9999,0.0092,3,0,
+usearch-native-fp32,usearch,native,f32,true,300,0.99334,0.00000,661.77,1.99,1.6003,1.9673,2.1751,391.775,599.58,serialized_index,,671.71,0.99274,0,9999,0.0030,3,0,
+usearch-native-fp32,usearch,native,f32,true,500,0.99697,0.00000,432.53,1.06,2.4427,3.0107,3.2514,391.775,599.58,serialized_index,,671.71,0.99639,0,9999,0.0024,3,0,
+usearch-native-fp32,usearch,native,f32,true,800,0.99824,0.00000,285.48,0.92,3.7093,4.6209,5.0691,391.775,599.58,serialized_index,,671.71,0.99766,0,9999,0.0032,3,0,
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,10,0.62798,0.00000,9401.55,381.76,0.1073,0.1653,0.2029,346.633,233.37,serialized_index,778.56,805.63,0.62731,0,9999,0.0406,10,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,20,0.74920,0.00000,6313.15,30.91,0.1663,0.2351,0.2735,346.633,233.37,serialized_index,778.56,805.63,0.74843,0,9999,0.0049,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,40,0.83683,0.00000,3695.31,44.87,0.2688,0.3549,0.3996,346.633,233.37,serialized_index,778.56,805.63,0.83606,0,9999,0.0121,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,60,0.86857,0.00000,2725.59,93.75,0.3718,0.4717,0.5259,346.633,233.37,serialized_index,778.56,805.63,0.86787,0,9999,0.0344,10,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,80,0.88367,0.00000,2222.66,34.16,0.4907,0.6535,0.7314,346.633,233.37,serialized_index,778.56,805.63,0.88297,0,9999,0.0154,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,100,0.89281,0.00000,1851.09,9.50,0.5671,0.7067,0.7862,346.633,233.37,serialized_index,778.56,805.63,0.89213,0,9999,0.0051,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,150,0.90345,0.00000,1302.05,19.65,0.8211,1.0927,1.2558,346.633,233.37,serialized_index,778.56,805.63,0.90282,0,9999,0.0151,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,200,0.90828,0.00000,1022.32,19.93,1.0456,1.3478,1.5707,346.633,233.37,serialized_index,778.56,805.63,0.90767,0,9999,0.0195,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,300,0.91207,0.00000,716.20,10.80,1.4429,1.7745,1.9146,346.633,233.37,serialized_index,778.56,805.63,0.91151,0,9999,0.0151,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,500,0.91406,0.00000,459.04,2.31,2.3573,3.1885,3.6465,346.633,233.37,serialized_index,778.56,805.63,0.91350,0,9999,0.0050,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-int8,usearch-wasm,wasm,i8,true,800,0.91485,0.00000,301.90,1.61,3.4789,4.3403,4.7870,346.633,233.37,serialized_index,778.56,805.63,0.91429,0,9999,0.0053,3,0,"cosine-ranked: USearch's i8 cast normalizes each vector, and base norms vary (cv 0.001), so this is not an L2 result"
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,10,0.64325,0.00000,7714.56,300.42,0.1299,0.2128,0.2706,452.536,599.58,serialized_index,1400.88,1425.88,0.64247,0,9999,0.0389,10,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,20,0.78140,0.00000,5081.77,97.79,0.1949,0.2745,0.3195,452.536,599.58,serialized_index,1400.88,1425.88,0.78048,0,9999,0.0192,5,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,40,0.88351,0.00000,3073.16,54.19,0.3294,0.4291,0.4867,452.536,599.58,serialized_index,1400.88,1425.88,0.88263,0,9999,0.0176,3,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,60,0.92561,0.00000,2273.51,41.67,0.4537,0.5697,0.6239,452.536,599.58,serialized_index,1400.88,1425.88,0.92477,0,9999,0.0183,4,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,80,0.94767,0.00000,1801.55,26.32,0.5707,0.7048,0.7688,452.536,599.58,serialized_index,1400.88,1425.88,0.94684,0,9999,0.0146,3,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,100,0.96114,0.00000,1510.98,17.94,0.6870,0.8388,0.9065,452.536,599.58,serialized_index,1400.88,1425.88,0.96036,0,9999,0.0119,3,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,150,0.97859,0.00000,1077.76,12.93,0.9591,1.1610,1.2374,452.536,599.58,serialized_index,1400.88,1425.88,0.97788,0,9999,0.0120,3,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,200,0.98626,0.00000,829.92,2.97,1.2277,1.4872,1.5716,452.536,599.58,serialized_index,1400.88,1425.88,0.98559,0,9999,0.0036,3,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,300,0.99302,0.00000,593.00,0.81,1.7552,2.1294,2.2640,452.536,599.58,serialized_index,1400.88,1425.88,0.99237,0,9999,0.0014,3,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,500,0.99676,0.00000,381.10,4.00,2.7639,3.3927,3.6595,452.536,599.58,serialized_index,1400.88,1425.88,0.99613,0,9999,0.0105,3,0,
+usearch-wasm-fp32,usearch-wasm,wasm,f32,true,800,0.99795,0.00000,250.73,1.56,4.1560,5.2340,5.8814,452.536,599.58,serialized_index,1400.88,1425.88,0.99732,0,9999,0.0062,3,0,
+hnswlib-fp32,hnswlib,,f32,true,10,0.64100,0.00000,12484.34,177.95,0.0826,0.1457,0.2149,253.469,,,,634.64,0.64019,0,9999,0.0143,3,0,
+hnswlib-fp32,hnswlib,,f32,true,20,0.77964,0.00000,8894.52,397.98,0.1075,0.1617,0.1958,253.469,,,,634.64,0.77872,0,9999,0.0447,10,0,
+hnswlib-fp32,hnswlib,,f32,true,40,0.88237,0.00000,6080.33,80.52,0.1624,0.2216,0.2610,253.469,,,,634.64,0.88146,0,9999,0.0132,3,0,
+hnswlib-fp32,hnswlib,,f32,true,60,0.92517,0.00000,4645.44,26.69,0.2189,0.2884,0.3316,253.469,,,,634.64,0.92423,0,9999,0.0057,3,0,
+hnswlib-fp32,hnswlib,,f32,true,80,0.94714,0.00000,3712.59,60.85,0.2659,0.3412,0.3894,253.469,,,,634.64,0.94628,0,9999,0.0164,3,0,
+hnswlib-fp32,hnswlib,,f32,true,100,0.96052,0.00000,3161.03,60.64,0.3210,0.4095,0.4777,253.469,,,,634.64,0.95975,0,9999,0.0192,6,0,
+hnswlib-fp32,hnswlib,,f32,true,150,0.97817,0.00000,2299.32,20.35,0.4488,0.5565,0.6074,253.469,,,,634.64,0.97746,0,9999,0.0088,3,0,
+hnswlib-fp32,hnswlib,,f32,true,200,0.98555,0.00000,1796.47,15.60,0.5787,0.7438,0.8538,253.469,,,,634.64,0.98483,0,9999,0.0087,3,0,
+hnswlib-fp32,hnswlib,,f32,true,300,0.99248,0.00000,1285.08,11.32,0.8136,1.0011,1.0734,253.469,,,,634.64,0.99180,0,9999,0.0088,3,0,
+hnswlib-fp32,hnswlib,,f32,true,500,0.99622,0.00000,825.44,9.11,1.2714,1.6048,1.8102,253.469,,,,634.64,0.99556,0,9999,0.0110,3,0,
+hnswlib-fp32,hnswlib,,f32,true,800,0.99747,0.00000,553.16,3.99,1.8520,2.2959,2.4439,253.469,,,,634.64,0.99670,0,9999,0.0072,3,0,

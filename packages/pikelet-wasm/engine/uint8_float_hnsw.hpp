@@ -1320,6 +1320,22 @@ private:
         }
         q_centered_sum_ = csum;
         q_centered_norm2_ = cnorm2;
+        // Error bound for query_dot_bytes(): a float32 dot product whose
+        // longest rounding chain has n steps is within gamma_n * sum|q~_d * x_d|
+        // of the exact value (gamma_n = n*u / (1 - n*u), u = 2^-24), and
+        // sum|q~_d * x_d| <= ||q~|| * sqrt(sum(x^2)) by Cauchy-Schwarz. With
+        // SIMD each lane accumulates dims/16 terms, then 2 vector adds, 3
+        // lane adds and the scalar tail; without it the chain is every
+        // dimension. One more step covers the rounded product when the
+        // multiply-add is not fused.
+#ifdef UINT8_HNSW_WASM_SIMD
+        const double chain = static_cast<double>(dims_ / 16 + 5 + dims_ % 16 + 1);
+#else
+        const double chain = static_cast<double>(dims_ + 1);
+#endif
+        const double nu = chain * 0x1p-24;
+        dot_gamma_ = nu / (1.0 - nu);
+        dot_error_scale_ = 2.0 * dot_gamma_ * std::sqrt(cnorm2);
     }
 
     // sum(q) accumulated in the same lanes and order as asymmetric_cosine()
@@ -1371,11 +1387,16 @@ private:
         return raw;
     }
 
-    // The positive terms bound the size of what cancels; q~ . x is the one
-    // float32 input, accurate to a small multiple of 2^-24 of that size.
-    // A result below 2^-10 of it is too close to that error to order rows
-    // by, so it falls back to the per-dimension formula. On ordinary data
-    // that is near-duplicates only.
+    // q~ . x is the one float32 input; every other term is formed in double
+    // from exact values, so the distance's error is the dot product's,
+    // scaled by 2s: at most err = 2*gamma*s*||q~||*sqrt(sum(x^2)) (see
+    // prepare_query_terms()), plus a few double ulps of the cancelling
+    // terms. A result within 64 * err of zero could be off by more than
+    // 1/64 of itself, too much to order rows by, so it falls back to the
+    // per-dimension formula. That bound is worst case and the cancelling
+    // terms are exact, so on ordinary data this is near-duplicates only.
+    // err <= gamma * magnitude (AM-GM on its two factors), which gives a
+    // cheap first test that skips the square root for almost every row.
     float query_l2(uint32_t id) const {
         const uint8_t* rec = row_record(id);
         float s, o;
@@ -1393,7 +1414,11 @@ private:
             + 2.0 * oc * sd * static_cast<double>(sum_x)
             - 2.0 * oc * q_centered_sum_
             - 2.0 * sd * static_cast<double>(dot);
-        if (dist <= magnitude * (1.0 / 1024.0)) return asymmetric_l2(cached_query_, id);
+        const double slack = magnitude * 0x1p-50;
+        if (dist <= 64.0 * (dot_gamma_ * magnitude + slack)) {
+            const double err = dot_error_scale_ * sd * std::sqrt(static_cast<double>(sum_x2)) + slack;
+            if (dist <= 64.0 * err) return asymmetric_l2(cached_query_, id);
+        }
         return static_cast<float>(dist);
     }
 
@@ -2163,6 +2188,8 @@ private:
     std::vector<float> centered_query_;
     double q_centered_sum_ = 0.0;
     double q_centered_norm2_ = 0.0;
+    double dot_gamma_ = 0.0;           // l2: rounding bound of query_dot_bytes()
+    double dot_error_scale_ = 0.0;     // l2: 2 * dot_gamma_ * ||q~||
     mutable uint32_t touch_sink_ = 0;
 
     const float* cached_query_;
