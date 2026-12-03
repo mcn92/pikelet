@@ -1932,6 +1932,11 @@ console.log('rerank gap: a manifest recommendedGap is a floor under the source\'
         httpRangeSource('https://example.invalid/x.pikelet').preferredGapBytes === 256 * 1024);
     check('an explicit preferredGapBytes still wins',
         httpRangeSource('https://example.invalid/x.pikelet', { preferredGapBytes: 4096 }).preferredGapBytes === 4096);
+    const nodeEntry = await import('../packages/pikelet-wasm/complete/index.node.mjs');
+    check('the Node entry coalesces within 64 KiB by default',
+        nodeEntry.httpRangeSource('https://example.invalid/x.pikelet').preferredGapBytes === 64 * 1024);
+    check('the Node entry still takes an explicit preferredGapBytes',
+        nodeEntry.httpRangeSource('https://example.invalid/x.pikelet', { preferredGapBytes: 4096 }).preferredGapBytes === 4096);
 
     // Reads one query costs, on a pack whose manifest hints `hint` (or none),
     // over a source that prefers `prefer`. A fresh open per measurement, so

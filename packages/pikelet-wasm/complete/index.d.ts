@@ -44,7 +44,8 @@ export declare function httpRangeSource(url: string, options?: {
   preferredParallelism?: number;
   /**
    * Rows of the vector rerank closer than this many bytes are fetched in
-   * one request, reading the bytes between them. Default 256 KiB. A pack's
+   * one request, reading the bytes between them. Default 256 KiB, or 64 KiB
+   * from the Node entry ('pikelet-wasm/complete' under Node). A pack's
    * manifest recommendedGap applies only when it is wider.
    */
   preferredGapBytes?: number;

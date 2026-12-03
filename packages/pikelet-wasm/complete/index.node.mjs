@@ -11,6 +11,11 @@ export * from './index.mjs';
 export { nodeFetch };
 export { diskBlobCache, defaultBlobCacheDir, DEFAULT_BLOB_CACHE_BYTES, DEFAULT_SMALL_CACHE_BYTES } from './blob-cache.node.mjs';
 
+// Node coalesces rerank rows within 64 KiB, not the portable 256 KiB: Node
+// runs many requests at once cheaply, so the bytes a wide gap reads cost more
+// than the requests it saves. On the 648 MB wiki pack over R2 (100 queries,
+// rows uncached), the median query took 781 ms at 64 KiB and 1,490 ms at
+// 256 KiB; browsers, where each request costs more, measured the reverse.
 export function httpRangeSource(url, options = {}) {
-    return portableHttpRangeSource(url, { fetch: nodeFetch, ...options });
+    return portableHttpRangeSource(url, { fetch: nodeFetch, preferredGapBytes: 64 * 1024, ...options });
 }

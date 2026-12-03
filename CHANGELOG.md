@@ -8,6 +8,22 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
+## Unreleased
+
+### Changed
+
+- **Remote packs answer faster from Node.** Node's `httpRangeSource`
+  (the `pikelet-wasm/complete` Node entry, which `pikelet query` and
+  `pikelet mcp` use for URL packs) now merges rerank rows within 64 KiB
+  of each other, not 256 KiB. Node runs many requests at once cheaply,
+  so the extra bytes a wider gap reads cost more than the requests it
+  saves. On the 648 MB Wikipedia pack over R2 (100 queries, rows
+  uncached), the median query went from 1,490 to 781 ms and the mean
+  from 1,673 to 1,097 ms, reading 1.9 instead of 4.9 MB, with the same
+  results. Browsers keep 256 KiB: measured the same way in Chromium,
+  256 KiB stays faster there (median 2,489 ms against 3,051 ms at
+  64 KiB). `preferredGapBytes` and a query's `gap` still override it.
+
 ## pikelet-wasm 0.17.0 / pikelet 0.17.0 — 2026-12-02
 
 Pikelet removes what the format freeze should not carry. Readers refuse
