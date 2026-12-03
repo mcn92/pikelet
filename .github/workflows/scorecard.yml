@@ -14,8 +14,9 @@ on:
   push:
     branches: [ "main" ]
 
-# Declare default permissions as read only.
-permissions: read-all
+# Read-only by default; the job adds only what uploading needs.
+permissions:
+  contents: read
 
 jobs:
   analysis:
