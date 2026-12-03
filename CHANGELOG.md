@@ -39,7 +39,10 @@ is 1.3-1.8x faster and returns the same results. Both packages move to
 
   Every pack `compile` has written since 0.5.0 is format 2 with a
   format-2 sketch; packs from before the rename are the ones most likely
-  to be refused.
+  to be refused. The shelf in `packs/packs.json` now points at the
+  `shelf-packs-v2` release, recompiled so 0.17 opens them; the Wikipedia
+  pack it listed before (`artifact-wiki-inline-v4`) is one that is
+  refused.
 - **`matchQuality` and `confidence` are gone from query results.**
   `query()` returns `{ results, grounding }` on a single file and on a
   chain. `showAbstained` is ignored, so a pre-0.15 pack whose fit says

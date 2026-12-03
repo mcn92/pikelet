@@ -194,10 +194,10 @@ npx pikelet mcp --pack astro.pikelet --pack team-handbook.pikelet
 `--pack` also takes a URL — packs are range-read off dumb HTTP, never
 downloaded whole. One line attaches 456k passages of Simple English
 Wikipedia; mounting transfers a ~52 MiB resident slice and each question
-costs ~127 range requests against the 649 MiB file:
+costs ~127 range requests against the 648 MiB file:
 
 ```bash
-npx pikelet mcp --pack https://github.com/mcn92/pikelet/releases/download/artifact-wiki-inline-v4/pancake-wiki-inline.pancake
+npx pikelet mcp --pack https://github.com/mcn92/pikelet/releases/download/shelf-packs-v2/simple-wikipedia.pikelet
 ```
 
 Most of a URL mount is two regions the pack commits to by sha256: the

@@ -27,7 +27,7 @@ data-prep step `one-file-search`'s wiki-scale scripts consume directly.
 If you have 15 seconds instead, search a published pack where it sits:
 
 ```bash
-npx pikelet query "https://github.com/mcn92/pikelet/releases/download/knowledge-packs-v1/rust-book.pikelet#21f86277770e02b574ec18ceaa708c0526a93843fece63345cb8ba67551c9e03" "how do I borrow a value mutably"
+npx pikelet query "https://github.com/mcn92/pikelet/releases/download/shelf-packs-v2/rust-book.pikelet#280e5dc6a14e1035e10f75cb5e72644a2e3bd3b3a5f01764b55cec9bf21226b2" "how do I borrow a value mutably"
 ```
 
 The CLI range-reads the Rust book pack from a GitHub release, checks it
