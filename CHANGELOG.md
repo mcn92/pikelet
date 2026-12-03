@@ -8,7 +8,7 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
-## pikelet-wasm 0.17.0 / pikelet 0.17.0 — unreleased
+## pikelet-wasm 0.17.0 / pikelet 0.17.0 — 2026-12-02
 
 Pikelet removes what the format freeze should not carry. Readers refuse
 files from before format 2's integrity guarantees and from before the
