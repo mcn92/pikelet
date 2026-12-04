@@ -1,10 +1,12 @@
-// node kernel_run.mjs <name> <bits: 8|5> <rag_out file> -- reruns a
+// node kernel_run.mjs <name> <bits: 8|5|4> <rag_out file> -- reruns a
 // rag_ref.py condition through llama_kernel.cpp from the same prompt ids (greedy,
 // 48 tokens), reports how many replies equal torch's and the speed, and
 // writes the kernel's replies as rag_out-<name>-kernel-u<bits>-<condition>.json
-// for rag_score.mjs.
+// for rag_score.mjs. THREADS=n runs llama-mt.mjs with n threads (same
+// logits); bits 4 runs a u4 blob as stored.
 import { readFileSync, writeFileSync } from 'node:fs';
-import createLlama from './llama.mjs';
+import { fileURLToPath } from 'node:url';
+import { loadBlob } from './load_blob.mjs';
 import { createBpeFromJson } from './bpe.mjs';
 
 const HERE = new URL('.', import.meta.url);
@@ -16,23 +18,25 @@ const bpe = createBpeFromJson(tokJson);
 const dec = new TextDecoder();
 const STOP = new Set([tokJson.eos, tokJson.specials['<|im_end|>']]);
 
+const THREADS = Number(process.env.THREADS || 1);
+const { default: createLlama } = await import(THREADS > 1 ? './llama-mt.mjs' : './llama.mjs');
 const mod = await createLlama();
-const raw = readFileSync(new URL(`${NAME}-u${BITS}.bin`, HERE));
-let blob = mod._malloc(raw.length);
-mod.HEAPU8.set(raw, blob);
+if (THREADS > 1) mod._llama_set_threads(THREADS);
+// Pointers can pass 2 GB with a large blob: read them unsigned (>>> 0).
+let blob = loadBlob(mod, fileURLToPath(new URL(`${NAME}-u${BITS}.bin`, HERE))).ptr;
 if (BITS === '5') {
-  const out = mod._malloc(Number(mod._llama_expand_u5(blob, 0)));
+  const out = mod._malloc(Number(mod._llama_expand_u5(blob, 0))) >>> 0;
   mod._llama_expand_u5(blob, out);
   mod._free(blob);
   blob = out;
 }
-if (mod._llama_init(blob, BITS === '5' ? 6 : 8, 2048)) throw new Error('llama_init');
+if (mod._llama_init(blob, BITS === '5' ? 6 : Number(BITS), 2048)) throw new Error('llama_init');
 const V = mod._llama_dim(0);
-const idsPtr = mod._malloc(4 * 256), lg = mod._malloc(4 * V);
+const idsPtr = mod._malloc(4 * 256) >>> 0, lg = mod._malloc(4 * V) >>> 0;
 const fwd = (ids, pos0) => {
-  mod.HEAP32.set(ids, idsPtr >> 2);
+  mod.HEAP32.set(ids, idsPtr >>> 2);
   if (mod._llama_forward(blob, idsPtr, ids.length, pos0, lg, 0)) throw new Error('llama_forward');
-  const row = mod.HEAPF32.subarray(lg >> 2, (lg >> 2) + V);
+  const row = mod.HEAPF32.subarray(lg >>> 2, (lg >>> 2) + V);
   let b = 0; for (let i = 1; i < V; i++) if (row[i] > row[b]) b = i;
   return b;
 };

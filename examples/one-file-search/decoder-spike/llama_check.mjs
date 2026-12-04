@@ -1,4 +1,4 @@
-// node llama_check.mjs <name> <bits: 8|5> -- llama_kernel.cpp against the torch
+// node llama_check.mjs <name> <bits: 8|5|4> -- llama_kernel.cpp against the torch
 // references from llama_ref.py (the model with the blob's own dequantized
 // weights): tokenizer ids, chat-prompt logits and greedy text, and a
 // teacher-forced long text decoded one token per call and in 200-token
@@ -33,7 +33,7 @@ if (THREADS > 1) console.log(`threads: ${mod._llama_set_threads(THREADS)}`);
 // index the heap with >>>, never >>. The blob is read straight into the
 // module's memory (load_blob.mjs), with no JavaScript copy kept.
 let blob = loadBlob(mod, fileURLToPath(new URL(`${NAME}-u${BITS}.bin`, HERE))).ptr;
-let fmt = 8;
+let fmt = Number(BITS);
 if (BITS === '5') {
   const size = Number(mod._llama_expand_u5(blob, 0));
   const out = mod._malloc(size) >>> 0;

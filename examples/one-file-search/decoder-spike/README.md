@@ -6,10 +6,10 @@ a spike, not a feature: nothing here is part of either package.
 
 - **Two dependency-free WASM kernels.** `decoder.cpp` runs GPT-Neo
   (TinyStories-33M and TinyStories-Instruct-33M). `llama_kernel.cpp` runs
-  Llama-architecture models (SmolLM2-135M, 360M and 1.7B Instruct), single-
-  threaded or on WebAssembly threads. Both reuse
-  `encoder-spike/encoder.cpp`'s weight format and integer GEMM. The
-  single-threaded modules are 57 KB and 42 KB.
+  Llama-architecture models (SmolLM2-135M, 360M and 1.7B Instruct,
+  SmolLM3-3B, Qwen3-1.7B), single-threaded or on WebAssembly threads. Both
+  reuse `encoder-spike/encoder.cpp`'s weight format and integer GEMM. The
+  single-threaded modules are 57 KB and 45 KB.
 - **Faithful to torch.** Greedy text matches torch running the same
   quantized weights token for token, and the kernel's perplexity matches
   torch's to four decimal places.
@@ -279,6 +279,57 @@ THREADS=6 node llama_check.mjs smollm2-1.7b 8
   position 10 and 0.02 by 999.
 - Perplexity: fp32 4.0089, u8 4.0018; u8 costs nothing measurable.
 
+### u4, SmolLM3-3B and Qwen3-1.7B
+
+Three additions take the kernel past SmolLM2:
+
+- **u4 (format 4).** Blocks of 32 weights, two per byte (weight j in the
+  low nibble of byte j, j+16 in the high), f32 scale and offset per block,
+  read by the GEMM as stored. It halves u8's memory, for models whose u8
+  weights would not fit in wasm32's 4 GB.
+- **No-RoPE layers.** A 64-bit mask in the header (int32 fields 12-13)
+  names layers that attend without rotary embeddings (SmolLM3's every
+  fourth layer).
+- **Per-head q/k RMSNorm.** Header field 14 holds flags; with bit 0 set,
+  each layer carries q_norm and k_norm (HD weights each, after attn_norm)
+  and every query and key head is RMS-normalized before RoPE (Qwen3).
+
+Blobs written before these fields existed have zeros there and read as
+before (360M u8 still hashes afe3fad5). `export_llama.py` now reads the
+checkpoint's safetensors one tensor at a time (a 3B model exports in
+7.3 GB), takes `head_dim` from the config (Qwen3's 128 is not D/H), and
+writes the tokenizer's own split regex, `ignore_merges` and Unicode
+normalizer (Qwen's NFC) for `bpe.mjs`.
+
+```bash
+python3 export_llama.py 4 HuggingFaceTB/SmolLM3-3B smollm3-3b
+REF_DTYPE=bf16 python3 llama_ref.py HuggingFaceTB/SmolLM3-3B smollm3-3b 4
+THREADS=6 node llama_check.mjs smollm3-3b 4
+
+SKIP_DEQ=1 python3 export_llama.py 8 Qwen/Qwen3-1.7B qwen3-1.7b
+python3 llama_ref.py Qwen/Qwen3-1.7B qwen3-1.7b 8
+THREADS=6 node llama_check.mjs qwen3-1.7b 8
+```
+
+- **u4 on 360M:** the kernel matches torch on the same u4 weights (998 of
+  1,000 teacher-forced tokens), but perplexity goes from 4.995 to 5.829.
+  Naive min/max u4 is too lossy to be the answer for larger models either.
+- **SmolLM3-3B, u4:** 2.31 GB blob, 2.8 GB process memory, 6 threads read
+  10 tokens/s and generate 7. Without room for a dequantized f32 copy, the
+  reference is the unquantized bf16 model, so this measures quantization:
+  the top token agrees on 887 of 1,000, and greedy chat replies diverge
+  within a few tokens. Not usable at this quantizer.
+- **Qwen3-1.7B, u8:** 1.94 GB blob. A 4-layer random-weight Qwen3 (HD 128
+  with D/H 64) matches torch on 1,000 of 1,000 tokens (largest logit
+  difference 0.0003). The real model: 1,000 of 1,000 teacher-forced
+  tokens, perplexity fp32 6.106 and u8 6.084; greedy chat replies match for
+  8/8 and 40/40 tokens and part at token 13 of the third, a near tie.
+  Tokenizer: 1,209 of 1,209 test cases identical to Hugging Face. 6
+  threads read 34 tokens/s and generate 14. Qwen3-1.7B has no separate
+  instruct release; the chat template's `enable_thinking=False`
+  (`llama_ref.py`, `rag_ref.py`) opens each reply with an empty
+  `<think></think>` block.
+
 ### Chat
 
 ```bash
@@ -352,6 +403,33 @@ The kernel gives the same reply as torch on all 100 top-3 items (prompt
 reading 38 tokens/s, so a 561-token prompt takes 14.6 s; generation 21
 tokens/s).
 
+Larger models, top 3 passages, u8 on the kernel at 6 threads:
+
+| Model | Gate | Answerable correct | Declined (of 30) | Confident errors |
+| --- | --- | ---: | ---: | ---: |
+| SmolLM2-1.7B | none | 52/70 | 14/30 | 27 |
+| SmolLM2-1.7B | names | 50/70 | 24/30 | 16 |
+| Qwen3-1.7B | none | 66/70 | 29/30 | 2 |
+| Qwen3-1.7B | names | 64/70 | 29/30 | 2 |
+
+SmolLM2-1.7B declines more than 360M but reads worse: it declines seven
+questions whose answer is in the top passage, and some replies just echo
+the question. Qwen3-1.7B gets 95 of 100 right (an answer or a correct
+decline) with no gate; the name check only turns two of its correct answers
+into declines. Its kernel replies match torch on 97 of 100 (prompt reading
+34 tokens/s, 15.9 s for a mean 549-token prompt; generation 14 tokens/s).
+
+```bash
+DEVICE=cpu python3 rag_ref.py Qwen/Qwen3-1.7B qwen3-1.7b fp32 rag3
+THREADS=6 node kernel_run.mjs qwen3-1.7b 8 rag_out-qwen3-1.7b-fp32-rag3.json
+node rag_score.mjs rag_out-qwen3-1.7b-kernel-u8-rag3.json
+```
+
+`rag_ref.py`'s `PROMPT=quote` (quote the supporting sentence, then answer)
+and `PROMPT=answer` (no decline instruction) were tried on SmolLM2-1.7B and
+did worse: without the decline line it never declines, and it paraphrases
+rather than copies the sentence. `ITEMS=a01,u03` runs a subset.
+
 ## Streaming the vocabulary (simulation)
 
 `record_candidates.mjs` and `remote_rows_sim.py` ask whether the exact
@@ -378,7 +456,8 @@ as soon as the text is tokenized.
 
 TinyStories data and models (roneneldan/TinyStories, CDLA-Sharing-1.0):
 `score_items.json` and `instruct_items.json` hold token ids and text
-derived from its validation files. SmolLM2 (HuggingFaceTB, Apache-2.0). SQuAD
+derived from its validation files. SmolLM2 and SmolLM3 (HuggingFaceTB,
+Apache-2.0). Qwen3 (Qwen, Apache-2.0). SQuAD
 v2 (CC BY-SA 4.0) is downloaded by `grounded_items.py`, not checked in.
 `data/pack_qa_items.json` quotes answers from Simple English Wikipedia
 (CC BY-SA 4.0); the pack is at

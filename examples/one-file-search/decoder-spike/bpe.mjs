@@ -1,7 +1,10 @@
 // GPT-2 byte-level BPE (vocab.json + merges.txt), encode and decode. For
 // SmolLM2-style tokenizers (llama-tokenizer/<name>.json from export_llama.py),
-// createBpeFromJson adds special tokens (matched literally before BPE) and
-// the Digits pre-tokenizer (every digit its own piece).
+// createBpeFromJson adds special tokens (matched literally before BPE), the
+// Digits pre-tokenizer (every digit its own piece), the tokenizer's own split
+// pattern (Llama-3-style tokenizers such as SmolLM3's), ignoreMerges (a
+// piece already in the vocabulary is one token, without merging) and a
+// Unicode normalization form applied to the text first (Qwen's NFC).
 const PAT = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
 
 function byteTable() {
@@ -17,11 +20,12 @@ function byteTable() {
   return enc;
 }
 
-export function createBpeFromJson({ vocab, merges, specials = {}, individualDigits = false }) {
-  return createBpe(vocab, merges, { specials, individualDigits });
+export function createBpeFromJson({ vocab, merges, specials = {}, individualDigits = false, pattern, ignoreMerges = false, normalize }) {
+  return createBpe(vocab, merges, { specials, individualDigits, pattern, ignoreMerges, normalize });
 }
 
-export function createBpe(vocab, merges, { specials = {}, individualDigits = false } = {}) {
+export function createBpe(vocab, merges, { specials = {}, individualDigits = false, pattern, ignoreMerges = false, normalize } = {}) {
+  const pat = pattern ? new RegExp(pattern, 'gu') : PAT;
   const ranks = new Map();
   const mergeList = Array.isArray(merges) ? merges : merges.split('\n').filter((l) => l && !l.startsWith('#version'));
   mergeList.forEach((l, i) => ranks.set(l, i));
@@ -39,6 +43,7 @@ export function createBpe(vocab, merges, { specials = {}, individualDigits = fal
 
   function bpe(word) {
     if (cache.has(word)) return cache.get(word);
+    if (ignoreMerges && vocab[word] !== undefined) { cache.set(word, [word]); return [word]; }
     let parts = [...word];
     while (parts.length > 1) {
       let best = -1, bestRank = Infinity;
@@ -62,13 +67,14 @@ export function createBpe(vocab, merges, { specials = {}, individualDigits = fal
   return {
     encode(text) {
       const ids = [];
+      if (normalize) text = text.normalize(normalize);
       const pieces = specialRe ? text.split(specialRe) : [text];
       for (const piece of pieces) {
         if (!piece) continue;
         if (specialRe && specials[piece] !== undefined) { ids.push(specials[piece]); continue; }
         for (const seg of individualDigits ? piece.split(/(\p{N})/u) : [piece]) {
           if (!seg) continue;
-          for (const m of seg.matchAll(PAT)) {
+          for (const m of seg.matchAll(pat)) {
             const word = Array.from(utf8.encode(m[0]), (b) => byteEnc[b]).join('');
             for (const p of bpe(word)) ids.push(vocab[p]);
           }

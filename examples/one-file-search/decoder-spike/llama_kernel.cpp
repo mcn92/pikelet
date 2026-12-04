@@ -7,9 +7,14 @@
 // (rotate-half, as Hugging Face's Llama) instead of a position table;
 // grouped-query attention scaled by 1/sqrt(HD) with no window; a SwiGLU FFN
 // (silu(gate) * up, then down) and no biases. Weight formats: 8 (u8 blocks
-// of 64, f32 s/o) and 6 (u5 expanded at load by llama_expand_u5: u8 codes in
-// blocks of 32, f32 s/o). The u5 file format (5) is only read by the
-// expansion.
+// of 64, f32 s/o), 4 (u4 blocks of 32, f32 s/o, read by the GEMM as stored:
+// half the memory of 8, for models whose u8 weights would not fit in wasm32)
+// and 6 (u5 expanded at load by llama_expand_u5: u8 codes in blocks of 32,
+// f32 s/o). The u5 file format (5) is only read by the expansion. Layers
+// named in the header's no-RoPE mask (SmolLM3's every fourth layer) attend
+// without rotary embeddings. With the header's q/k-norm flag (Qwen3), each
+// head's query and key vectors get an RMSNorm over the head (weights HD,
+// shared by all heads of a layer) before the rotary embedding.
 //
 // Built with -pthread (llama-mt.mjs), llama_set_threads(n) starts n-1 worker
 // threads sharing the module's memory. Each GEMM splits its output rows
@@ -34,21 +39,25 @@ constexpr int32_t MAGIC = 0x314D4C4C;  // "LLM1"
 
 int V, D, F, L, H, KVH, HD, KVD, QD, MAXCTX, g_fmt;
 bool g_tied;
+uint64_t g_nope;  // bit i: layer i uses no rotary embeddings
+bool g_qknorm;    // per-head RMSNorm on q and k (Qwen3)
 float g_theta, g_eps;
 
 struct QuantMat { const uint8_t* q; const uint8_t* h; const void* s; const void* o; };
-struct Layer { const float *attn_norm, *ffn_norm; QuantMat wq, wk, wv, wo, wg, wu, wd; };
+struct Layer { const float *attn_norm, *ffn_norm, *q_norm, *k_norm; QuantMat wq, wk, wv, wo, wg, wu, wd; };
 struct Layout { QuantMat embed, head; Layer layer[MAXL]; const float* norm; };
 
 const uint8_t* cur;
 const float* take_f32(int n) { const float* p = (const float*)cur; cur += (size_t)n * 4; return p; }
 // Format 5 (u5 file): nibble plane rows*cols/2, high-bit plane
-// rows*ceil(cols/128)*16, f16 s/o per block of 32. Formats 8 and 6: u8
-// codes, f32 s/o per block of 64 (8) or 32 (6).
+// rows*ceil(cols/128)*16, f16 s/o per block of 32. Format 4: nibble plane
+// rows*cols/2 (per block of 32, weight j in the low nibble of byte j and
+// j+16 in the high), f32 s/o per block of 32. Formats 8 and 6: u8 codes,
+// f32 s/o per block of 64 (8) or 32 (6).
 QuantMat take_quant(int fmt, int rows, int cols) {
     QuantMat m;
     const size_t n = (size_t)rows * cols;
-    m.q = cur; cur += fmt == 5 ? n / 2 : n;
+    m.q = cur; cur += (fmt == 5 || fmt == 4) ? n / 2 : n;
     m.h = cur; if (fmt == 5) cur += (size_t)rows * ((cols + 127) / 128) * 16;
     const size_t nb = n / (fmt == 8 ? B8 : QB), sb = fmt == 5 ? 2 : 4;
     m.s = cur; cur += nb * sb;
@@ -61,6 +70,8 @@ void fill_layout(const uint8_t* blob, int fmt, Layout& lay) {
     for (int i = 0; i < L; i++) {
         Layer& ly = lay.layer[i];
         ly.attn_norm = take_f32(D);
+        ly.q_norm = g_qknorm ? take_f32(HD) : nullptr;
+        ly.k_norm = g_qknorm ? take_f32(HD) : nullptr;
         ly.wq = take_quant(fmt, QD, D); ly.wk = take_quant(fmt, KVD, D); ly.wv = take_quant(fmt, KVD, D);
         ly.wo = take_quant(fmt, D, QD);
         ly.ffn_norm = take_f32(D);
@@ -100,28 +111,41 @@ void quantize_acts(const float* X, int seq, int cols) {
     }
 }
 
-// decoder.cpp's gemm_int_tile for u8 codes (formats 8 and 6).
+// decoder.cpp's gemm_int_tile for u8 codes (formats 8 and 6) and u4 nibbles
+// (format 4).
 template <int NT, int FMT>
 void gemm_int_tile(const QuantMat& m, int r0, int r1, int rows, int cols, int t0, float* Y) {
     constexpr int BS = FMT == 8 ? B8 : QB;
     constexpr int NV = BS / 8;
+    constexpr bool NIB = FMT == 4;
     const int nblocks = cols / BS;
+    const size_t rowBytes = NIB ? (size_t)cols / 2 : (size_t)cols;
     const int16_t* xq0 = g_xq + (size_t)t0 * cols;
     const float* xsum0 = (FMT == 8 ? g_xsum8 : g_xsum) + t0 * nblocks;
     const float* S = (const float*)m.s;
     const float* O = (const float*)m.o;
     for (int r = r0; r < r1; r++) {
-        const uint8_t* arow = m.q + (size_t)r * cols;
+        const uint8_t* arow = m.q + (size_t)r * rowBytes;
         const size_t sbase = (size_t)r * nblocks;
         v128_t facc[NT];
         float off[NT];
         for (int t = 0; t < NT; t++) { facc[t] = wasm_f32x4_const_splat(0.f); off[t] = 0.f; }
         for (int b = 0; b < nblocks; b++) {
             v128_t w[NV];
-            for (int c = 0; c < BS; c += 16) {
-                const v128_t bytes = wasm_v128_load(arow + b * BS + c);
-                w[c / 8] = wasm_u16x8_extend_low_u8x16(bytes);
-                w[c / 8 + 1] = wasm_u16x8_extend_high_u8x16(bytes);
+            if constexpr (NIB) {
+                const v128_t packed = wasm_v128_load(arow + b * (QB / 2));
+                const v128_t lo = wasm_v128_and(packed, wasm_u8x16_splat(0x0F));
+                const v128_t hi = wasm_u8x16_shr(packed, 4);
+                w[0] = wasm_u16x8_extend_low_u8x16(lo);
+                w[1] = wasm_u16x8_extend_high_u8x16(lo);
+                w[2] = wasm_u16x8_extend_low_u8x16(hi);
+                w[3] = wasm_u16x8_extend_high_u8x16(hi);
+            } else {
+                for (int c = 0; c < BS; c += 16) {
+                    const v128_t bytes = wasm_v128_load(arow + b * BS + c);
+                    w[c / 8] = wasm_u16x8_extend_low_u8x16(bytes);
+                    w[c / 8 + 1] = wasm_u16x8_extend_high_u8x16(bytes);
+                }
             }
             const v128_t sv = wasm_f32x4_splat(S[sbase + b]);
             const float ob = O[sbase + b];
@@ -211,6 +235,7 @@ void gemm_part(void* p, int index, int count) {
     share(j.rows, index, count, r0, r1);
     if (r0 == r1) return;
     if (g_fmt == 6) gemm_q<6>(*j.m, r0, r1, j.rows, j.cols, j.seq, j.Y);
+    else if (g_fmt == 4) gemm_q<4>(*j.m, r0, r1, j.rows, j.cols, j.seq, j.Y);
     else gemm_q<8>(*j.m, r0, r1, j.rows, j.cols, j.seq, j.Y);
 }
 
@@ -223,9 +248,18 @@ void gemm(const QuantMat& m, int rows, int cols, const float* X, int seq, float*
 
 void dequant_row(const QuantMat& m, int row, int cols, float* out) {
     const int bs = g_fmt == 8 ? B8 : QB;
-    const uint8_t* q = m.q + (size_t)row * cols;
     const float* S = (const float*)m.s + (size_t)row * (cols / bs);
     const float* O = (const float*)m.o + (size_t)row * (cols / bs);
+    if (g_fmt == 4) {
+        const uint8_t* q = m.q + (size_t)row * cols / 2;
+        for (int c = 0; c < cols; c++) {
+            const int b = c / QB, k = c % QB;
+            const int w = k < 16 ? q[b * 16 + k] & 0x0F : q[b * 16 + k - 16] >> 4;
+            out[c] = (float)w * S[b] + O[b];
+        }
+        return;
+    }
+    const uint8_t* q = m.q + (size_t)row * cols;
     for (int c = 0; c < cols; c++) out[c] = (float)q[c] * S[c / bs] + O[c / bs];
 }
 
@@ -234,6 +268,14 @@ void rmsnorm(const float* x, const float* g, float* y) {
     for (int d = 0; d < D; d++) ss += x[d] * x[d];
     const float inv = 1.f / sqrtf(ss / D + g_eps);
     for (int d = 0; d < D; d++) y[d] = g[d] * (x[d] * inv);
+}
+
+// RMSNorm of one head vector (HD values) in place.
+void headnorm(float* x, const float* g) {
+    float ss = 0.f;
+    for (int d = 0; d < HD; d++) ss += x[d] * x[d];
+    const float inv = 1.f / sqrtf(ss / HD + g_eps);
+    for (int d = 0; d < HD; d++) x[d] = g[d] * (x[d] * inv);
 }
 
 // exp(x) for x in [-88, 0] (decoder.cpp's Cephes expf).
@@ -335,6 +377,8 @@ int read_header(const uint8_t* blob) {
     g_tied = h[9] != 0;
     g_theta = ((const float*)h)[10];
     g_eps = ((const float*)h)[11];
+    g_nope = (uint64_t)(uint32_t)h[12] | ((uint64_t)(uint32_t)h[13] << 32);
+    g_qknorm = (h[14] & 1) != 0;
     if (L < 1 || L > MAXL || H < 1 || KVH < 1 || H % KVH || HD < 4 || HD > MAXHD || HD % 4 || HD % 2
         || D % B8 || F % B8 || (H * HD) % B8) return -11;
     QD = H * HD;
@@ -368,11 +412,11 @@ int llama_set_threads(int n) {
 
 // Reads the blob's header and allocates the KV cache (maxctx positions) and
 // work buffers. Call once per module before llama_forward. bits: the
-// blob's format, 8 or 6. Returns 0, or negative on error.
+// blob's format, 8, 6 or 4. Returns 0, or negative on error.
 int llama_init(const uint8_t* blob, int bits, int maxctx) {
     const int fmt = read_header(blob);
     if (fmt < 0) return fmt;
-    if (fmt != bits || (bits != 8 && bits != 6)) return -4;
+    if (fmt != bits || (bits != 8 && bits != 6 && bits != 4)) return -4;
     if (maxctx < 1 || maxctx > 32768) return -1;
     g_fmt = bits;
     MAXCTX = maxctx;
@@ -456,6 +500,7 @@ size_t llama_expand_u5(const uint8_t* src, uint8_t* dst) {
     for (int i = 0; i < L; i++) {
         const Layer& ly = in.layer[i];
         vec(ly.attn_norm, D);
+        if (g_qknorm) { vec(ly.q_norm, HD); vec(ly.k_norm, HD); }
         quant(ly.wq, QD, D); quant(ly.wk, KVD, D); quant(ly.wv, KVD, D); quant(ly.wo, D, QD);
         vec(ly.ffn_norm, D);
         quant(ly.wg, F, D); quant(ly.wu, F, D); quant(ly.wd, D, F);
@@ -492,14 +537,20 @@ int llama_forward(const uint8_t* blob, const int* ids, int seq, int pos0, float*
         gemm(ly.wq, QD, D, bn, seq, bq);
         gemm(ly.wk, KVD, D, bn, seq, kc + (size_t)pos0 * KVD, false);
         gemm(ly.wv, KVD, D, bn, seq, vc + (size_t)pos0 * KVD, false);
+        const bool userope = !((g_nope >> li) & 1);
         for (int t = 0; t < seq; t++) {
             const int i = pos0 + t;
             for (int h = 0; h < H; h++) {
                 float* q = bq + (size_t)t * QD + h * HD;
-                rope(q, i);
+                if (ly.q_norm) headnorm(q, ly.q_norm);
+                if (userope) rope(q, i);
                 for (int d = 0; d < HD; d++) q[d] *= qscale;
             }
-            for (int h = 0; h < KVH; h++) rope(kc + (size_t)i * KVD + h * HD, i);
+            for (int h = 0; h < KVH; h++) {
+                float* k = kc + (size_t)i * KVD + h * HD;
+                if (ly.k_norm) headnorm(k, ly.k_norm);
+                if (userope) rope(k, i);
+            }
         }
         AttendJob aj{ kc, vc, seq, pos0, group };
         parallel(attend_part, &aj);
