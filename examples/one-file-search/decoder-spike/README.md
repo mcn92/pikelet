@@ -360,6 +360,33 @@ generating, the name check from `rag_score.mjs` runs. If a capitalized word
 after the first, or a word with a digit, appears in none of the passages,
 the reply is "Not in the pack." and the model is not run.
 
+`--model qwen3-1.7b` uses Qwen3's template with thinking off; the name
+check is off by default for it (`--names-check on|off`), since it declines
+on its own. Two options are for open questions rather than facts:
+
+```bash
+node chat.mjs --model qwen3-1.7b --style discuss --pack path/to/pack.pikelet "What does Mill say about liberty?"
+node chat.mjs --model qwen3-1.7b --style discuss --think --temp 0.6 --pack path/to/pack.pikelet \
+  --queries "nature does not act for an end; final causes|every action aims at some good" \
+  "Can something have meaning without having a purpose?"
+```
+
+- `--style discuss` asks for one short paragraph drawn only from the top 5
+  passages, citing them as [1], [2], and saying what they leave open. It
+  first searches the question plus three queries the model writes, merged
+  by rank (`--expand off` skips them; `--queries "a|b|c"` supplies them).
+- `--think` (Qwen3) lets the model reason before answering, with 4,096
+  positions and up to 1,536 new tokens. Qwen recommends sampling
+  (`--temp 0.6`) in this mode.
+
+On a pack of 25 public-domain philosophy texts this is at the limit of a
+1.7B model. Its own rewrites mostly paraphrase the question, so a question
+in today's words ("meaning", "purpose") misses texts that say "final
+causes" or "an end"; hand-written `--queries` in the authors' terms find
+them. With the right passages and `--think` it gives a structured answer
+but misattributes (one speaker's argument in a dialogue to another, a
+passage to the wrong author).
+
 ## Answering from a pack
 
 **SQuAD v2** (`grounded_items.py`, `grounded.mjs`; 100 questions, 70
