@@ -299,6 +299,9 @@ class PikeletSketchArtifact {
         this.maxCacheBytes = 64 * 1024 * 1024;
         this.rangeRequests = 0;
         this.rangeBytes = 0;
+        // Rows cached because a coalesced read carried them, not because a
+        // search asked for them (_fetchRowsVerified).
+        this.coalescedRowsCached = 0;
         this.maxReadBytes = DEFAULT_OPEN_READ_BYTES;
         this.residentVerified = false;
         this.vectorsVerified = false;
@@ -633,6 +636,7 @@ class PikeletSketchArtifact {
             rangeBytes: this.rangeBytes,
             cachedRows: this.cache.size,
             cacheBytes: this.cacheBytes,
+            coalescedRowsCached: this.coalescedRowsCached,
             residentBytes: this.residentBytes,
             residentVerified: this.residentVerified,
             vectorsVerified: this.vectorsVerified,
@@ -779,15 +783,33 @@ class PikeletSketchArtifact {
         });
         const pages = [];
         const fetched = [];
+        // A coalesced run also carries rows nobody asked for: the rest of each
+        // requested block and every block in the gaps between them. Their
+        // digest pages are in the same bytes, so they are verified and cached
+        // too (extraPages/extraRows), and a related query later finds them
+        // without a read. Only requested rows can fail a fetch: an extra row
+        // or page that fails its check is just not cached.
+        const extraPages = [];
+        const extraRows = [];
         for (const { r, bytes } of buffers) {
-            for (const b of r.blocks) {
+            const first = r.blocks[0], last = r.blocks[r.blocks.length - 1];
+            for (let b = first; b <= last; b++) {
                 const rel = vectorsOffset + b * blockBytes - r.start;
                 const page = bytes.subarray(rel, rel + pageBytes);
-                pages.push({ b, page });
-                for (const id of blocks.get(b).ids) {
-                    const idx = id - b * rowsPerBlock;
-                    const row = new Uint8Array(bytes.subarray(rel + pageBytes + idx * dim, rel + pageBytes + (idx + 1) * dim));
-                    fetched.push({ id, row, slot: page.subarray(idx * rowDigestBytes, (idx + 1) * rowDigestBytes) });
+                const entry = blocks.get(b);
+                const wanted = new Set(entry ? entry.ids : []);
+                if (entry) pages.push({ b, page });
+                else extraPages.push({ b, page, rows: [] });
+                for (let idx = 0; idx < rowsPerBlock; idx++) {
+                    const id = b * rowsPerBlock + idx;
+                    const at = rel + pageBytes + idx * dim;
+                    if (id >= this.count || at + dim > bytes.byteLength) break;
+                    const item = { id, row: new Uint8Array(bytes.subarray(at, at + dim)), slot: page.subarray(idx * rowDigestBytes, (idx + 1) * rowDigestBytes) };
+                    if (wanted.has(id)) fetched.push(item);
+                    else if (!this.cache.has(id)) {
+                        if (entry) extraRows.push(item);
+                        else extraPages[extraPages.length - 1].rows.push(item);
+                    }
                 }
             }
         }
@@ -819,6 +841,32 @@ class PikeletSketchArtifact {
                 }
                 if (cache) blobCachePut(cache, hexOf(slot), row);
             });
+            // Extra rows from gap blocks count only once their page matches
+            // the page table; requested blocks' pages were checked above.
+            const gapDigests = extraPages.length ? await sha256ManyAsync(extraPages.map((p) => p.page)) : [];
+            extraPages.forEach(({ b, rows }, n) => {
+                const digest = gapDigests[n];
+                const expected = this.pageTable.subarray(b * 32, b * 32 + 32);
+                if (digest && digest.every((v, i) => v === expected[i])) extraRows.push(...rows);
+            });
+            const extraDigests = extraRows.length ? await sha256ManyAsync(extraRows.map((f) => f.row)) : [];
+            const verifiedExtras = extraRows.filter(({ slot }, n) => {
+                const digest = extraDigests[n];
+                if (!digest) return false;
+                for (let i = 0; i < rowDigestBytes; i++) if (digest[i] !== slot[i]) return false;
+                return true;
+            });
+            extraRows.length = 0;
+            extraRows.push(...verifiedExtras);
+        } else {
+            for (const p of extraPages) extraRows.push(...p.rows);
+        }
+        // Extras go in first so the requested rows are the most recently
+        // used. They stay out of the disk blob cache: thousands of row-sized
+        // files per query would cost more than the reads they save.
+        for (const { id, row } of extraRows) {
+            if (!this.cache.has(id)) this.coalescedRowsCached++;
+            this.cacheRow(id, row);
         }
         for (const { id, row } of fetched) {
             if (rows.has(id)) rows.set(id, row);

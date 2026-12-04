@@ -128,6 +128,22 @@ async function main() {
         return v2.stats().rangeRequests - before;
     })();
     check('scattered blocks fetch as separate bounded runs', splitFetch === 3, `${splitFetch} runs`);
+    {
+        // Rows 0 and 40 coalesce into one run over blocks 0-2: the rows of
+        // block 1 (the gap) and the rest of blocks 0 and 2 up to row 40 ride
+        // along and are cached, so a later fetch inside that span is free.
+        v2.clearCache();
+        const before = v2.stats();
+        const got = await v2.fetchRows([0, 40], { gap: 1 << 20 });
+        const mid = v2.stats();
+        check('a coalesced read caches the rows it carried', mid.rangeRequests - before.rangeRequests === 1
+            && mid.cachedRows === 41 && mid.coalescedRowsCached - before.coalescedRowsCached === 39 && got.size === 2);
+        const again = await v2.fetchRows([1, 17, 39], { gap: 1 << 20 });
+        check('rows a coalesced read carried are served without a read', v2.stats().rangeRequests === mid.rangeRequests
+            && Buffer.from(again.get(17)).equals(Buffer.from(index.qdata.subarray(17 * dim, 18 * dim))));
+        const rest = await v2.fetchRows([41], { gap: 1 << 20 });
+        check('a row past the run still reads', v2.stats().rangeRequests === mid.rangeRequests + 1 && rest.size === 1);
+    }
     await wide.close();
     await v2.close();
 
@@ -165,6 +181,24 @@ async function main() {
     // Digest page byte: the block's page hash no longer matches the table.
     await tamper('a tampered digest page fails against the resident page table',
         (b) => { b[vectorsOffset + 2 * blockBytes + 3] ^= 0xff; }, /digest page failed hash verification/);
+    // A tampered row a coalesced read only carried (block 1, between the
+    // requested rows 0 and 40) neither fails the fetch nor enters the
+    // cache; requesting it later reads it again and fails then. Likewise
+    // a tampered digest page of a gap block.
+    for (const [what, offset] of [['row', vectorsOffset + blockBytes + pageBytes + 5], ['digest page', vectorsOffset + blockBytes + 3]]) {
+        const bytes = Buffer.from(raw);
+        bytes[offset] ^= 0xff;
+        const p = path.join(tmp, 'tampered-gap.pikelet-sketch');
+        fs.writeFileSync(p, bytes);
+        const art = await PikeletSketchArtifact.openFile(p);
+        const got = await art.fetchRows([0, 40], { gap: 1 << 20 });
+        check(`a tampered ${what} a coalesced read only carried does not fail the fetch`, got.size === 2);
+        const reads = art.stats().rangeRequests;
+        await rejects(`... and is read again and rejected when requested (${what})`,
+            () => art.fetchRows([16], { gap: 1 << 20 }), what === 'row' ? /row failed digest verification/ : /digest page failed hash verification/);
+        check(`... the tampered ${what}'s block was not served from the cache`, art.stats().rangeRequests === reads + 1);
+        await art.close();
+    }
     // Page-table byte: resident prefix hash fails at open.
     await tamper('a tampered page table fails residentSha256 at open',
         (b) => { b[pageTableOffset + 7] ^= 0xff; }, /resident prefix failed hash verification/);

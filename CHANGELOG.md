@@ -23,6 +23,18 @@ first.
   results. Browsers keep 256 KiB: measured the same way in Chromium,
   256 KiB stays faster there (median 2,489 ms against 3,051 ms at
   64 KiB). `preferredGapBytes` and a query's `gap` still override it.
+- **Related queries read fewer bytes.** A merged rerank read also
+  carries rows nobody asked for: the rest of each requested block and
+  the blocks in the gaps between them. The sketch reader now verifies
+  those against their digest pages and keeps them in its row cache, so
+  a related query later finds them without a read. Only requested rows
+  can fail a fetch; a carried row or page that fails its check is just
+  not cached. Carried rows stay out of the Node disk blob cache.
+  `stats().coalescedRowsCached` counts them. On the Wikipedia pack in
+  Chromium (256 KiB gap), four related follow-ups to an earthquake
+  question read 72-86% fewer bytes, and five follow-ups including two
+  new topics read 5.2 instead of 9.0 MB, with the same results. Query
+  time is unchanged: it follows request rounds, not bytes.
 
 ## pikelet-wasm 0.17.0 / pikelet 0.17.0 — 2026-12-02
 

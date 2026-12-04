@@ -268,6 +268,8 @@ export interface SketchArtifactStats {
   readonly rangeBytes: number;
   readonly cachedRows: number;
   readonly cacheBytes: number;
+  /** Rows cached because a coalesced read carried them, not because a search requested them. */
+  readonly coalescedRowsCached: number;
   readonly residentBytes: number;
   readonly residentVerified: boolean;
   /** True after a successful verifyVectors(). */
