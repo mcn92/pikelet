@@ -2,6 +2,7 @@
 // what an MCP agent would receive, as readable text or (--json) verbatim.
 
 import { CliError, parsePositiveInt } from './common.mjs';
+import { printLine } from './terminal-text.mjs';
 
 const MAX_K = 20;
 
@@ -39,7 +40,7 @@ export async function runQueryCommand(positionals, flags) {
     console.log(JSON.stringify(out, null, 2));
     return;
   }
-  console.log(formatSearch(out, { verbose: !!flags.verbose }));
+  printLine(formatSearch(out, { verbose: !!flags.verbose }));
 }
 
 // Results print in ranked order. Distance is vector similarity alone, and the

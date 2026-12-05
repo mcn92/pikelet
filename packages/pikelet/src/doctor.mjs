@@ -16,6 +16,7 @@
 
 import tls from 'node:tls';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
+import { printLine } from './terminal-text.mjs';
 
 const MAGICS = {
   0x31465350: 'complete artifact (PSF1)',
@@ -133,7 +134,7 @@ export async function probeHosting(url) {
   return report;
 }
 
-export async function runDoctor(url, log = console.log) {
+export async function runDoctor(url, log = printLine) {
   if (!url || !/^https?:\/\//.test(url)) {
     throw Object.assign(new Error('usage: pikelet doctor <http(s) url of the hosted artifact>'), { exitCode: 1 });
   }

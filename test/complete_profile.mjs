@@ -2033,6 +2033,65 @@ console.log('inline encoder: the declared weight format is one the kernel runs')
 }
 
 // ---------------------------------------------------------------------------
+// Verification vectors are pack-supplied text: their cost is bounded
+// ---------------------------------------------------------------------------
+console.log('inline encoder: verification vectors are bounded before any forward pass');
+{
+    const { createInlineTransformerEmbedder, buildInlineTestVectors, verifyInlineTestVectors, KERNEL_LAYOUT, expectedBlobBytes,
+        MAX_TEST_VECTORS, MAX_TEST_VECTOR_WINDOWS, MAX_TEST_VECTOR_TOKENS } =
+        await import('../packages/pikelet-wasm/complete/inline-transformer.mjs');
+    const { default: createEncoderModule } =
+        await import('../packages/pikelet-wasm/complete/encoder-kernels/encoder.node.mjs');
+    const vocabText = '[PAD]\n[UNK]\n[CLS]\n[SEP]\nhello\n';
+    // 0x3c bytes make every f32 scale ~0.0115: finite, so embeddings are real numbers.
+    const blob = new Uint8Array(expectedBlobBytes(KERNEL_LAYOUT)).fill(0x3c);
+    let forwards = 0;
+    const createEncoder = async () => {
+        const em = await createEncoderModule();
+        const forward = em._encoder_forward;
+        em._encoder_forward = (...args) => { forwards++; return forward(...args); };
+        return em;
+    };
+    const decl = (maxTokens, testVectors) => ({ dim: KERNEL_LAYOUT.D, layout: { ...KERNEL_LAYOUT }, pooling: 'mean', maxTokens, testVectors });
+    const words = (n) => Array(n).fill('hello').join(' ');
+    const vector = (text) => ({ text, embedding: Array(KERNEL_LAYOUT.D).fill(0), tolerance: 1e-3 });
+    const refused = async (label, declaration, pattern) => {
+        forwards = 0;
+        await rejects(label, () => createInlineTransformerEmbedder({ declaration, vocabText, blob, createEncoder }), pattern);
+        check(`${label}: no forward pass ran`, forwards === 0, `${forwards} forward(s)`);
+    };
+
+    check('the bounds are 8 vectors, 2 windows each, 1,024 tokens in all',
+        MAX_TEST_VECTORS === 8 && MAX_TEST_VECTOR_WINDOWS === 2 && MAX_TEST_VECTOR_TOKENS === 1024);
+    await refused('nine verification vectors are refused',
+        decl(8, Array.from({ length: 9 }, () => vector('hello'))), /9 verification vectors; at most 8/);
+    // maxTokens 8 leaves 6 interior tokens per window: 13 words need 3.
+    await refused('a vector spanning 3 windows is refused',
+        decl(8, [vector('hello'), vector(words(13))]), /spans 3 windows; at most 2/);
+    // Each is one 512-token window; three of them total 1,206 tokens.
+    await refused('vectors totalling more than 1,024 tokens are refused',
+        decl(512, [vector(words(400)), vector(words(400)), vector(words(400))]), /total 1206 tokens; at most 1024/);
+
+    // Honest vectors, the builder's own shape, still verify, and the loop
+    // lets other work run between them.
+    const unverified = await createInlineTransformerEmbedder({ declaration: decl(8), vocabText, blob, createEncoder, verify: false });
+    const honest = await buildInlineTestVectors(unverified, ['hello', words(3), words(12)]);
+    unverified.dispose();
+    check('the honest probe set includes a 2-window vector', honest.map((v) => v.windows).join(',') === '1,1,2');
+    const verified = await createInlineTransformerEmbedder({ declaration: decl(8, honest), vocabText, blob, createEncoder });
+    check('honest vectors within the bounds verify', typeof verified.embed === 'function');
+    let ticks = 0;
+    let verifying = true;
+    const tick = () => { if (verifying) { ticks++; setImmediate(tick); } };
+    setImmediate(tick);
+    await verifyInlineTestVectors(verified);
+    verifying = false;
+    // One yield before each of the 3 vectors and one between the last one's 2 windows.
+    check('verification yields to the event loop between windows', ticks >= 4, `${ticks} tick(s)`);
+    verified.dispose();
+}
+
+// ---------------------------------------------------------------------------
 // Rerank coalescing gap: the manifest hint is a floor, the source may widen it
 // ---------------------------------------------------------------------------
 console.log('rerank gap: a manifest recommendedGap is a floor under the source\'s own gap');

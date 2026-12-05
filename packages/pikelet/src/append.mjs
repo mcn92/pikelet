@@ -16,8 +16,9 @@ import path from 'node:path';
 import { CliError, loadCompleteModules, DEFAULT_CONFIG, parsePositiveInt } from './common.mjs';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
 import { LOCAL_SOURCE_FILE, ingestFolder, ingestUrl, chunkDocs, describeDroppedDocs, MIN_CHUNK_TOKENS, dedupeChunks, ingestDeclaration, INGEST_CHUNKER } from './ingest.mjs';
+import { printLine } from './terminal-text.mjs';
 
-const defaultLog = (line) => console.log(line);
+const defaultLog = printLine;
 
 /**
  * @param {object} flags parsed CLI flags

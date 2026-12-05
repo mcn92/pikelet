@@ -8,6 +8,33 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
+## Unreleased
+
+### Changed
+
+- **A pack's verification vectors are bounded.** The reader embeds an
+  encoder's verification vectors before a pack's first query, and nothing
+  bounded them: a pack with 64 KiB of vector text took 20.9 s to answer
+  its first query and, mounted in `pikelet mcp`, delayed every other pack
+  and `tools/list` as long. Readers now refuse a kind-3 declaration with
+  more than 8 vectors (`MAX_TEST_VECTORS`), a vector spanning more than 2
+  kernel windows (`MAX_TEST_VECTOR_WINDOWS`) or more than 1,024 tokens of
+  vector text in all (`MAX_TEST_VECTOR_TOKENS`), before any forward pass;
+  kind 2 is bounded to 8 vectors and 8,192 characters
+  (`MAX_HOST_TEST_VECTOR_CHARS`). `compile` has always written 3 vectors
+  of about 220 tokens, so packs it built open unchanged. Verification and
+  multi-window embeds now yield to the event loop between windows, and the
+  embedder gains `measure(text)` (tokens and windows, without a forward
+  pass).
+- **`search` refuses queries over 4,000 characters** (about two encoder
+  windows). The tool schema declares the bound as `maxLength`.
+- **The CLI no longer prints control characters from packs.**
+  `pikelet query`, `pikelet journal list`, the compile, append, compact
+  and doctor logs, the MCP server's stderr log, and error messages drop C0
+  control characters other than tab and newline, DEL and C1 control
+  characters, so pack text can't retitle the window, move the cursor or
+  erase lines. `--json` and MCP output are unchanged; JSON escapes them.
+
 ## pikelet-wasm 0.18.0 / pikelet 0.18.0 — 2026-12-04
 
 Remote packs answer sooner. A query over HTTP makes fewer dependent round

@@ -50,6 +50,10 @@ A reader treats every byte of a `.pikelet` file as hostile
 - a pack never supplies code. Its encoder is a weight blob run by kernels
   that ship with the reader, and its layout, token window and blob length
   are checked against the kernel before it runs;
+- the encoder's verification vectors, which the reader embeds before a
+  pack's first query, are bounded before any is embedded: at most 8, of at
+  most 2 kernel windows each and 1,024 tokens in all (8,192 characters in
+  all for a host encoder), with the event loop free between windows;
 - the WASM engine checks every bounds, level and neighbour id when it loads
   an index, and a fuzz test of index import runs in CI;
 - a pack's identity is the SHA-256 of its manifest, and it is checked
@@ -89,7 +93,15 @@ already digest-checked at open or on read, but a lexical segment over 8 MiB
 reports `lexicalVerified: false` until `full: true` checks it whole. In every mode it says nothing about
 whether the content is trustworthy.
 Pack names are restricted to `[A-Za-z0-9._-]` so that a manifest can't
-inject text into tool descriptions.
+inject text into tool descriptions. The `search` tool refuses queries over
+4,000 characters, since each is embedded before it is searched.
+
+When the CLI prints text it did not write (pack passages in
+`pikelet query`, journal notes in `pikelet journal list`, build and doctor
+output, errors that quote manifest fields or paths), it removes C0 control
+characters other than tab and newline, DEL, and C1 control characters, so
+a pack can't send escape sequences to the terminal. MCP output is JSON,
+which escapes them.
 
 ### Confidentiality
 

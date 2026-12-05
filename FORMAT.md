@@ -285,7 +285,12 @@ The declaration carries **test vectors**: query texts with the embeddings
 the build produced. When the reader loads the encoder it embeds each one
 and refuses to serve if any component differs beyond the declared
 tolerance, so a kernel that computes differently from the one that built
-the index is caught before it answers (`info().encoderVerified`).
+the index is caught before it answers (`info().encoderVerified`). Because
+this runs before the first query on text the pack supplies, a reader
+refuses a declaration with more than 8 vectors, a vector spanning more
+than 2 kernel windows, or more than 1,024 tokens of vector text in all,
+before embedding any of them; kind 2 bounds its vectors to 8 and 8,192
+characters in all. `compile` writes 3 vectors of about 220 tokens.
 
 The reader's kernels (C++ compiled to WebAssembly, integer GEMM) run a
 BERT-shaped encoder with a fixed shape: vocabulary 30,522, 512 positions,

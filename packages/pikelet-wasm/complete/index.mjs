@@ -34,6 +34,8 @@ import {
     createInlineTransformerEmbedder, INLINE_TEST_VECTOR_TEXTS,
     buildInlineTestVectors, verifyInlineTestVectors,
     validateExpectedEmbedding, validateTestVectorTolerance,
+    MAX_TEST_VECTORS, MAX_TEST_VECTOR_WINDOWS, MAX_TEST_VECTOR_TOKENS, MAX_HOST_TEST_VECTOR_CHARS,
+    yieldToEventLoop,
 } from './inline-transformer.mjs';
 
 export { httpRangeSource } from './sources.mjs';
@@ -48,6 +50,7 @@ export {
     createInlineTransformerEmbedder, INLINE_TEST_VECTOR_TEXTS,
     buildInlineTestVectors, verifyInlineTestVectors,
     validateExpectedEmbedding, validateTestVectorTolerance,
+    MAX_TEST_VECTORS, MAX_TEST_VECTOR_WINDOWS, MAX_TEST_VECTOR_TOKENS, MAX_HOST_TEST_VECTOR_CHARS,
 };
 
 // Supported container formats: header formatVersion -> manifest profile.
@@ -277,10 +280,23 @@ export async function verifyHostEncoder(declaration, encodeQuery, dim) {
     if (declaration.dim !== undefined && declaration.dim !== dim) {
         throw new Error(`.pikelet kind-2 declaration dim ${declaration.dim} disagrees with manifest dim ${dim}`);
     }
+    // The host encoder's cost per character is unknown, so text is bounded
+    // by size (see MAX_TEST_VECTORS in inline-transformer.mjs for why).
+    if (vectors.length > MAX_TEST_VECTORS) {
+        throw new Error(`.pikelet kind-2 declaration carries ${vectors.length} verification vectors; at most ${MAX_TEST_VECTORS} are allowed`);
+    }
+    let totalChars = 0;
     for (const tv of vectors) {
         if (!tv || typeof tv.text !== 'string') {
             throw new Error('.pikelet kind-2 verification vector is malformed');
         }
+        totalChars += tv.text.length;
+    }
+    if (totalChars > MAX_HOST_TEST_VECTOR_CHARS) {
+        throw new Error(`.pikelet kind-2 verification vectors total ${totalChars} characters; at most ${MAX_HOST_TEST_VECTOR_CHARS} are allowed`);
+    }
+    for (const tv of vectors) {
+        await yieldToEventLoop();
         // The expected embedding must be dim finite numbers: a malformed
         // entry would turn every comparison into NaN, and NaN > maxDiff is
         // false — the vector would "pass" without comparing anything.

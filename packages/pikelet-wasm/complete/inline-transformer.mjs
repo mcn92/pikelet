@@ -145,6 +145,12 @@ export async function createInlineTransformerEmbedder({ declaration, vocabText, 
 
   const usesClsPooling = declaration.pooling === 'cls';
 
+  // Kernel windows a text needs, from tokenization alone (no forward pass).
+  function measure(text) {
+    const tokens = tokenizer.encode(String(text || '')).length;
+    return { tokens, windows: Math.max(1, Math.ceil((tokens - 2) / (maxSeq - 2))) };
+  }
+
   async function embed(text) {
     const allIds = tokenizer.encode(String(text || ''));
     // Inputs longer than maxSeq are windowed across [CLS]…[SEP]-framed
@@ -161,6 +167,9 @@ export async function createInlineTransformerEmbedder({ declaration, vocabText, 
     // is the better choice for a corpus with chunks near or past maxSeq.
     const windowsToEncode = usesClsPooling ? 1 : windows;
     for (let w = 0; w < windowsToEncode; w++) {
+      // A full window costs up to ~1 s; let other work (an MCP server's
+      // other requests) run between them.
+      if (w > 0) await yieldToEventLoop();
       const tokenIds = [allIds[0], ...interior.slice(w * windowLen, (w + 1) * windowLen), allIds[allIds.length - 1]];
       // The windowing above must never produce more tokens than the buffers
       // were sized for; fail closed instead of writing past them.
@@ -196,6 +205,7 @@ export async function createInlineTransformerEmbedder({ declaration, vocabText, 
     dim,
     maxSeq,
     embed,
+    measure,
     dispose() {
       EM._free(hiddenPtr);
       EM._free(idsPtr);
@@ -270,11 +280,42 @@ export function validateTestVectorTolerance(tolerance, label) {
   return tolerance;
 }
 
+// Verification runs before a pack's first query, on text the pack itself
+// supplies, so its cost is bounded here rather than trusted: the vectors
+// the builder writes are 3 texts of at most 2 windows (~220 tokens), and a
+// full window costs up to ~1 s. Without a bound, 64 KiB of vector text
+// stalled the first query (and an MCP server's other packs) ~20 s.
+export const MAX_TEST_VECTORS = 8;
+export const MAX_TEST_VECTOR_WINDOWS = 2;
+export const MAX_TEST_VECTOR_TOKENS = 1024;
+export const MAX_HOST_TEST_VECTOR_CHARS = 8192;
+
+export function yieldToEventLoop() {
+  return new Promise((resolve) => (typeof setImmediate === 'function' ? setImmediate(resolve) : setTimeout(resolve, 0)));
+}
+
 export async function verifyInlineTestVectors(embedder) {
-  for (const tv of embedder.declaration.testVectors) {
+  const vectors = embedder.declaration.testVectors;
+  if (vectors.length > MAX_TEST_VECTORS) {
+    throw new Error(`inline encoder declaration carries ${vectors.length} verification vectors; at most ${MAX_TEST_VECTORS} are allowed`);
+  }
+  let totalTokens = 0;
+  for (const tv of vectors) {
     if (!tv || typeof tv.text !== 'string') {
       throw new Error('inline encoder verification vector is malformed (no text)');
     }
+    const { tokens, windows } = embedder.measure(tv.text);
+    if (windows > MAX_TEST_VECTOR_WINDOWS) {
+      throw new Error(`inline encoder verification vector "${tv.text.slice(0, 40)}…" spans ${windows} windows; `
+        + `at most ${MAX_TEST_VECTOR_WINDOWS} are allowed`);
+    }
+    totalTokens += tokens;
+  }
+  if (totalTokens > MAX_TEST_VECTOR_TOKENS) {
+    throw new Error(`inline encoder verification vectors total ${totalTokens} tokens; at most ${MAX_TEST_VECTOR_TOKENS} are allowed`);
+  }
+  for (const tv of vectors) {
+    await yieldToEventLoop();
     const label = `inline encoder verification vector "${tv.text.slice(0, 40)}…"`;
     const { vector, windows } = await embedder.embed(tv.text);
     validateExpectedEmbedding(tv.embedding, vector.length, label);
@@ -293,5 +334,5 @@ export async function verifyInlineTestVectors(embedder) {
         + `max component diff ${maxDiff.toExponential(2)} exceeds tolerance ${tolerance}`);
     }
   }
-  return { checked: embedder.declaration.testVectors.length };
+  return { checked: vectors.length };
 }

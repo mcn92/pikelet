@@ -36,6 +36,7 @@ import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
 import {
   NOTE_KINDS, STANDING_LIMIT, resolveJournalDir, journalMembers, shapeNote, appendNote, latestNotes, standingNotes,
 } from './journal.mjs';
+import { terminalSafe } from './terminal-text.mjs';
 
 // Dual-era protocol support (spec 2026-07-28 "Versioning and
 // Compatibility"): modern revisions are stateless — every request carries
@@ -63,6 +64,9 @@ const TOOLS_LIST_GRACE_MS = 2000;
 // Result text is chunk-sized by construction (compile targets ~256
 // tokens); k stays small so one tool result cannot flood a context window.
 const MAX_K = 20;
+// A query is embedded before it is searched, at up to ~1 s per 512-token
+// window; 4,000 characters is about two windows, well past any question.
+const MAX_QUERY_CHARS = 4000;
 
 // The journal's own tools, offered only when the server was started with
 // --journal: the one pack an agent may write to (docs/agent-journal.md).
@@ -174,7 +178,7 @@ function toolDefinitions(packs, { mounting = false, journalPending = false } = {
       inputSchema: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Natural-language question or keyword query.' },
+          query: { type: 'string', maxLength: MAX_QUERY_CHARS, description: `Natural-language question or keyword query, at most ${MAX_QUERY_CHARS} characters.` },
           pack: { type: 'string', description: `Pack to search. ${packDescription}` },
           k: { type: 'number', description: `Results per pack, 1-${MAX_K} (default 5).` },
         },
@@ -281,6 +285,9 @@ function resolvePack(packs, requested, toolName, { single = false } = {}) {
 async function callSearch(packs, args) {
   if (typeof args?.query !== 'string' || !args.query.trim()) {
     throw new Error('search: query must be a non-empty string');
+  }
+  if (args.query.length > MAX_QUERY_CHARS) {
+    throw new Error(`search: query is ${args.query.length} characters; at most ${MAX_QUERY_CHARS} are allowed`);
   }
   let k = 5;
   if (args.k !== undefined) {
@@ -1083,7 +1090,7 @@ export async function loadShelf(location) {
  * injected (the CLI passes pikelet-wasm/complete's openPikeletFile) so
  * tests can stub it.
  */
-export async function runMcpServer({ packPaths, journal = null, openPikeletFile, httpRangeSource, serverVersion = '0.0.0', toolsListGraceMs = TOOLS_LIST_GRACE_MS, blobCache = null, stdin = process.stdin, stdout = process.stdout, log = (line) => process.stderr.write(`${line}\n`) }) {
+export async function runMcpServer({ packPaths, journal = null, openPikeletFile, httpRangeSource, serverVersion = '0.0.0', toolsListGraceMs = TOOLS_LIST_GRACE_MS, blobCache = null, stdin = process.stdin, stdout = process.stdout, log = (line) => process.stderr.write(`${terminalSafe(line)}\n`) }) {
   if ((!Array.isArray(packPaths) || packPaths.length === 0) && !journal) {
     throw new Error('mcp requires at least one --pack <file.pikelet> or a --journal');
   }

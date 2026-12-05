@@ -9,12 +9,13 @@ import { ingestGit } from './git-source.mjs';
 import { ingestConversations } from './conversation-source.mjs';
 import { buildCompleteArtifact } from './complete-build.mjs';
 import { embedChunks, validateSelfRecall } from './embed.mjs';
+import { printLine } from './terminal-text.mjs';
 
 // Builds the .pikelet into <projectDir>/assets/<config.runtime.fileName> and
 // returns its artifact info (bytes, identity, ...) and the chunk count.
 async function buildAssets(projectDir, config, options = {}) {
   validateConfig(config);
-  const log = (msg) => console.log(msg);
+  const log = printLine;
   // Build internals (index sizes, the rerank sweep) print with --verbose.
   const logDetail = options.verbose ? log : () => {};
   const sourceRoot = config.source.type === 'url'

@@ -592,6 +592,32 @@ console.log('journal: mcp install');
     check('install pins the journal by absolute path', args.includes('--journal') && args[args.indexOf('--journal') + 1] === dir, args.join(' '));
 }
 
+console.log('journal: list prints no terminal control sequences');
+{
+    // Note text is written by an agent, possibly steered by a pack it read:
+    // `journal list` must not hand an ESC (window title, cursor moves,
+    // erase) or a bare CR to the terminal.
+    const { runJournalCommand } = await import('../packages/pikelet/src/journal-cli.mjs');
+    await appendNote(dir, shapeNote({ kind: 'todo', title: 'Ti\u001b]0;owned\u0007tle',
+        text: 'Body \u001b[2K\u001b[1Aerased\r\u009b31mred end.' }, meta(59)));
+    let printed = '';
+    const write = process.stdout.write;
+    process.stdout.write = (chunk, ...rest) => {
+        printed += String(chunk);
+        const cb = rest.find((r) => typeof r === 'function');
+        if (cb) cb();
+        return true;
+    };
+    try {
+        await runJournalCommand(['list', dir], { limit: '1' });
+    } finally {
+        process.stdout.write = write;
+    }
+    check('journal list strips C0/C1 controls but keeps the text',
+        !/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/.test(printed)
+        && printed.includes('Ti]0;ownedtle') && printed.includes('Body [2K[1Aerased31mred end.'), JSON.stringify(printed.slice(-200)));
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\nJournal conformance: ${passed} passed, ${failed} failed`);
 process.exitCode = failed > 0 ? 1 : 0;

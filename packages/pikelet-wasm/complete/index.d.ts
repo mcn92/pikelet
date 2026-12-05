@@ -464,6 +464,8 @@ export declare function createInlineTransformerEmbedder(input: {
   dim: number;
   maxSeq: number;
   embed(text: string): Promise<{ vector: Float32Array; text: string; windows: number }>;
+  /** Token count and kernel windows a text needs, without running the encoder. */
+  measure(text: string): { tokens: number; windows: number };
   dispose(): void;
 }>;
 /**
@@ -479,3 +481,11 @@ export declare function buildInlineTestVectors(embedder: unknown, texts?: string
   text: string; windows: number; embedding: number[]; tolerance: number;
 }>>;
 export declare function verifyInlineTestVectors(embedder: unknown): Promise<{ checked: number }>;
+/** Most verification vectors a declaration may carry (kind 2 and kind 3). */
+export declare const MAX_TEST_VECTORS: number;
+/** Most kernel windows one kind-3 verification vector may span. */
+export declare const MAX_TEST_VECTOR_WINDOWS: number;
+/** Most tokens all of a kind-3 declaration's verification vectors may total. */
+export declare const MAX_TEST_VECTOR_TOKENS: number;
+/** Most characters all of a kind-2 declaration's verification vectors may total. */
+export declare const MAX_HOST_TEST_VECTOR_CHARS: number;

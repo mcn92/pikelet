@@ -189,6 +189,17 @@ await withServer(async ({ send, waitFor }) => {
         legacyClient.sections[0].results.length === 1 && noVerdict(legacyClient));
     check('the server passes the reader no showAbstained option',
         stubQueryOptions.length === 2 && stubQueryOptions.every((o) => !('showAbstained' in o)), JSON.stringify(stubQueryOptions));
+
+    // Every query is embedded before it is searched, so its length is
+    // bounded before it reaches the encoder.
+    check('search declares the query length bound', searchTool.inputSchema.properties.query.maxLength === 4000);
+    stubQueryOptions.length = 0;
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search', arguments: { query: 'x'.repeat(4001) } } });
+    const tooLong = (await waitFor(3)).result;
+    check('a query past 4,000 characters is refused before any pack sees it',
+        tooLong.isError === true && /at most 4000/.test(tooLong.content[0].text) && stubQueryOptions.length === 0, tooLong.content[0].text);
+    const atLimit = await call(4, { query: 'x'.repeat(4000) });
+    check('a 4,000-character query is served', atLimit.sections[0].results.length === 1);
 });
 
 
@@ -670,6 +681,24 @@ console.log('mcp install: checked paths, project-relative for Claude Code');
     check('without CLAUDE_PROJECT_DIR (or with a relative one) nothing changes',
         JSON.stringify(anchorServerPaths(unset, {})) === JSON.stringify(unset)
         && JSON.stringify(anchorServerPaths(unset, { CLAUDE_PROJECT_DIR: 'rel' })) === JSON.stringify(unset));
+}
+
+console.log('terminal output: control characters never reach the terminal');
+{
+    // Pack text, note text and error messages that quote manifest fields or
+    // paths are not the user's own: an ESC can retitle the window, move the
+    // cursor or erase what was printed.
+    const { terminalSafe } = await import('../packages/pikelet/src/terminal-text.mjs');
+    check('terminalSafe drops C0 (but tab and newline), DEL and C1, and turns CRLF into LF',
+        terminalSafe('a\u001b]0;t\u0007b\tc\r\nd\re\u007ff\u009bg\u0085h') === 'a]0;tb\tc\nde' + 'fgh');
+    check('terminalSafe keeps ordinary Unicode', terminalSafe('café › 日本語 — ok') === 'café › 日本語 — ok');
+    const { spawnSync } = await import('node:child_process');
+    const cli = path.join(path.dirname(new URL(import.meta.url).pathname), '../packages/pikelet/bin/pikelet.mjs');
+    const run = spawnSync(process.execPath, [cli, 'query', '/nonexistent\u001b]0;owned\u0007.pikelet', 'q'],
+        { encoding: 'utf8', env: { ...process.env, PIKELET_NO_NODE_WARNING: '1' } });
+    check('a CLI error quoting untrusted text prints it without control characters',
+        run.status !== 0 && run.stderr.includes('/nonexistent]0;owned.pikelet') && !/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/.test(run.stderr.replace(/\n/g, '')),
+        JSON.stringify(run.stderr));
 }
 
 console.log(`\nMCP protocol conformance: ${passed} passed, ${failed} failed`);

@@ -18,8 +18,9 @@ import fssync from 'node:fs';
 import path from 'node:path';
 import { CliError } from './common.mjs';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
+import { printLine } from './terminal-text.mjs';
 
-const defaultLog = (line) => console.log(line);
+const defaultLog = printLine;
 
 // `options.log` replaces the console logger for programmatic callers (the
 // journal, inside an MCP server whose stdout is the protocol channel).
