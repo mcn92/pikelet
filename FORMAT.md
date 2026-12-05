@@ -18,9 +18,11 @@ specifications in [`spec/`](spec/) and
 [`packages/pikelet-wasm/complete/`](packages/pikelet-wasm/complete/).
 Where this page simplifies, those win.
 
-**Status: not frozen.** The format is versioned and every released version
-stays readable (see [Compatibility](#compatibility)), but new versions may
-still be added before 1.0.
+**Status: format 2 is frozen.** Every future Pikelet reader opens every
+format-2 file, which is what `pikelet compile` has written since 0.5.0;
+[conformance packs](conformance/) test the promise
+([what it covers](#format-2-is-frozen)). Files from before format 2 are
+refused (see [Compatibility](#compatibility)).
 
 ## Contents
 
@@ -31,6 +33,7 @@ still be added before 1.0.
 - [Indexes](#indexes)
 - [Layers: updating a pack](#layers-updating-a-pack)
 - [Versioning](#versioning)
+- [Format 2 is frozen](#format-2-is-frozen)
 - [Compatibility](#compatibility)
 - [Operational limitations](#operational-limitations)
 - [Specifications and code](#specifications-and-code)
@@ -418,11 +421,48 @@ manifest whose profile or corpus layout disagrees with the header. A new
 segment *kind* does not need a new container version: readers skip kinds
 they do not know.
 
-Format 2 with a version-2 sketch has been what the compiler writes since
-0.5.0 (2026-08-26). Keyword indexes arrived in 0.6.0, layers in 0.9.0,
-the ingestion declaration in 0.9.2 and row maps in 0.11.0. Readers since
-0.17 refuse format 1, sketch format 1, kind 1 and the Pancake-era profile
-strings.
+The format is versioned apart from the packages. Format 2 has had these
+revisions, each an addition that a file may use or not:
+
+| Revision | Added | First written by |
+| --- | --- | --- |
+| 2.0 | per-record and per-row digests (container 2, sketch 2) | 0.5.0 (2026-08-26) |
+| 2.1 | keyword index (kind 5, `bm25-v1`) | 0.6.0 |
+| 2.2 | layers (`pikelet-layer-v1`, tombstones, lineage) | 0.9.0 |
+| 2.3 | the ingestion declaration (`corpus.ingest`) | 0.9.2 |
+| 2.4 | row maps (kind 8) | 0.11.0 |
+
+Readers since 0.17 refuse format 1, sketch format 1, kind 1 and the
+Pancake-era profile strings.
+
+## Format 2 is frozen
+
+Every future Pikelet reader opens every format-2 file. Format 2 is every
+value in the [table above](#versioning): container version 2 with profile
+`pikelet-complete-v2` or `pikelet-layer-v1`, corpus layout `records-v2`,
+sketch version 2, query-interpretation version 1 with kinds 2, 3 and 4,
+keyword index `bm25-v1`, and version 1 of the tombstone, lineage and row
+map segments, as revisions 2.0 to 2.4 define them.
+
+- **What may still be added.** A new segment kind, or a new optional
+  manifest field, that a reader which does not know it can skip. A file
+  that uses one is still format 2, and gets a new revision number here.
+  An addition a file depends on (as row maps are: a reader that predates
+  them refuses such a file rather than misread it) is still allowed, but
+  every format-2 file without it keeps opening everywhere.
+- **What may not change.** The meaning of any existing byte, field or
+  segment version. A change of that kind would be format 3, and readers
+  would open it alongside format 2, never instead of it.
+- **What is not format.** Ranking beyond the vector distance (keyword
+  scores, rank fusion, phrase pinning), grounding and the rerank depth a
+  reader chooses are reader behaviour, and may change between releases.
+  So may the chunking a compiler applies, which changes the identity of a
+  rebuilt pack but not whether an existing one opens.
+
+The [conformance set](conformance/) is the test: small committed packs
+(host encoder, both metrics, a layer) and a self-contained pack published
+as a release asset, with the identities, record digests and vector-search
+results a reader must reproduce. A reader that passes it reads format 2.
 
 ## Compatibility
 

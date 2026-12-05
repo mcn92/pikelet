@@ -12,6 +12,23 @@ first.
 
 ### Changed
 
+- **Format 2 is frozen.** Every future Pikelet reader opens every format-2
+  file: FORMAT.md defines format 2 (container 2, `pikelet-complete-v2` and
+  `pikelet-layer-v1`, sketch 2, query-interpretation kinds 2 to 4, and the
+  segment versions in its table), what may still be added (segment kinds
+  and optional fields a reader can skip) and what would be format 3
+  (opened alongside, never instead). The format is versioned apart from
+  the packages, as revisions 2.0 to 2.4. FORMAT.md said "every released
+  version stays readable" while 0.17 refused format 1; it now says what
+  is refused and what never will be.
+- **Conformance packs.** `conformance/` holds the packs that test the
+  promise, with the identities, record digests and vector-search results a
+  reader must reproduce: two host-encoder packs (cosine with a keyword
+  index, l2 without) and a layer, committed, and a self-contained pack
+  published as a release asset pinned by sha256. `npm test` checks the
+  committed ones, a CI job fetches and checks the rest, and a byte changed
+  in any of them fails the test. Ranking beyond vector distance is
+  reader behaviour and not part of it.
 - **Releases publish from CI.** Pushing a `v*` tag runs every CI job on the
   commit, checks the tag against both package versions and pikelet's
   exact pin, and after approval publishes both packages through npm

@@ -1,0 +1,6 @@
+# The format-2 conformance set is frozen byte for byte (conformance/README.md):
+# no line-ending conversion, on any platform, for the packs or the sources
+# they were built from.
+conformance/packs/*.pikelet binary
+conformance/corpus/** -text
+conformance/layer-source/** -text

@@ -3,7 +3,11 @@
 Copyright 2026 Matthew Noonan. This specification is part of the Pikelet
 project and is licensed under the Apache License 2.0 (see `LICENSE`).
 
-**Status:** Not frozen. Implemented and shipping since pikelet-wasm 0.9.0 /
+**Status:** The files this profile defines (`pikelet-layer-v1` layers,
+tombstone and lineage segments) are part of format 2, which is frozen:
+every future reader opens them ([FORMAT.md](FORMAT.md#format-2-is-frozen)).
+The producer procedures and defaults (sections 5.9 and 6) are not frozen.
+Implemented and shipping since pikelet-wasm 0.9.0 /
 pikelet 0.9.0 (2026-09-29): `pikelet append`, `compact` and `rebase`, chain
 mounting in `pikelet mcp` and `openPikeletChain` in `pikelet-wasm`. Section
 11 records where the implementation differs from this text. Further

@@ -200,6 +200,27 @@ jobs:
       - name: Report runner SIMD capability
         run: grep -o 'avx512[a-z]*\|avx2\|sse2' /proc/cpuinfo | sort -u | tr '\n' ' '; echo
 
+  conformance:
+    # The frozen format-2 conformance set (conformance/README.md) in full:
+    # npm test checks the committed packs, and this job adds the
+    # self-contained base, a ~25 MiB release asset fetched by its pinned
+    # sha256 and cached under that hash.
+    name: Format-2 conformance packs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/pikelet/conformance
+          key: pikelet-conformance-${{ hashFiles('conformance/expected.json') }}
+      - run: npm ci --ignore-scripts
+      - run: npm run test:conformance
+
   install-from-tarballs:
     # Packs both packages as publish does and installs the tarballs into an
     # empty project outside the workspace, then loads every pikelet-wasm

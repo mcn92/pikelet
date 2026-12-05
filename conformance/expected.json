@@ -1,0 +1,694 @@
+{
+  "format": 2,
+  "k": 5,
+  "distanceTolerance": 0.00001,
+  "packs": {
+    "host-cosine": {
+      "files": {
+        "host-cosine.pikelet": {
+          "sha256": "e09a68a647e417b0c49d18c7233ad00e281ab00a5141c5eef2acd70747b08e25",
+          "bytes": 23366
+        }
+      },
+      "open": [
+        "host-cosine.pikelet"
+      ],
+      "queryInterpKind": 2,
+      "hostEncoder": "host-encoder.mjs",
+      "hasLexical": true,
+      "identity": "cd1d26f6792e7b36a4cbd75003cc21d732839b6db21526c376f10474a6f8e9f5",
+      "profile": "pikelet-complete-v2",
+      "dim": 16,
+      "metric": "cosine",
+      "records": 18,
+      "recordTextSha256": {
+        "0": "4297f1fc01badd07841b4cac898faa1c50945274889c5146a531abd6f8875a52",
+        "1": "a92870a57cf411d8ce54d1a52e00c553f58fc67e281ff2b67abf5f5231cbe58b",
+        "2": "8852fe6e9d8309af4e7b125ae991309c761db9c066d369cb090b8d42016eeda0",
+        "3": "13be7c41d1076182e54611ea85982892898746f6e0bd64e9985dd19d862ae176",
+        "4": "02512affcc894efd4ef3cd8dd8f2a57dabebd4c39edb4fcddc8ae50a863c3700",
+        "5": "797bd0141ba46e4c0e4950b11bd19cca2f5d42adf69b9f4215aa3f9cf6580e89",
+        "6": "ee55917101eafcf66ea537658732f7683ffcfeabe95bb509a736e0b396bcab0f",
+        "7": "563603da590a7ee04377233724053a8f4a924c3dfe87ddf0d0edd0830591cb11",
+        "8": "dadfe8fbca8826cfeb68fccbb369a65f155a774d715422124848ed2929458240",
+        "9": "4800946211b38e515ea80df2582e2471fa48666a80f1abfdd761885d8c051a60",
+        "10": "cbdb9e78faeddf4802ad44489b0db8309c748d163267436d6b549dd8ffd42e00",
+        "11": "428f623a5f5a4ee58705cf31904776d014e7d8f23527eb9a05369468e9f0c143",
+        "12": "6343ff40074fa6c7df4bdcc494158fd652ee84f48db80f7e7ec818f8be3b3381",
+        "13": "9978660f7109e2ef59f641b7da935687d6cc80d21074173cf7c6172113623bce",
+        "14": "a52e0ed26dd8adc2ce14650bb382b49e9a9a0a640a78e0dbf5e49fc878975260",
+        "15": "4bd280fffc0bd86c03d7abee64a6dbc651dda416e422c6c737b7876ac21c7f59",
+        "16": "4b0587ad2d2fcb29266c18ae1a1560dd430abb9764b9b2eda3b0a011d0a8331c",
+        "17": "630de13cf81d8df9535ca79bbace20282c9476db49be82ded0f20e4f069d202d"
+      },
+      "queries": [
+        {
+          "text": "when is a sourdough starter ready",
+          "vector": [
+            0.06404364854097366,
+            -0.056189119815826416,
+            -0.24532927572727203,
+            0.0186980739235878,
+            -0.26048025488853455,
+            0.1409086138010025,
+            -0.29175058007240295,
+            0.4411716163158417,
+            0.47650158405303955,
+            0.08758152276277542,
+            -0.09550042450428009,
+            -0.35627487301826477,
+            0.04704984650015831,
+            0.3523077368736267,
+            0.2240639477968216,
+            0.13203655183315277
+          ],
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 3,
+              "distance": 0.4687120324646912
+            },
+            {
+              "id": 15,
+              "distance": 0.6183675092665408
+            },
+            {
+              "id": 8,
+              "distance": 0.670415547267202
+            },
+            {
+              "id": 12,
+              "distance": 0.7545265937280641
+            },
+            {
+              "id": 17,
+              "distance": 0.7927883916981926
+            }
+          ]
+        },
+        {
+          "text": "tide pool animals at low tide",
+          "vector": [
+            -0.2354964315891266,
+            0.3361274302005768,
+            0.37923020124435425,
+            -0.3339298367500305,
+            0.27047616243362427,
+            -0.3025851845741272,
+            0.19398880004882812,
+            0.08569513261318207,
+            -0.13337576389312744,
+            0.018806831911206245,
+            0.21499595046043396,
+            0.2440291792154312,
+            0.29721203446388245,
+            0.16276319324970245,
+            -0.28870096802711487,
+            0.2108393907546997
+          ],
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 5,
+              "distance": 0.6438276728563436
+            },
+            {
+              "id": 12,
+              "distance": 0.7245918700925769
+            },
+            {
+              "id": 2,
+              "distance": 0.7389194706242737
+            },
+            {
+              "id": 0,
+              "distance": 0.7698001311732922
+            },
+            {
+              "id": 4,
+              "distance": 0.7949097266511698
+            }
+          ]
+        },
+        {
+          "text": "regulating a watch",
+          "vector": [
+            0.347658634185791,
+            -0.14844343066215515,
+            0.19231653213500977,
+            0.26393944025039673,
+            0.22008158266544342,
+            -0.12753236293792725,
+            0.3667961061000824,
+            0.17769357562065125,
+            -0.07345220446586609,
+            -0.3463340699672699,
+            0.3317313492298126,
+            0.00033021505805663764,
+            -0.07851690798997879,
+            -0.37484878301620483,
+            -0.03648131713271141,
+            -0.3691040873527527
+          ],
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 2,
+              "distance": 0.6089434565390995
+            },
+            {
+              "id": 4,
+              "distance": 0.7058925617206044
+            },
+            {
+              "id": 9,
+              "distance": 0.8221317580750058
+            },
+            {
+              "id": 14,
+              "distance": 0.8445253836062739
+            },
+            {
+              "id": 8,
+              "distance": 0.8626490167692074
+            }
+          ]
+        }
+      ]
+    },
+    "host-l2": {
+      "files": {
+        "host-l2.pikelet": {
+          "sha256": "2be0d423e4af9f82d2e6b8e698ee204842f838f8f611ac2a58fbe1a4d89b0a23",
+          "bytes": 12172
+        }
+      },
+      "open": [
+        "host-l2.pikelet"
+      ],
+      "queryInterpKind": 2,
+      "hostEncoder": "host-encoder.mjs",
+      "hasLexical": false,
+      "identity": "30945db5080e95fc72b0a11925bc0ac7fa7a4d1baaec755f73ba2b666fd4323d",
+      "profile": "pikelet-complete-v2",
+      "dim": 16,
+      "metric": "l2",
+      "records": 18,
+      "recordTextSha256": {
+        "0": "4297f1fc01badd07841b4cac898faa1c50945274889c5146a531abd6f8875a52",
+        "1": "a92870a57cf411d8ce54d1a52e00c553f58fc67e281ff2b67abf5f5231cbe58b",
+        "2": "8852fe6e9d8309af4e7b125ae991309c761db9c066d369cb090b8d42016eeda0",
+        "3": "13be7c41d1076182e54611ea85982892898746f6e0bd64e9985dd19d862ae176",
+        "4": "02512affcc894efd4ef3cd8dd8f2a57dabebd4c39edb4fcddc8ae50a863c3700",
+        "5": "797bd0141ba46e4c0e4950b11bd19cca2f5d42adf69b9f4215aa3f9cf6580e89",
+        "6": "ee55917101eafcf66ea537658732f7683ffcfeabe95bb509a736e0b396bcab0f",
+        "7": "563603da590a7ee04377233724053a8f4a924c3dfe87ddf0d0edd0830591cb11",
+        "8": "dadfe8fbca8826cfeb68fccbb369a65f155a774d715422124848ed2929458240",
+        "9": "4800946211b38e515ea80df2582e2471fa48666a80f1abfdd761885d8c051a60",
+        "10": "cbdb9e78faeddf4802ad44489b0db8309c748d163267436d6b549dd8ffd42e00",
+        "11": "428f623a5f5a4ee58705cf31904776d014e7d8f23527eb9a05369468e9f0c143",
+        "12": "6343ff40074fa6c7df4bdcc494158fd652ee84f48db80f7e7ec818f8be3b3381",
+        "13": "9978660f7109e2ef59f641b7da935687d6cc80d21074173cf7c6172113623bce",
+        "14": "a52e0ed26dd8adc2ce14650bb382b49e9a9a0a640a78e0dbf5e49fc878975260",
+        "15": "4bd280fffc0bd86c03d7abee64a6dbc651dda416e422c6c737b7876ac21c7f59",
+        "16": "4b0587ad2d2fcb29266c18ae1a1560dd430abb9764b9b2eda3b0a011d0a8331c",
+        "17": "630de13cf81d8df9535ca79bbace20282c9476db49be82ded0f20e4f069d202d"
+      },
+      "queries": [
+        {
+          "text": "when is a sourdough starter ready",
+          "vector": [
+            0.06404364854097366,
+            -0.056189119815826416,
+            -0.24532927572727203,
+            0.0186980739235878,
+            -0.26048025488853455,
+            0.1409086138010025,
+            -0.29175058007240295,
+            0.4411716163158417,
+            0.47650158405303955,
+            0.08758152276277542,
+            -0.09550042450428009,
+            -0.35627487301826477,
+            0.04704984650015831,
+            0.3523077368736267,
+            0.2240639477968216,
+            0.13203655183315277
+          ],
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 3,
+              "distance": 0.9684930714431901
+            },
+            {
+              "id": 15,
+              "distance": 1.1111290934903355
+            },
+            {
+              "id": 8,
+              "distance": 1.1576882376968425
+            },
+            {
+              "id": 12,
+              "distance": 1.2287984182202396
+            },
+            {
+              "id": 17,
+              "distance": 1.2592042166156605
+            }
+          ]
+        },
+        {
+          "text": "tide pool animals at low tide",
+          "vector": [
+            -0.2354964315891266,
+            0.3361274302005768,
+            0.37923020124435425,
+            -0.3339298367500305,
+            0.27047616243362427,
+            -0.3025851845741272,
+            0.19398880004882812,
+            0.08569513261318207,
+            -0.13337576389312744,
+            0.018806831911206245,
+            0.21499595046043396,
+            0.2440291792154312,
+            0.29721203446388245,
+            0.16276319324970245,
+            -0.28870096802711487,
+            0.2108393907546997
+          ],
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 5,
+              "distance": 1.1344475601585369
+            },
+            {
+              "id": 12,
+              "distance": 1.204191054645173
+            },
+            {
+              "id": 2,
+              "distance": 1.2158427706995771
+            },
+            {
+              "id": 0,
+              "distance": 1.2416683990048145
+            },
+            {
+              "id": 4,
+              "distance": 1.2617400687501708
+            }
+          ]
+        },
+        {
+          "text": "regulating a watch",
+          "vector": [
+            0.347658634185791,
+            -0.14844343066215515,
+            0.19231653213500977,
+            0.26393944025039673,
+            0.22008158266544342,
+            -0.12753236293792725,
+            0.3667961061000824,
+            0.17769357562065125,
+            -0.07345220446586609,
+            -0.3463340699672699,
+            0.3317313492298126,
+            0.00033021505805663764,
+            -0.07851690798997879,
+            -0.37484878301620483,
+            -0.03648131713271141,
+            -0.3691040873527527
+          ],
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 2,
+              "distance": 1.103776068556553
+            },
+            {
+              "id": 4,
+              "distance": 1.189097836956505
+            },
+            {
+              "id": 9,
+              "distance": 1.282035331495958
+            },
+            {
+              "id": 14,
+              "distance": 1.2996152814928632
+            },
+            {
+              "id": 8,
+              "distance": 1.3132817595891526
+            }
+          ]
+        }
+      ]
+    },
+    "conformance-docs": {
+      "files": {
+        "conformance-docs.pikelet": {
+          "sha256": "f50d2f15da162306f2adca0fbeaa9b6b8d528d80ad6bf37ed3f20ad6a4eb4882",
+          "bytes": 25755142,
+          "url": "https://github.com/mcn92/pikelet/releases/download/conformance-format2-v1/conformance-docs.pikelet"
+        }
+      },
+      "open": [
+        "conformance-docs.pikelet"
+      ],
+      "queryInterpKind": 3,
+      "hasLexical": true,
+      "identity": "93d9deec9bed97cb01d97f2c16961e2012ee42c71988e536b51405a799bf6cc5",
+      "profile": "pikelet-complete-v2",
+      "dim": 384,
+      "metric": "cosine",
+      "records": 18,
+      "recordTextSha256": {
+        "0": "4297f1fc01badd07841b4cac898faa1c50945274889c5146a531abd6f8875a52",
+        "1": "a92870a57cf411d8ce54d1a52e00c553f58fc67e281ff2b67abf5f5231cbe58b",
+        "2": "8852fe6e9d8309af4e7b125ae991309c761db9c066d369cb090b8d42016eeda0",
+        "3": "13be7c41d1076182e54611ea85982892898746f6e0bd64e9985dd19d862ae176",
+        "4": "02512affcc894efd4ef3cd8dd8f2a57dabebd4c39edb4fcddc8ae50a863c3700",
+        "5": "797bd0141ba46e4c0e4950b11bd19cca2f5d42adf69b9f4215aa3f9cf6580e89",
+        "6": "ee55917101eafcf66ea537658732f7683ffcfeabe95bb509a736e0b396bcab0f",
+        "7": "563603da590a7ee04377233724053a8f4a924c3dfe87ddf0d0edd0830591cb11",
+        "8": "dadfe8fbca8826cfeb68fccbb369a65f155a774d715422124848ed2929458240",
+        "9": "4800946211b38e515ea80df2582e2471fa48666a80f1abfdd761885d8c051a60",
+        "10": "cbdb9e78faeddf4802ad44489b0db8309c748d163267436d6b549dd8ffd42e00",
+        "11": "428f623a5f5a4ee58705cf31904776d014e7d8f23527eb9a05369468e9f0c143",
+        "12": "6343ff40074fa6c7df4bdcc494158fd652ee84f48db80f7e7ec818f8be3b3381",
+        "13": "9978660f7109e2ef59f641b7da935687d6cc80d21074173cf7c6172113623bce",
+        "14": "a52e0ed26dd8adc2ce14650bb382b49e9a9a0a640a78e0dbf5e49fc878975260",
+        "15": "4bd280fffc0bd86c03d7abee64a6dbc651dda416e422c6c737b7876ac21c7f59",
+        "16": "4b0587ad2d2fcb29266c18ae1a1560dd430abb9764b9b2eda3b0a011d0a8331c",
+        "17": "630de13cf81d8df9535ca79bbace20282c9476db49be82ded0f20e4f069d202d"
+      },
+      "queries": [
+        {
+          "text": "when is a sourdough starter ready to bake",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 9,
+              "distance": 0.262242480014515
+            },
+            {
+              "id": 10,
+              "distance": 0.5989947272784941
+            },
+            {
+              "id": 11,
+              "distance": 0.6334247778914146
+            },
+            {
+              "id": 1,
+              "distance": 0.8868327164983051
+            },
+            {
+              "id": 0,
+              "distance": 0.9173168778524595
+            }
+          ]
+        },
+        {
+          "text": "how does a track circuit detect a train",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 8,
+              "distance": 0.14970375091788923
+            },
+            {
+              "id": 6,
+              "distance": 0.41669885102576465
+            },
+            {
+              "id": 7,
+              "distance": 0.5994359225985957
+            },
+            {
+              "id": 15,
+              "distance": 0.6798342472828869
+            },
+            {
+              "id": 17,
+              "distance": 0.6882146668395669
+            }
+          ]
+        },
+        {
+          "text": "a loop at the end of a rope that will not slip",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 3,
+              "distance": 0.40122834427030607
+            },
+            {
+              "id": 5,
+              "distance": 0.5205436468839773
+            },
+            {
+              "id": 4,
+              "distance": 0.5702018138177456
+            },
+            {
+              "id": 15,
+              "distance": 0.7047637041382142
+            },
+            {
+              "id": 8,
+              "distance": 0.8241474815217645
+            }
+          ]
+        },
+        {
+          "text": "which way does a comet tail point",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 4,
+              "distance": 0.7604927112808764
+            },
+            {
+              "id": 3,
+              "distance": 0.842546386742061
+            },
+            {
+              "id": 5,
+              "distance": 0.8680857020574357
+            },
+            {
+              "id": 1,
+              "distance": 0.893732630143423
+            },
+            {
+              "id": 14,
+              "distance": 0.9165620452130916
+            }
+          ]
+        }
+      ]
+    },
+    "conformance-docs-chain": {
+      "files": {
+        "conformance-docs.pikelet": {
+          "sha256": "f50d2f15da162306f2adca0fbeaa9b6b8d528d80ad6bf37ed3f20ad6a4eb4882",
+          "bytes": 25755142,
+          "url": "https://github.com/mcn92/pikelet/releases/download/conformance-format2-v1/conformance-docs.pikelet"
+        },
+        "conformance-docs.0001.pikelet": {
+          "sha256": "58db91367793d8cb8db4a2075071c81f3397c04dacec86fc73f2cf26ca1ba8dd",
+          "bytes": 8203
+        }
+      },
+      "open": [
+        "conformance-docs.pikelet",
+        "conformance-docs.0001.pikelet"
+      ],
+      "queryInterpKind": 3,
+      "hasLexical": true,
+      "identity": "a5244fb9b653498ff5813498bfc9aebd7bdb9509550c13bf1c71c6b43f19957e",
+      "profile": "pikelet-layer-v1",
+      "dim": 384,
+      "metric": "cosine",
+      "records": 21,
+      "liveRecords": 19,
+      "baseIdentity": "93d9deec9bed97cb01d97f2c16961e2012ee42c71988e536b51405a799bf6cc5",
+      "tombstoned": [
+        3,
+        11
+      ],
+      "successorOf": {
+        "3": 20
+      },
+      "recordTextSha256": {
+        "0": "4297f1fc01badd07841b4cac898faa1c50945274889c5146a531abd6f8875a52",
+        "1": "a92870a57cf411d8ce54d1a52e00c553f58fc67e281ff2b67abf5f5231cbe58b",
+        "2": "8852fe6e9d8309af4e7b125ae991309c761db9c066d369cb090b8d42016eeda0",
+        "3": null,
+        "4": "02512affcc894efd4ef3cd8dd8f2a57dabebd4c39edb4fcddc8ae50a863c3700",
+        "5": "797bd0141ba46e4c0e4950b11bd19cca2f5d42adf69b9f4215aa3f9cf6580e89",
+        "6": "ee55917101eafcf66ea537658732f7683ffcfeabe95bb509a736e0b396bcab0f",
+        "7": "563603da590a7ee04377233724053a8f4a924c3dfe87ddf0d0edd0830591cb11",
+        "8": "dadfe8fbca8826cfeb68fccbb369a65f155a774d715422124848ed2929458240",
+        "9": "4800946211b38e515ea80df2582e2471fa48666a80f1abfdd761885d8c051a60",
+        "10": "cbdb9e78faeddf4802ad44489b0db8309c748d163267436d6b549dd8ffd42e00",
+        "11": null,
+        "12": "6343ff40074fa6c7df4bdcc494158fd652ee84f48db80f7e7ec818f8be3b3381",
+        "13": "9978660f7109e2ef59f641b7da935687d6cc80d21074173cf7c6172113623bce",
+        "14": "a52e0ed26dd8adc2ce14650bb382b49e9a9a0a640a78e0dbf5e49fc878975260",
+        "15": "4bd280fffc0bd86c03d7abee64a6dbc651dda416e422c6c737b7876ac21c7f59",
+        "16": "4b0587ad2d2fcb29266c18ae1a1560dd430abb9764b9b2eda3b0a011d0a8331c",
+        "17": "630de13cf81d8df9535ca79bbace20282c9476db49be82ded0f20e4f069d202d",
+        "18": "f36ba85e36a1c3ee3e250b12406c3216364bd4ea28fdbc73b5974b8bf6560c49",
+        "19": "41ee53a2f48f0824176f6c485694128999e6a12e4e281f22c16ca715b44c6ae8",
+        "20": "26c35be7fd79ed2e9d9b82408a0589c3df4a048f027f6245b0b031da0f9f426c"
+      },
+      "queries": [
+        {
+          "text": "when is a sourdough starter ready to bake",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 9,
+              "distance": 0.262242480014515,
+              "layer": 0
+            },
+            {
+              "id": 10,
+              "distance": 0.5989947272784941,
+              "layer": 0
+            },
+            {
+              "id": 1,
+              "distance": 0.8868327164983051,
+              "layer": 0
+            },
+            {
+              "id": 0,
+              "distance": 0.9173168778524595,
+              "layer": 0
+            },
+            {
+              "id": 16,
+              "distance": 0.9191216394263192,
+              "layer": 0
+            }
+          ]
+        },
+        {
+          "text": "how does a track circuit detect a train",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 8,
+              "distance": 0.14970375091788923,
+              "layer": 0
+            },
+            {
+              "id": 6,
+              "distance": 0.41669885102576465,
+              "layer": 0
+            },
+            {
+              "id": 7,
+              "distance": 0.5994359225985957,
+              "layer": 0
+            },
+            {
+              "id": 15,
+              "distance": 0.6798342472828869,
+              "layer": 0
+            },
+            {
+              "id": 17,
+              "distance": 0.6882146668395669,
+              "layer": 0
+            }
+          ]
+        },
+        {
+          "text": "a loop at the end of a rope that will not slip",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 20,
+              "distance": 0.4705562601548705,
+              "layer": 1
+            },
+            {
+              "id": 5,
+              "distance": 0.5205436468839773,
+              "layer": 0
+            },
+            {
+              "id": 4,
+              "distance": 0.5702018138177456,
+              "layer": 0
+            },
+            {
+              "id": 15,
+              "distance": 0.7047637041382142,
+              "layer": 0
+            },
+            {
+              "id": 8,
+              "distance": 0.8241474815217645,
+              "layer": 0
+            }
+          ]
+        },
+        {
+          "text": "which way does a comet tail point",
+          "k": 5,
+          "retrieval": "vector",
+          "results": [
+            {
+              "id": 19,
+              "distance": 0.45761648370220653,
+              "layer": 1
+            },
+            {
+              "id": 18,
+              "distance": 0.5283388111193195,
+              "layer": 1
+            },
+            {
+              "id": 4,
+              "distance": 0.7604927112808764,
+              "layer": 0
+            },
+            {
+              "id": 20,
+              "distance": 0.8613359912446572,
+              "layer": 1
+            },
+            {
+              "id": 5,
+              "distance": 0.8680857020574357,
+              "layer": 0
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
