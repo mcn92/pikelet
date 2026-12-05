@@ -12,6 +12,18 @@ first.
 
 ### Changed
 
+- **Releases publish from CI.** Pushing a `v*` tag runs every CI job on the
+  commit, checks the tag against both package versions and pikelet's
+  exact pin, and after approval publishes both packages through npm
+  trusted publishing, with provenance attestations and no stored npm token
+  ([RELEASING.md](RELEASING.md)). pikelet now has a `repository` field
+  (which provenance needs) and runs the same pre-publish checks as
+  pikelet-wasm when published by hand.
+- **pikelet-wasm declares the Node versions CI tests:** 22.23.4+, 24.22.1+
+  or 26.12.1+, as pikelet does. It said 18 or later, which CI never ran;
+  18 and 20 are end-of-life. Browsers and Workers are unaffected.
+- **CI pins every action by commit,** and Dependabot proposes weekly
+  updates for the actions and the dev dependencies.
 - **Only the user puts a journal's standing note in force.** An agent's
   `write_note` with `standing: true` is now a proposal: `latest` counts
   proposals (`standingProposed`) but lists as standing only the notes the

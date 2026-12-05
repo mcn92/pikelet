@@ -1,0 +1,20 @@
+# Weekly update pull requests for the actions the workflows pin by commit,
+# and for the npm dev dependencies (neither package has third-party runtime
+# dependencies). Updates arrive as pull requests and run CI like any other.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      dev-dependencies:
+        dependency-type: development

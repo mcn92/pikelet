@@ -9,6 +9,8 @@ on:
   # run object was ever created for the sha). This gives the Actions tab a
   # "Run workflow" button for exactly that case.
   workflow_dispatch:
+  # release.yml runs every job here before it publishes.
+  workflow_call:
 
 # Every job only reads the repository (checkout, caches, builds, tests);
 # none writes to GitHub, so the token needs nothing beyond contents: read.
@@ -34,14 +36,14 @@ jobs:
       matrix:
         node-version: [22, 24, 26]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
       # test/build_encoder.mjs downloads the 36 MiB BGE-small encoder blob
       # once (pinned in packages/pikelet/src/complete-build.mjs PINNED_ENCODERS).
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pikelet/models
           key: pikelet-models-bge-small-en-v1.5-u8-3be1ede5
@@ -64,15 +66,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Full history: the scanner uses blame to tell new code from old.
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pikelet/models
           key: pikelet-models-bge-small-en-v1.5-u8-3be1ede5
@@ -95,8 +97,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -110,7 +112,7 @@ jobs:
           actions-cache-folder: emsdk-cache
       # test/build_encoder.mjs downloads the 36 MiB BGE-small encoder blob
       # once (pinned in packages/pikelet/src/complete-build.mjs PINNED_ENCODERS).
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pikelet/models
           key: pikelet-models-bge-small-en-v1.5-u8-3be1ede5
@@ -130,7 +132,7 @@ jobs:
       # committed ones (wasm-objdump, or a section-by-section diff).
       - name: Upload the rebuilt binaries
         if: failure() && steps.drift.outcome == 'failure'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rebuilt-wasm
           path: |
@@ -157,8 +159,8 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.60.0-noble
       options: --user 1001
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -179,8 +181,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: ISA compile sweep over packages/pikelet-wasm/engine headers
@@ -211,14 +213,14 @@ jobs:
       matrix:
         node-version: [22, 24, 26]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
       # The tarball leaves out the 24 MiB MiniLM blob; the installed CLI
       # fetches it by pinned digest on its first compile, as a user's does.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/pikelet/models
           key: pikelet-models-minilm-inline-3b14685a

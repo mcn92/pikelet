@@ -1,0 +1,81 @@
+name: Release
+
+# Publishes both packages to npm when a version tag is pushed, after every CI
+# job passes on that commit. Publishing uses npm trusted publishing: npm
+# trusts this workflow (by repository, file name and environment) through
+# GitHub's OIDC token, so no npm token is stored anywhere, and each package
+# gets a provenance attestation linking it to this run.
+#
+# One-time setup (RELEASING.md): on npmjs.com, add this repository and
+# release.yml, environment npm, as a trusted publisher for pikelet-wasm and
+# for pikelet; in the repository settings, create the environment npm with
+# the maintainer as a required reviewer, so nothing publishes unapproved.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  publish:
+    name: Publish to npm
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      # The OIDC token npm exchanges for a short-lived publish credential.
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: npm supports trusted publishing (11.5.1 or later)
+        run: |
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' cannot publish through OIDC'); process.exit(1); }" "$(npm --version)"
+      - name: The tag names both packages' version, and pikelet pins that pikelet-wasm
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e "
+            const wasm = require('./packages/pikelet-wasm/package.json');
+            const cli = require('./packages/pikelet/package.json');
+            const want = process.env.TAG.replace(/^v/, '');
+            const bad = [];
+            if (wasm.version !== want) bad.push('pikelet-wasm is ' + wasm.version);
+            if (cli.version !== want) bad.push('pikelet is ' + cli.version);
+            if (cli.dependencies['pikelet-wasm'] !== want) bad.push('pikelet depends on pikelet-wasm ' + cli.dependencies['pikelet-wasm']);
+            if (bad.length) { console.error('tag ' + process.env.TAG + ': ' + bad.join('; ')); process.exit(1); }
+          "
+      - run: npm ci --ignore-scripts
+      # npm pack runs pikelet-wasm's prepack (staging FORMAT.md, CHANGELOG.md
+      # and the rest), exactly as the tarball job CI just ran does. A tarball
+      # is published as is, so prepublishOnly does not run again: the CI jobs
+      # above are those checks.
+      - name: Pack both packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm"
+          (cd packages/pikelet-wasm && npm pack --pack-destination "$RUNNER_TEMP/npm")
+          (cd packages/pikelet && npm pack --pack-destination "$RUNNER_TEMP/npm")
+          ls -l "$RUNNER_TEMP/npm"
+      # pikelet-wasm first: pikelet pins it exactly, so it must exist first.
+      # A version with a prerelease part (0.19.0-rc.1) goes to the next tag,
+      # not latest.
+      - name: Publish
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          V="${TAG#v}"
+          DIST=latest
+          case "$V" in *-*) DIST=next ;; esac
+          npm publish "$RUNNER_TEMP/npm/pikelet-wasm-$V.tgz" --access public --tag "$DIST"
+          npm publish "$RUNNER_TEMP/npm/pikelet-$V.tgz" --access public --tag "$DIST"

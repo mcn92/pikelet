@@ -149,7 +149,8 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mcn92/pikelet.git"
+    "url": "git+https://github.com/mcn92/pikelet.git",
+    "directory": "packages/pikelet-wasm"
   },
   "bugs": {
     "url": "https://github.com/mcn92/pikelet/issues"
@@ -161,7 +162,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1"
   },
   "sideEffects": false
 }
