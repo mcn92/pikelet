@@ -15,11 +15,12 @@ CPU, a 293 MiB cache and 1.6 s on every mount.
 
 [`measure.mjs`](measure.mjs) on the Simple English Wikipedia shelf pack
 (456,153 records, 384-dimensional MiniLM rows, cosine, 648 MiB), with the
-200 recorded questions in `examples/static-wiki-pack/data-perm/eval-queries.json`.
+200 recorded queries in [`queries.json`](queries.json) (copied from the
+wiki pipeline's evaluation set: 180 article titles and 20 hand-written questions).
 Ground truth is exact top-10 search over the pack's stored u8 rows, so
 recall measures only how well each method finds what the rows say is
 nearest. AMD Ryzen 9 4900HS (8 cores), WSL2, Node 22.23.5, one thread.
-Raw output: [`results.log`](results.log).
+Raw output: [`results.txt`](results.txt).
 
 | Method | recall@10 | p50 | p95 |
 | --- | ---: | ---: | ---: |
@@ -61,7 +62,7 @@ To repeat the measurement:
 
 ```bash
 node docs/measurements/local-pack-hnsw/measure.mjs <pack.pikelet> \
-  examples/static-wiki-pack/data-perm/eval-queries.json
+  docs/measurements/local-pack-hnsw/queries.json
 ```
 
 `--limit N` uses the first N rows (graph and exact search only), and

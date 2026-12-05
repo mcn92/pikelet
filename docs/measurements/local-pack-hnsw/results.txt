@@ -1,0 +1,14 @@
+[0.7s] pack: 456153 records, dim 384, cosine; using 456153
+[23.3s] read 456153 rows in 22.6 s
+[25.1s] embedded 200 queries, 5.1 ms each
+[74.2s] exact search: 244 ms/query
+[84.7s] SCAN+rerank (openPack, vector given): recall@10 0.9615, p50 24.9 ms, p95 50.6 ms
+[551.5s] HNSW build (M16, efC 200): 466.6 s, 978 rows/s
+[552.5s] snapshot: 292.7 MiB, export 949 ms
+[554.3s] snapshot reload: 1584 ms
+[554.4s] HNSW efSearch 64: recall@10 0.9010, p50 0.30 ms, p95 0.41 ms
+[554.5s] HNSW efSearch 128: recall@10 0.9445, p50 0.54 ms, p95 0.72 ms
+[554.8s] HNSW efSearch 256: recall@10 0.9680, p50 0.98 ms, p95 1.31 ms
+[555.1s] HNSW efSearch 512: recall@10 0.9840, p50 1.67 ms, p95 2.19 ms
+[555.8s] HNSW efSearch 1024: recall@10 0.9920, p50 2.99 ms, p95 4.01 ms
+EXIT 0
