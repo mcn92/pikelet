@@ -52,8 +52,10 @@ const host = http.createServer((req, res) => {
         setTimeout(() => { open--; res.writeHead(200, { 'content-length': 2 }); res.end('ok'); }, 30);
         return;
     }
+    // A presigned URL: the signature covers the whole query string.
+    if (u.pathname === '/signed' && u.search !== '?sig=abc') { res.writeHead(403); res.end(); return; }
     const coding = ENCODED[u.pathname];
-    if (u.pathname !== '/plain' && !coding) { res.writeHead(404); res.end(); return; }
+    if (u.pathname !== '/plain' && u.pathname !== '/signed' && !coding) { res.writeHead(404); res.end(); return; }
     const range = req.headers.range && /^bytes=(\d+)-(\d+)$/.exec(req.headers.range);
     const extra = coding ? { 'content-encoding': coding } : {};
     const encode = (b) => (coding === 'gzip' ? zlib.gzipSync(b) : coding === 'br' ? zlib.brotliCompressSync(b) : b);
@@ -186,6 +188,72 @@ console.log('httpRangeSource');
     check('\'pikelet-wasm/complete\' resolves to the Node entry under Node', resolved.endsWith('/complete/index.node.mjs'), resolved);
     await rejects('a library mount of a Brotli-encoded pack fails with the identity error',
         () => nodeEntry.openPikeletFile(nodeEntry.httpRangeSource(`${base}/br`)), /Content-Encoding: br/);
+
+    // Presigned URLs: the portable source's ?r= cache key breaks the
+    // signature; the Node entry sends the URL as given.
+    const portableSigned = httpRangeSource(`${base}/signed?sig=abc`, { fetch: nodeFetch });
+    await portableSigned.init();
+    await rejects('the portable source\'s ?r= key breaks a presigned URL (the host checks)',
+        () => portableSigned.read(0, 64), /403/);
+    const signedPaths = [];
+    const recording = (url, init) => { signedPaths.push(new URL(url).search); return nodeFetch(url, init); };
+    const signed = nodeEntry.httpRangeSource(`${base}/signed?sig=abc`, { fetch: recording });
+    await signed.init();
+    const signedBytes = await signed.read(100, 64);
+    check('the Node entry reads a presigned URL unchanged',
+        Buffer.compare(Buffer.from(signedBytes), payload.subarray(100, 164)) === 0 && signedPaths.every((q) => q === '?sig=abc'),
+        JSON.stringify(signedPaths));
+    const keyed = nodeEntry.httpRangeSource(`${base}/plain`, { fetch: recording, cacheKeyParam: 'r' });
+    await keyed.init();
+    signedPaths.length = 0;
+    await keyed.read(0, 32);
+    check('the Node entry still honours an explicit cacheKeyParam', signedPaths.at(-1) === '?r=0-31', JSON.stringify(signedPaths));
+}
+
+console.log('proxy settings');
+{
+    // nodeFetch's agents take proxyEnv: process.env, so HTTPS_PROXY,
+    // HTTP_PROXY and NO_PROXY apply as they do to curl and npm. The
+    // agents are built at import, so each case runs in a child process.
+    const tunnels = [];
+    const proxy = http.createServer((req, res) => { tunnels.push(`${req.method} ${req.url}`); res.writeHead(502); res.end(); });
+    proxy.on('connect', (req, socket) => { tunnels.push(`CONNECT ${req.url}`); socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); });
+    await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+    const nodeFetchUrl = new URL('../packages/pikelet-wasm/complete/node-fetch.mjs', import.meta.url).href;
+    const fetchVia = (env, target) => new Promise((resolve) => {
+        const src = `import { nodeFetch } from ${JSON.stringify(nodeFetchUrl)};
+            try { const r = await nodeFetch(${JSON.stringify(target)}, { idleTimeoutMs: 5000 }); console.log('status', r.status); }
+            catch (err) { console.log('error', err.code || err.message); }`;
+        const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(https?|no)_proxy$/i.test(k)));
+        const child = spawn(process.execPath, ['--input-type=module', '-e', src], { env: { ...clean, ...env } });
+        let out = '';
+        child.stdout.on('data', (d) => { out += d; });
+        child.on('close', () => resolve(out.trim()));
+    });
+    // Whether this Node reads proxyEnv at all: the versions the CLI
+    // supports must; older ones ignore it and connect directly.
+    tunnels.length = 0;
+    await new Promise((resolve) => {
+        const req = https.request('https://example.invalid/', { agent: new https.Agent({ proxyEnv: { HTTPS_PROXY: proxyUrl } }) }, (r) => { r.resume(); resolve(); });
+        req.on('error', resolve);
+        req.end();
+    });
+    const nodeHasProxyEnv = tunnels.length > 0;
+    if (!nodeHasProxyEnv) {
+        check(`Node ${process.version} lacks agent proxyEnv, and the CLI does not support it`, !isSupportedNode(process.version));
+    } else {
+        tunnels.length = 0;
+        await fetchVia({ HTTPS_PROXY: proxyUrl }, 'https://example.invalid/pack.pikelet');
+        check('an https read goes through HTTPS_PROXY', tunnels.join() === 'CONNECT example.invalid:443', JSON.stringify(tunnels));
+        tunnels.length = 0;
+        await fetchVia({ http_proxy: proxyUrl }, 'http://example.invalid/pack.pikelet');
+        check('an http read goes through lowercase http_proxy', tunnels.join() === 'GET http://example.invalid/pack.pikelet', JSON.stringify(tunnels));
+        tunnels.length = 0;
+        await fetchVia({ HTTPS_PROXY: proxyUrl, NO_PROXY: 'example.invalid' }, 'https://example.invalid/pack.pikelet');
+        check('NO_PROXY exempts a host', tunnels.length === 0, JSON.stringify(tunnels));
+    }
+    proxy.close();
 }
 
 console.log('CLI');

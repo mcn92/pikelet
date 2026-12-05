@@ -32,10 +32,16 @@ const MAX_REDIRECTS = 20;
 // parallelism: connections are reused across a query's reads, and a burst
 // opens at most 32 sockets per host instead of one per read (GitHub's
 // release CDN answers unbounded bursts with 429s).
+//
+// proxyEnv makes them honour HTTPS_PROXY, HTTP_PROXY and NO_PROXY (either
+// case), as curl and npm do: a custom agent otherwise connects directly,
+// failing where a proxy is required and bypassing one kept for audit. The
+// Node versions the pikelet CLI supports read it; older Nodes ignore the
+// option and connect directly, as before.
 const MAX_SOCKETS = 32;
 const agents = {
-  'http:': new http.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS }),
-  'https:': new https.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS }),
+  'http:': new http.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS, proxyEnv: process.env }),
+  'https:': new https.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS, proxyEnv: process.env }),
 };
 // A host that accepts a connection and then sends nothing would otherwise
 // hold the request open forever: no error, no response. The clock is the

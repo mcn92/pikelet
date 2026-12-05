@@ -34,6 +34,23 @@ first.
   control characters other than tab and newline, DEL and C1 control
   characters, so pack text can't retitle the window, move the cursor or
   erase lines. `--json` and MCP output are unchanged; JSON escapes them.
+- **Network reads from Node honour proxy settings.** `nodeFetch`, which
+  makes every network read of the CLI (encoder download, crawls, remote
+  packs) and is the Node entry's default transport, now follows
+  `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` in either case, as curl and
+  npm do. It used to connect directly: reads failed where a proxy is
+  required and bypassed one kept for audit. If you set these variables,
+  Pikelet's traffic now goes through the proxy they name.
+- **Presigned URLs work from Node.** The Node entry's `httpRangeSource`
+  no longer appends `?r=<start>-<end>` to range reads
+  (`cacheKeyParam` now defaults to `null` there). The parameter works
+  around a Chromium cache lock Node does not have, and it invalidated any
+  URL whose signature covers its query string, so `pikelet query` and
+  `pikelet mcp` could not read a pack from an S3, R2 or GCS presigned URL.
+  Browsers and Workers still send it; pass `cacheKeyParam` to choose.
+- **`pikelet` pins `pikelet-wasm` exactly** (`0.18.0`, was `^0.18.0`).
+  Ranking lives in the reader, so a version-pinned `npx pikelet@x.y.z mcp`
+  config could otherwise pick up a later reader and rank differently.
 
 ## pikelet-wasm 0.18.0 / pikelet 0.18.0 — 2026-12-04
 

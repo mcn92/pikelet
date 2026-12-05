@@ -231,7 +231,9 @@ rate-limited front door is charged per mount rather than per range read
 (and expired signed URLs re-resolve automatically — but if the file behind
 them was replaced in the meantime, reads fail with `ARTIFACT_CHANGED`
 rather than mixing bytes from two artifacts); transient CDN pressure
-(429/502/503/504) is retried with backoff.
+(429/502/503/504) is retried with backoff. A presigned URL (S3, R2, GCS)
+mounts as given, since range reads from Node send the URL unchanged, and
+every network read honours `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`.
 
 Each pack mounts on its own. One that cannot mount — an unreachable host, a
 refused pin, an unsupported pack — does not take the others down: they

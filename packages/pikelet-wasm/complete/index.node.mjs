@@ -3,6 +3,11 @@
 // automatic decompression, Content-Encoding other than identity refused)
 // instead of the runtime's fetch, which decodes whatever a server labels as
 // encoded. Pass options.fetch to choose otherwise.
+//
+// It also sends range reads to the URL as given (cacheKeyParam: null). The
+// per-range ?r= query exists for Chromium's same-URL cache lock, which Node
+// does not have, and it breaks every URL whose signature covers its query
+// string (S3, R2 and GCS presigned URLs answer 403).
 
 import { httpRangeSource as portableHttpRangeSource } from './sources.mjs';
 import { nodeFetch } from './node-fetch.mjs';
@@ -17,5 +22,5 @@ export { diskBlobCache, defaultBlobCacheDir, DEFAULT_BLOB_CACHE_BYTES, DEFAULT_S
 // rows uncached), the median query took 781 ms at 64 KiB and 1,490 ms at
 // 256 KiB; browsers, where each request costs more, measured the reverse.
 export function httpRangeSource(url, options = {}) {
-    return portableHttpRangeSource(url, { fetch: nodeFetch, preferredGapBytes: 64 * 1024, ...options });
+    return portableHttpRangeSource(url, { fetch: nodeFetch, preferredGapBytes: 64 * 1024, cacheKeyParam: null, ...options });
 }

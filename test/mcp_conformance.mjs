@@ -683,6 +683,20 @@ console.log('mcp install: checked paths, project-relative for Claude Code');
         && JSON.stringify(anchorServerPaths(unset, { CLAUDE_PROJECT_DIR: 'rel' })) === JSON.stringify(unset));
 }
 
+console.log('reader pin: pikelet depends on exactly its own pikelet-wasm');
+{
+    // mcp install pins pikelet@<version>; ranking lives in pikelet-wasm, so
+    // a range here would let that pinned config pick up a different reader.
+    const read = (rel) => JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8'));
+    const cli = read('../packages/pikelet/package.json');
+    const wasm = read('../packages/pikelet-wasm/package.json');
+    const lock = read('../package-lock.json');
+    check('pikelet pins pikelet-wasm to its exact sibling version',
+        cli.dependencies['pikelet-wasm'] === wasm.version, `${cli.dependencies['pikelet-wasm']} vs ${wasm.version}`);
+    check('the lockfile records the same pin',
+        lock.packages['packages/pikelet'].dependencies['pikelet-wasm'] === cli.dependencies['pikelet-wasm']);
+}
+
 console.log('terminal output: control characters never reach the terminal');
 {
     // Pack text, note text and error messages that quote manifest fields or

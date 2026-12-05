@@ -53,9 +53,10 @@ export declare function httpRangeSource(url: string, options?: {
   maxFullFallbackBytes?: number;
   /**
    * Query parameter appended per range read so each read gets its own HTTP
-   * cache key (defeats Chromium's same-URL cache-entry lock). Default 'r';
-   * pass null for hosts that sign the full query string (presigned URLs) —
-   * range reads then share the unmodified URL.
+   * cache key (defeats Chromium's same-URL cache-entry lock). Default 'r',
+   * except from the Node entry, where it defaults to null; pass null for
+   * hosts that sign the full query string (presigned URLs) — range reads
+   * then share the unmodified URL.
    */
   cacheKeyParam?: string | null | false;
   /**

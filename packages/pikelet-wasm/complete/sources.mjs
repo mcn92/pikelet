@@ -197,7 +197,8 @@ export function httpRangeSource(url, options = {}) {
             // serialize on it). Hosts that sign the full query string
             // (S3 presigned URLs and similar) can turn it off with
             // options.cacheKeyParam: null — range reads then share the
-            // unmodified URL. A redirect-pinned target never gets the
+            // unmodified URL. The Node entry (index.node.mjs) defaults it
+            // off: Node has no such lock. A redirect-pinned target never gets the
             // param: signed URLs sign their query string, and appending
             // anything invalidates them.
             const targetFor = ({ target, viaRedirect }) => (cacheKeyParam && !viaRedirect

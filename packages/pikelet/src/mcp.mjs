@@ -921,7 +921,8 @@ export async function installMcpConfig({ packPaths, shelf, journal = undefined, 
   }
   // The runtime is version-pinned: the packs are content-addressed and
   // immutable, and a reader that silently floats to whatever npm serves
-  // next month would undercut exactly that reproducibility.
+  // next month would undercut exactly that reproducibility. pikelet pins
+  // pikelet-wasm exactly for the same reason: ranking lives in the reader.
   const args = ['-y', version ? `pikelet@${version}` : 'pikelet', 'mcp'];
   // A local file must exist: a config naming a missing pack only fails
   // later, inside the client, where the error is hard to see.
