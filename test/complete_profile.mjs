@@ -312,6 +312,13 @@ const A = buildSynthetic();
     check('neighboring records in the same page still hydrate', (await t.record(16)).title === 'rec 16' && (await t.record(18)).title === 'rec 18');
     await rejects('a query that lands on the tampered record fails loudly', () => t.query('rec 17', { k: 1 }), /record 17 failed integrity/);
     await t.close();
+    // Record prefetch ignores its own failures; the query's hydrate still
+    // reads, rejects, and caches nothing.
+    const tr = await openPikeletFile({ ...memorySource(tampered), preferredGapBytes: 4096 }, { encodeQuery: hostEncode });
+    await rejects('with record prefetch, a query on the tampered record still fails loudly', () => tr.query('rec 17', { k: 1 }), /record 17 failed integrity/);
+    await rejects('and fails again on a repeat (nothing was cached)', () => tr.query('rec 17', { k: 1 }), /record 17 failed integrity/);
+    check('with record prefetch, a query not showing the tampered record still serves', (await tr.query('rec 40', { k: 1 })).results[0].id === 40);
+    await tr.close();
     const unverified = await openPikeletFile(memorySource(tampered), { encodeQuery: hostEncode, verifyRecords: false });
     const loose = await unverified.record(17);
     check('verifyRecords:false returns the tampered record and says so in info()',
@@ -1277,6 +1284,55 @@ console.log('\nD. lexical segment and hybrid retrieval');
     check('hybrid results carry finite vector distances',
         hybrid.results.length === 3 && hybrid.results.every((r) => Number.isFinite(r.distance)));
     await search.close();
+
+    // Record prefetch over a remote source (one declaring a coalescing gap):
+    // the likely records are read while the rerank's rows are in flight,
+    // the answers are unchanged, and no record or digest page is read twice.
+    {
+        const { segments } = layoutOf(H.bytes);
+        const inSeg = (seg, o) => o >= seg.offset && o < seg.offset + seg.length;
+        const slowSource = (log) => ({
+            ...memorySource(H.bytes),
+            preferredGapBytes: 4096,
+            async read(offset, length) {
+                const kind = inSeg(segments.index, offset) ? 'index' : inSeg(segments.corpus, offset) ? 'corpus' : 'other';
+                const entry = { kind, offset, start: performance.now(), end: Infinity };
+                log.push(entry);
+                await new Promise((r) => setTimeout(r, kind === 'index' ? 30 : 5));
+                entry.end = performance.now();
+                return H.bytes.subarray(offset, offset + length);
+            },
+        });
+        const run = async (prefetchRecords) => {
+            const log = [];
+            const reader = await openPikeletFile(slowSource(log), { encodeQuery: hostEncode, prefetchRecords });
+            const out = [];
+            const overlapped = [];
+            const repeated = [];
+            for (const q of ['record number 17', 'rec 150', 'rec 3 record number 42']) {
+                log.length = 0;
+                out.push(await reader.query(q, { k: 5 }));
+                const rowsEnd = Math.max(...log.filter((e) => e.kind === 'index').map((e) => e.end));
+                overlapped.push(log.some((e) => e.kind === 'corpus' && e.start < rowsEnd));
+                const seen = new Set();
+                for (const e of log.filter((x) => x.kind === 'corpus')) {
+                    if (seen.has(e.offset)) repeated.push(e.offset);
+                    seen.add(e.offset);
+                }
+            }
+            await reader.close();
+            return { out, overlapped, repeated };
+        };
+        const on = await run(undefined); // default: on for a source with a gap
+        const off = await run(false);
+        check('record prefetch leaves results and grounding unchanged',
+            JSON.stringify(on.out) === JSON.stringify(off.out));
+        check('with prefetch, record reads start while the rerank rows are in flight',
+            on.overlapped.every(Boolean), JSON.stringify(on.overlapped));
+        check('without prefetch, record reads wait for the rows', off.overlapped.every((x) => !x), JSON.stringify(off.overlapped));
+        check('a prefetched record or digest page is not read again by the query',
+            on.repeated.length === 0, JSON.stringify(on.repeated));
+    }
 
     const vectorOnly = await openPikeletFile(memorySource(A.bytes), { encodeQuery: hostEncode });
     const control = await vectorOnly.query('record number 17', { k: 3 });

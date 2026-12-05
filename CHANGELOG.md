@@ -35,6 +35,20 @@ first.
   question read 72-86% fewer bytes, and five follow-ups including two
   new topics read 5.2 instead of 9.0 MB, with the same results. Query
   time is unchanged: it follows request rounds, not bytes.
+- **Remote queries take one round trip fewer.** A query over HTTP used
+  to wait for the rerank's rows before reading the records it shows.
+  The reader now reads the likely records (the top five lexical hits
+  and the top five scan candidates by sketch distance) while the rows
+  are in flight, and a record's digest page together with the record.
+  A wrong guess costs a few KiB; results are unchanged. On the
+  Wikipedia pack over R2 from Node (two alternating runs, four
+  follow-up queries), queries took 610-980 ms against 845-1,190 ms; in
+  the Chromium playground, related follow-ups took 0.8-1.3 s against
+  1.3-1.6 s. Queries on a new topic gain little: their rerank row
+  reads take most of the time.
+  On by default for sources with a `preferredGapBytes` above 0 (the
+  HTTP sources); `prefetchRecords` overrides it. The sketch reader's
+  `search()` takes an `onCandidates` callback for this.
 
 ## pikelet-wasm 0.17.0 / pikelet 0.17.0 — 2026-12-02
 

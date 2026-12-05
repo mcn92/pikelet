@@ -386,6 +386,14 @@ export declare function openPikeletFile(
     sketchScanner?: false | { scan: (pooledQuery: unknown, c: number) => unknown }
       | ((sketch: unknown) => unknown | Promise<unknown>);
     rerankParallelism?: number;
+    /**
+     * Read the records a query will probably show (its top lexical hits and
+     * top scan candidates) while the rerank's rows are in flight, so a
+     * remote query saves the round trip for the record reads. Default: on
+     * when the source declares a `preferredGapBytes` above 0 (the HTTP
+     * sources), off otherwise. Results are the same either way.
+     */
+    prefetchRecords?: boolean;
     rerankGap?: number;
     rerankMaxRangeBytes?: number;
   }

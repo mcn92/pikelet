@@ -223,6 +223,12 @@ export interface SketchArtifactSearchOptions {
    */
   extraCandidates?: readonly number[];
   /**
+   * Called once with the scan's candidates in sketch-distance order, before
+   * their rows are fetched, so a caller can start work the rerank will
+   * probably want (a reader prefetches the likely top records).
+   */
+  onCandidates?: (ids: number[]) => void;
+  /**
    * Return every reranked candidate in distance order instead of the top
    * k. The candidates are already fetched and exactly scored; this
    * changes only the output slice. Hybrid callers use it so rank fusion

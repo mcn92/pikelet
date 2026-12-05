@@ -76,6 +76,9 @@ const SKETCH_HEADER_BYTES = 256;
 // query; the fusion rule and its constants live in fusion.mjs, shared with
 // the chain reader and the BEIR ladder.
 export const LEXICAL_CANDIDATES = 24;
+// Records prefetched per side (lexical, vector) while a remote query's rows
+// are read: the grounding window.
+const PREFETCH_RECORDS = 5;
 // Only BM25 hits scoring at least top / LEXICAL_CUTOFF join fusion:
 // common terms give every matching document a near-tied score that carries
 // no ranking information.
@@ -1136,12 +1139,16 @@ export async function openPikeletFile(input, options = {}) {
                 const cached = await blobCacheGet(options.blobCache, digest, end - start);
                 if (cached) return cached;
             }
+            // Without a blob cache the digest page is not needed before the
+            // read, so both are fetched together: one round trip, not two.
+            const page = Math.floor(id / pageRecords);
+            const digestsPending = verifyRecords && !digest ? pageDigests(page) : null;
+            digestsPending?.catch(() => {});
             const bytes = await readChecked(source, corpus.offset + start, end - start, `corpus record ${id}`, maxRecordBytes, fileBytes);
             if (verifyRecords) {
                 if (!digest) {
-                    const page = Math.floor(id / pageRecords);
                     const at = 32 * (id - page * pageRecords);
-                    digest = toHex((await pageDigests(page)).subarray(at, at + 32));
+                    digest = toHex((await digestsPending).subarray(at, at + 32));
                 }
                 if (await sha256hex(bytes) !== digest) {
                     throw new Error(`.pikelet corpus record ${id} failed integrity verification`);
@@ -1151,15 +1158,32 @@ export async function openPikeletFile(input, options = {}) {
             return bytes;
         };
 
-        const hydrate = async (id) => {
-            if (!Number.isSafeInteger(id) || id < 0 || id >= recordCount) {
-                throw new Error(`.pikelet result id ${id} is outside the corpus`);
-            }
+        // In-flight hydrations, so a prefetch and the later hydrate of the
+        // same record share one read.
+        const hydrating = new Map();
+        const hydrate = (id) => {
             if (recordCache.has(id)) {
                 const cached = recordCache.get(id);
                 recordCache.delete(id);
                 recordCache.set(id, cached);
-                return cached;
+                return Promise.resolve(cached);
+            }
+            if (hydrating.has(id)) return hydrating.get(id);
+            const pending = hydrateUncached(id);
+            hydrating.set(id, pending);
+            const done = () => { if (hydrating.get(id) === pending) hydrating.delete(id); };
+            pending.then(done, done);
+            return pending;
+        };
+        // Start reading records a query will probably show, without waiting;
+        // a failure here is ignored (the query's own hydrate retries and
+        // reports it).
+        const prefetch = (ids) => {
+            for (const id of ids) hydrate(id).catch(() => {});
+        };
+        const hydrateUncached = async (id) => {
+            if (!Number.isSafeInteger(id) || id < 0 || id >= recordCount) {
+                throw new Error(`.pikelet result id ${id} is outside the corpus`);
             }
             const bytes = await readRecordBytes(id);
             let record;
@@ -1185,6 +1209,12 @@ export async function openPikeletFile(input, options = {}) {
         // ~16 KiB: 440 vs 200 requests/query at C=600 with a 2 KiB gap); a source
         // that prefers a wider gap (HTTP's 256 KiB) keeps its own. A chain reads it
         // per tier through __chainTier.
+        // Record prefetch (see retrieveCandidates) pays off only where each
+        // read is a round trip: on by default for sources that declare a
+        // coalescing gap (the HTTP sources), off for local files.
+        // options.prefetchRecords overrides either way.
+        const remoteRecords = options.prefetchRecords ?? (Number(source.preferredGapBytes) > 0);
+
         const rerankGapHint = Number.isFinite(manifest.recommendedGap)
             ? Math.max(manifest.recommendedGap, Number(source.preferredGapBytes) || 0)
             : undefined;
@@ -1217,6 +1247,24 @@ export async function openPikeletFile(input, options = {}) {
                 ? await lexicalIndex.search(trimmed, LEXICAL_CANDIDATES)
                 : [];
             const lexicalHits = lexicalRaw.filter((h) => h.score >= lexicalRaw[0].score / LEXICAL_CUTOFF);
+            // The records this query will most likely show are read while the
+            // rerank's rows are in flight: the top lexical hits now, the top
+            // scan candidates (by sketch distance) once the scan picks them.
+            // Over a range-read source this takes the record reads off the
+            // critical path when the guess is right; a wrong guess costs a
+            // few KiB.
+            if (remoteRecords) prefetch(lexicalHits.slice(0, PREFETCH_RECORDS).map((h) => h.id));
+            const onCandidates = remoteRecords
+                ? (ids) => {
+                    const owners = [];
+                    for (const row of ids) {
+                        const id = rowMap ? rowMap.owner[row] : row;
+                        if (!owners.includes(id)) owners.push(id);
+                        if (owners.length === PREFETCH_RECORDS) break;
+                    }
+                    prefetch(owners);
+                }
+                : undefined;
             // With a row map (3.9) the sketch searches rows: a record's lexical
             // match joins the rerank with every row it owns, k is scaled to the
             // mean rows per record, and the reranked rows collapse to records
@@ -1235,6 +1283,7 @@ export async function openPikeletFile(input, options = {}) {
                 // exceeds the scanner's buffers.
                 ...(scanner ? { scanner } : {}),
                 ...(extraRows.length ? { extraCandidates: extraRows } : {}),
+                ...(onCandidates ? { onCandidates } : {}),
                 // The full reranked list, not k: fusion ranks the whole window
                 // and grounding reads its top passages whatever the caller's k.
                 fullRerankOutput: true,

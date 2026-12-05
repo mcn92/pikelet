@@ -1036,6 +1036,33 @@ class PikeletSketchArtifact {
             for (let j = 0; j < C; j++) if (candId[j] >= 0) ids.push(candId[j]);
         }
 
+        // options.onCandidates(ids): the scan's candidates in sketch-distance
+        // order, before their rows are fetched. A caller uses it to start work
+        // that the exact rerank will most likely want (a reader prefetches the
+        // likely top records) while the row reads are in flight. Scored here
+        // because a scanner's output is not ordered.
+        if (typeof options.onCandidates === 'function') {
+            const approx = new Float64Array(ids.length);
+            for (let j = 0; j < ids.length; j++) {
+                const i = ids[j];
+                const s = this.scales[i];
+                const o = this.offsets[i];
+                let acc = 0;
+                if (this.metric === 1) {
+                    for (let sd = 0; sd < tierDims; sd++) acc += qPool[sd] * (o + s * tier.value(i, sd));
+                    approx[j] = -acc;
+                } else {
+                    for (let sd = 0; sd < tierDims; sd++) {
+                        const diff = qPool[sd] - (o + s * tier.value(i, sd));
+                        acc += diff * diff;
+                    }
+                    approx[j] = acc;
+                }
+            }
+            const order = Array.from(ids.keys()).sort((a, b) => approx[a] - approx[b] || ids[a] - ids[b]);
+            options.onCandidates(order.map((j) => ids[j]));
+        }
+
         // Externally supplied candidates (e.g. a lexical index's matches in
         // a hybrid query) join the exact rerank alongside the sketch scan's
         // selection: they are scored by true distance like any candidate,
