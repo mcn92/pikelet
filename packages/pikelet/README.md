@@ -21,8 +21,8 @@ npx pikelet mcp install --pack search.pikelet --client claude-code
 ```
 
 ```js
-import { openPikeletFile } from 'pikelet-wasm/complete';
-const search = await openPikeletFile('search.pikelet');
+import { openPack } from 'pikelet-wasm/complete';
+const search = await openPack('search.pikelet');
 const out = await search.query('how do I remap keys', { k: 5 });
 // out.results (each with its distance), out.grounding.uncovered
 ```

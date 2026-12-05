@@ -2776,10 +2776,12 @@ console.log('rebase: the command, end to end (6.2)');
         // The Node entry, as 'pikelet-wasm/complete' resolves under Node: its
         // httpRangeSource defaults to nodeFetch, and the walk must open every
         // parent with the head's transport (npm run test:fetch-tripwire).
-        const { httpRangeSource } = await import('../packages/pikelet-wasm/complete/index.node.mjs');
+        const { httpRangeSource, openPack: openPackNode } = await import('../packages/pikelet-wasm/complete/index.node.mjs');
         let redirectFork = null; // null | where /packs/fork.pikelet redirects to
+        const searches = [];
         const host = http.createServer((req, res) => {
             const u = new URL(req.url, 'http://x');
+            searches.push(u.search);
             if (u.pathname === '/packs/fork.pikelet' && redirectFork) {
                 res.writeHead(302, { location: redirectFork });
                 res.end();
@@ -2816,6 +2818,22 @@ console.log('rebase: the command, end to end (6.2)');
                 await urlChain.close();
             } catch (err) {
                 check('a URL head mounts by walking its locators over HTTP', false, err.message.slice(0, 160));
+            }
+
+            // openPack takes the head's URL as given; from Node every member,
+            // a parent found by locator included, is read with the Node
+            // entry's source, which sends URLs unchanged (a ?r= cache key
+            // breaks a presigned URL's signature).
+            try {
+                searches.length = 0;
+                const byUrl = await openPackNode(`${origin}/packs/rebased.pikelet`);
+                const bi = byUrl.info();
+                await byUrl.close();
+                check('openPack(url) mounts a chain by its head URL', bi.layers === 3 && bi.records === 8, JSON.stringify({ layers: bi.layers, records: bi.records }));
+                check('and from Node reads every member without a cache-key query', searches.length > 3 && searches.every((q) => q === ''),
+                    JSON.stringify([...new Set(searches)]));
+            } catch (err) {
+                check('openPack(url) mounts a chain by its head URL', false, err.message.slice(0, 160));
             }
 
             redirectFork = '/packs/v2/fork.pikelet';
@@ -3175,6 +3193,45 @@ console.log('compact: the base keeps its name, license and tests, and re-measure
         check('a chain reports the base\'s name and license', chainInfo.name === 'nature-notes' && chainInfo.license === 'CC-BY-4.0',
             JSON.stringify({ name: chainInfo.name, license: chainInfo.license }));
 
+        // openPack: one call opens a compiled pack or the newest layer of an
+        // updated one, which it follows to its base by the locator append
+        // recorded. openPikeletFile alone refuses a layer and names it.
+        const { openPack } = await import('../packages/pikelet-wasm/complete/index.mjs');
+        let refusal = null;
+        try { await openPikeletFile(layerPath); } catch (err) { refusal = err; }
+        check('openPikeletFile refuses a layer with a code and names openPack()',
+            refusal?.code === 'PIKELET_LAYER' && /openPack\(\)/.test(refusal.message), String(refusal?.message));
+        const QUESTION = 'why does the sea rise and fall twice a day';
+        const byHead = await openPack(layerPath);
+        const byMembers = await openPack([basePath, layerPath]);
+        const asPack = await openPack(basePath);
+        try {
+            const headInfo = byHead.info();
+            const fromHead = await byHead.query(QUESTION, { k: 3 });
+            const fromMembers = await byMembers.query(QUESTION, { k: 3 });
+            check('openPack(head) follows the layer to its base: the chain naming every member gives',
+                headInfo.profile === 'pikelet-layer-v1' && headInfo.layers === 2 && headInfo.identity === byMembers.info().identity
+                && JSON.stringify(fromHead.results.map((r) => [r.id, r.distance])) === JSON.stringify(fromMembers.results.map((r) => [r.id, r.distance])),
+                JSON.stringify(fromHead.results.map((r) => r.id)));
+            check('a chain answers query(text) with the head identity and never a removed record',
+                fromHead.identity === headInfo.identity && fromHead.results.length > 0 && !fromHead.results.some((r) => r.id === removedId));
+            check('openPack opens a compiled pack as a pack', asPack.info().profile === 'pikelet-complete-v2', asPack.info().profile);
+            const pinned = await openPack(layerPath, { expectedIdentity: headInfo.identity.toUpperCase() });
+            check('a pin on the head opens the chain', pinned.info().identity === headInfo.identity);
+            await pinned.close();
+            // A pin on the head is checked one header read in, before the
+            // file is known to be a layer; one on a member list, once the
+            // chain is mounted.
+            await rejectsAsync('a pin that names another identity refuses the chain',
+                () => openPack(layerPath, { expectedIdentity: 'a'.repeat(64) }), /identity mismatch: expected a{64}, found/);
+            await rejectsAsync('so does one on a chain named by its members',
+                () => openPack([basePath, layerPath], { expectedIdentity: 'a'.repeat(64) }), /identity mismatch: expected a{64}, found [0-9a-f]{64} \(the chain's head\)/);
+        } finally {
+            await byHead.close();
+            await byMembers.close();
+            await asPack.close();
+        }
+
         const outPath = path.join(pt, 'compacted.pikelet');
         const compacted = run(['compact', '--head', basePath, '--head', layerPath, '--out', outPath]);
         check('compact succeeds', compacted.ok, compacted.text.slice(-300));
@@ -3392,7 +3449,7 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
     const { execFileSync } = await import('node:child_process');
     const { PassThrough } = await import('node:stream');
     const { runMcpServer } = await import('../packages/pikelet/src/mcp.mjs');
-    const { openPikeletFile } = await import('../packages/pikelet-wasm/complete/index.mjs');
+    const { openPikeletFile, openPack } = await import('../packages/pikelet-wasm/complete/index.mjs');
     const { openPikeletChain } = await import('../packages/pikelet-wasm/complete/layer-reader.mjs');
     const mt = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-mcp-chain-'));
     const docs = path.join(mt, 'docs');
@@ -3467,8 +3524,7 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
     });
     const done = runMcpServer({
         packPaths: [{ location: layerPath, identity: layerBuilt.identity, lineage: [{ location: basePath, identity: baseId }] }],
-        openPikeletFile,
-        httpRangeSource: () => { throw new Error('no network'); },
+        openPack,
         stdin, stdout, log: () => {},
     });
     const waitFor = (id) => new Promise((resolve, reject) => {
@@ -3505,8 +3561,7 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
             while ((at = buf.indexOf('\n')) >= 0) { got.push(JSON.parse(buf.slice(0, at))); buf = buf.slice(at + 1); }
         });
         const run = runMcpServer({
-            packPaths, openPikeletFile,
-            httpRangeSource: () => { throw new Error('no network'); },
+            packPaths, openPack,
             stdin: sin, stdout: sout, log: () => {},
         });
         const failed = run.then(() => null, (err) => err);

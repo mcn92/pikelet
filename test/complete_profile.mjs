@@ -28,7 +28,7 @@ import {
     buildCorpusSegment, buildQueryInterpSegment,
     assemblePikeletFile, buildLexicalSegment, PROFILE_V2, sha256, canonicalJson,
 } from 'pikelet-wasm/complete/builder';
-import { openPikeletFile, verifyHostEncoder, fuseCandidates, FUSION_DEFAULTS } from 'pikelet-wasm/complete';
+import { openPikeletFile, openPack, verifyHostEncoder, fuseCandidates, FUSION_DEFAULTS } from 'pikelet-wasm/complete';
 import { openLexicalIndex } from '../packages/pikelet-wasm/complete/lexical.mjs';
 import { groundQuery, groundingWords } from '../packages/pikelet-wasm/complete/grounding.mjs';
 // The encoder-conformance fixture's student model, used as a deterministic
@@ -2563,8 +2563,8 @@ console.log('compile: a pack with golden queries that reproduce');
     // reader beneath its own options.
     const { queryOnce } = await import('../packages/pikelet/src/mcp.mjs');
     const seenOptions = [];
-    const spyOpen = (target, options) => { seenOptions.push(options); return openPikeletFile(target, options); };
-    const once = await queryOnce(out, 'how do bees dance', { k: 1, openPikeletFile: spyOpen, httpRangeSource: () => { throw new Error('no URLs here'); }, readerOptions: { sketchScanner: false } });
+    const spyOpen = (target, options) => { seenOptions.push(options); return openPack(target, options); };
+    const once = await queryOnce(out, 'how do bees dance', { k: 1, openPack: spyOpen, readerOptions: { sketchScanner: false } });
     // The pack's fusion defaults follow its encoder (MiniLM here), and a
     // per-call fusion option is merged over them.
     const fusionPack = await openPikeletFile(out);

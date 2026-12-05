@@ -508,6 +508,56 @@ export async function readChainMemberShell(input, options = {}) {
     }
 }
 
+const isHttpLocation = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
+
+/**
+ * Open a pack by one location, whether it is a compiled pack or the newest
+ * layer of an updated one: a file path, an http(s) URL, or a range source;
+ * or a chain's members base-first. A layer is followed to its base through
+ * its parent locators (LAYERED_PROFILE.md 5.1.1) and served as one corpus.
+ * Either way the result answers query(text, options), record(id),
+ * evaluation(), verifyLexical(), info() and close(); a chain's
+ * info().profile is 'pikelet-layer-v1'.
+ *
+ * options are openPikeletFile's, applied to every member, plus the chain
+ * options (maxDepth, lineage, fetch, httpRangeSource). expectedIdentity pins
+ * the pack, or for a chain its head, whose identity commits to every member.
+ */
+export async function openPack(location, options = {}) {
+    const toSource = async (m) => {
+        if (!isHttpLocation(m)) return m;
+        const make = options.httpRangeSource || ((url) => httpRangeSource(url, options.fetch ? { fetch: options.fetch } : {}));
+        const source = make(m);
+        await source.init?.();
+        return source;
+    };
+    let members = Array.isArray(location) ? location : [location];
+    if (members.length === 0) throw new Error('openPack() needs a location');
+    members = await Promise.all(members.map(toSource));
+    if (members.length === 1) {
+        try {
+            // A compiled pack, which costs no read beyond its own open.
+            return await openPikeletFile(members[0], options);
+        } catch (err) {
+            if (err?.code !== 'PIKELET_LAYER') throw err;
+        }
+    }
+    const { openPikeletChain } = await import('./layer-reader.mjs');
+    // A pin names the head; every other member is pinned by its child's
+    // commitment, so it is checked once the chain is mounted.
+    const { expectedIdentity, ...chainOptions } = options;
+    if (expectedIdentity !== undefined && !isSha256Hex(String(expectedIdentity).toLowerCase())) {
+        throw new Error('options.expectedIdentity must be a sha256 hex string');
+    }
+    const chain = await openPikeletChain(members, chainOptions);
+    const identity = chain.info().identity;
+    if (expectedIdentity !== undefined && identity !== expectedIdentity.toLowerCase()) {
+        await chain.close();
+        throw new Error(`.pikelet identity mismatch: expected ${expectedIdentity.toLowerCase()}, found ${identity} (the chain's head)`);
+    }
+    return chain;
+}
+
 export async function openPikeletFile(input, options = {}) {
     const source = typeof input === 'string' ? await fileSource(input) : input;
     const owned = typeof input === 'string';
@@ -606,6 +656,14 @@ export async function openPikeletFile(input, options = {}) {
         const acceptLayer = isLayerProfile && options.asChainMember === true;
         if (!manifest || typeof manifest !== 'object' || (manifest.profile !== profile && !acceptLayer)) {
             const legacy = typeof manifest?.profile === 'string' && manifest.profile.startsWith('pancake-');
+            if (isLayerProfile) {
+                // A layer alone is part of an updated pack; openPack() follows
+                // it to its base and serves the whole chain.
+                const err = new Error(`unsupported profile ${manifest.profile} for format version ${formatVersion}: `
+                    + 'this file is a layer of an updated pack; open it with openPack(), which follows it to its base');
+                err.code = 'PIKELET_LAYER';
+                throw err;
+            }
             throw new Error(`unsupported profile ${manifest?.profile} for format version ${formatVersion}${legacy ? `: ${RECOMPILE}` : ''}`);
         }
         if (!Array.isArray(manifest.segments) || manifest.segments.length !== segmentCount) {

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { openPikeletFile, httpRangeSource } from 'pikelet-wasm/complete';
+import { openPack } from 'pikelet-wasm/complete';
 import {
     initJournal, shapeNote, appendNote, openJournalChain, latestNotes, compactJournal,
     resolveJournalDir, defaultJournalRoot, NOTE_LIMITS,
@@ -397,7 +397,7 @@ console.log('journal: alongside a single corpus pack');
         while ((idx = buffer.indexOf('\n')) >= 0) { replies.push(JSON.parse(buffer.slice(0, idx))); buffer = buffer.slice(idx + 1); }
     });
     const done = runMcpServer({
-        packPaths: [path.join(corpusDir, 'base-0001.pikelet')], journal: dir, openPikeletFile, httpRangeSource,
+        packPaths: [path.join(corpusDir, 'base-0001.pikelet')], journal: dir, openPack,
         serverVersion: '0.0.0-test', stdin, stdout, log: quiet,
     });
     const waitFor = (id) => new Promise((resolve, reject) => {
@@ -435,8 +435,8 @@ console.log('journal: not held up by a stalled pack');
         while ((idx = buffer.indexOf('\n')) >= 0) { replies.push(JSON.parse(buffer.slice(0, idx))); buffer = buffer.slice(idx + 1); }
     });
     const done = runMcpServer({
-        packPaths: ['stalled.pikelet'], journal: dir, httpRangeSource,
-        openPikeletFile: async (target, ...rest) => (String(target).endsWith('stalled.pikelet') ? stalled : openPikeletFile(target, ...rest)),
+        packPaths: ['stalled.pikelet'], journal: dir,
+        openPack: async (target, ...rest) => (String(target).endsWith('stalled.pikelet') ? stalled : openPack(target, ...rest)),
         serverVersion: '0.0.0-test', toolsListGraceMs: 50, stdin, stdout, log: quiet,
     });
     const waitFor = (id) => new Promise((resolve, reject) => {
@@ -479,7 +479,7 @@ console.log('journal: MCP tools');
         }
     });
     const done = runMcpServer({
-        packPaths: [], journal: dir, openPikeletFile, httpRangeSource,
+        packPaths: [], journal: dir, openPack,
         serverVersion: '0.0.0-test', stdin, stdout, log: quiet,
     });
     const send = (m) => stdin.write(`${JSON.stringify(m)}\n`);

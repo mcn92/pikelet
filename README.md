@@ -61,8 +61,8 @@ npx pikelet mcp install --client claude-code --pack ./docs.pikelet
 Or query it from code:
 
 ```js
-import { openPikeletFile } from 'pikelet-wasm/complete';
-const pack = await openPikeletFile('docs.pikelet');
+import { openPack } from 'pikelet-wasm/complete';
+const pack = await openPack('docs.pikelet');   // a path, a URL, or an updated pack's newest layer
 const out = await pack.query('how is a remote pack verified', { k: 5 });
 console.log(out.results[0]?.title, out.grounding?.uncovered);
 // 'How a .pikelet query runs' []

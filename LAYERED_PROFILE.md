@@ -1440,9 +1440,11 @@ records what shipped, and where the implementation differs from the plan.
   merged search, the resolution rules of 5.1.1 and the budgets of 5.9.
   `fuseCandidates` is unchanged. *Differs:*
   `SUPPORTED_PROFILES` in `complete/index.mjs` still lists only the
-  complete profiles, because `openPikeletFile` opens single files; the
-  layer profile is recognized by the chain reader. A chain's `query()`
-  takes a query vector; text queries go through `pikelet mcp`.
+  complete profiles, because `openPikeletFile` opens single files; it
+  refuses a layer with code `PIKELET_LAYER`, and `openPack` (also in
+  `complete/index.mjs`) opens a pack or a chain by any member's location.
+  A chain's `query()` takes text, as a pack's does, and runs the same
+  retrieval (`complete/retrieve.mjs`).
 - **CLI (`packages/pikelet`).** `append`, `rebase` and `compact` ship;
   `compile` records `corpus.ingest`; `mcp` mounts `lineage` entries from a
   shelf. Parent-locator resolution is a reader option

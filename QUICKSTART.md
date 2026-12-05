@@ -147,9 +147,9 @@ effort, so keep a conversation pack private.
 ## 3. Query it from code
 
 ```js
-import { openPikeletFile } from 'pikelet-wasm/complete';
+import { openPack } from 'pikelet-wasm/complete';
 
-const pack = await openPikeletFile('docs.pikelet');
+const pack = await openPack('docs.pikelet');
 
 const out = await pack.query('how do I restore an earlier snapshot', { k: 3 });
 console.log(out.results[0].title, out.results[0].id, out.results[0].distance.toFixed(3));
@@ -259,21 +259,20 @@ check fails. (These checks come from a local plain-HTTP server, which also
 drew a warning that HTTP/1.1 caps parallel reads; HTTPS hosts with h2 avoid
 it.)
 
-Mount it by URL from code with `httpRangeSource`. `openPikeletFile` treats a
-bare string as a local path, so wrap the URL:
+Mount it by URL from code: `openPack` takes the URL as it takes a path.
 
 ```js
-import { openPikeletFile, httpRangeSource } from 'pikelet-wasm/complete';
+import { openPack } from 'pikelet-wasm/complete';
 
-const pack = await openPikeletFile(httpRangeSource('https://example.com/docs.pikelet'), {
+const pack = await openPack('https://example.com/docs.pikelet', {
   expectedIdentity: 'a8df9bb053b8369c06a01b62666b5a565690cd4b9f531f989053700fe734e17b',
 });
 ```
 
 Under Node, `pikelet-wasm/complete` reads over `nodeFetch`, a `node:http`
 transport that never decompresses and refuses any response a server
-encoded; browsers and Workers use their own `fetch`. Pass
-`httpRangeSource(url, { fetch })` to choose another transport.
+encoded; browsers and Workers use their own `fetch`. Pass `{ fetch }` to
+`openPack` to choose another transport.
 
 `expectedIdentity` pins the pack: a file whose identity differs is refused
 one 64-byte read in, before anything else is fetched:
@@ -353,10 +352,11 @@ Wrote docs-v2.pikelet
   24.55 MiB, 9 records, depth 0, identity e1f24cd6aaa2b290f1e96c78a59a7e4f94f15a686664dc363c5758497c040fe0
 ```
 
-The compacted file is an ordinary pack: open it with `openPikeletFile`, mount
-it, or append to it. Citations made against the old chain still translate to
-it. From code, use `openPikeletFile` on single-file packs; chains are served
-through `pikelet mcp`, or compacted first. `rebase` moves a layer onto a
+The compacted file is an ordinary pack: open it, mount it, or append to it.
+Citations made against the old chain still translate to it. From code,
+`openPack` opens a chain by its newest layer, following each layer to its
+parent, exactly as it opens a single pack; `info().profile` is
+`pikelet-layer-v1` for a chain. `rebase` moves a layer onto a
 different parent. [README.md](README.md#updating-a-pack)
 and [the CLI README](packages/pikelet/README.md#updating-a-pack-append-compact-rebase)
 cover the details.
@@ -565,7 +565,13 @@ For memory-constrained Worker deployments, the quantized path is usually the rig
 
 ### `openPikeletFile()` fails with `ENOENT` on a URL
 
-A string argument is a local path. Wrap a URL: `openPikeletFile(httpRangeSource(url))`.
+`openPikeletFile` reads a string as a local path. Use `openPack(url)`, which
+takes a path or a URL, or wrap the URL: `openPikeletFile(httpRangeSource(url))`.
+
+### `openPikeletFile()` says "this file is a layer of an updated pack"
+
+The file is the newest layer `append` wrote, not a whole pack. Open it with
+`openPack`, which follows it to its base and serves the whole chain.
 
 ### A pack fails to open: "built by a Pikelet release before 0.17"
 

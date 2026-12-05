@@ -166,6 +166,38 @@ export interface CompleteQueryResult {
   };
 }
 
+/** query()'s options, on a pack and a chain alike. */
+export interface CompleteQueryOptions {
+  k?: number;
+  /**
+   * Retrieval mode on artifacts carrying a lexical segment: 'hybrid'
+   * (default — BM25 candidates join the rerank, RRF result order),
+   * 'vector' (ignore the lexical index), 'lexical' (BM25 ranking only),
+   * 'augmented' (BM25 candidates join the exact rerank but results stay
+   * in pure distance order — the mode for workloads scored against
+   * exact nearest neighbors, where RRF's reordering reads as loss by
+   * definition; measured on the 456k wiki eval it lifts recall@10 from
+   * 82.8% to 85.3% while RRF-ordered hybrid scores 45.9% on that
+   * metric). Abstention scores identically in every mode.
+   */
+  retrieval?: 'hybrid' | 'vector' | 'lexical' | 'augmented';
+  /**
+   * Rank-fusion parameters for this call, merged over the pack's defaults
+   * (info().fusion). Hybrid retrieval only.
+   */
+  fusion?: FusionOptions;
+  /**
+   * A precomputed query embedding (dim components, the pack's encoder with
+   * its query prefix applied by the caller); the text still drives keyword
+   * search, phrase pinning and grounding.
+   */
+  vector?: Float32Array | ArrayLike<number>;
+  rerank?: number;
+  parallelism?: number;
+  gap?: number;
+  maxRangeBytes?: number;
+}
+
 export interface CompleteSearch {
   info(): {
     identity: string;
@@ -266,36 +298,7 @@ export interface CompleteSearch {
    * pack has no lexical segment; rejects if the bytes do not match.
    */
   verifyLexical(options?: { chunkBytes?: number }): Promise<boolean>;
-  query(text: string, options?: {
-    k?: number;
-    /**
-     * Retrieval mode on artifacts carrying a lexical segment: 'hybrid'
-     * (default — BM25 candidates join the rerank, RRF result order),
-     * 'vector' (ignore the lexical index), 'lexical' (BM25 ranking only),
-     * 'augmented' (BM25 candidates join the exact rerank but results stay
-     * in pure distance order — the mode for workloads scored against
-     * exact nearest neighbors, where RRF's reordering reads as loss by
-     * definition; measured on the 456k wiki eval it lifts recall@10 from
-     * 82.8% to 85.3% while RRF-ordered hybrid scores 45.9% on that
-     * metric). Abstention scores identically in every mode.
-     */
-    retrieval?: 'hybrid' | 'vector' | 'lexical' | 'augmented';
-    /**
-     * Rank-fusion parameters for this call, merged over the pack's defaults
-     * (info().fusion). Hybrid retrieval only.
-     */
-    fusion?: FusionOptions;
-    /**
-     * A precomputed query embedding (dim components, the pack's encoder with
-     * its query prefix applied by the caller); the text still drives keyword
-     * search, phrase pinning and grounding.
-     */
-    vector?: Float32Array | ArrayLike<number>;
-    rerank?: number;
-    parallelism?: number;
-    gap?: number;
-    maxRangeBytes?: number;
-  }): Promise<CompleteQueryResult>;
+  query(text: string, options?: CompleteQueryOptions): Promise<CompleteQueryResult>;
   /** Hydrate one corpus record by id (verified per record on format 2). */
   record(id: number): Promise<Record<string, unknown>>;
   /** The absolute byte range one corpus record's stored bytes occupy in the file. */
@@ -305,106 +308,196 @@ export interface CompleteSearch {
   close(): Promise<void>;
 }
 
+/** openPikeletFile's options; openPack applies them to every member of a chain. */
+export interface OpenPikeletFileOptions {
+  /**
+   * Required to serve kind-2 (declared external encoder) artifacts. It is
+   * run against the declaration's verification vectors at open and the
+   * open fails if any disagree beyond the declared tolerance.
+   */
+  encodeQuery?: (text: string) => Promise<Float32Array | number[]> | Float32Array | number[];
+  /** Skip encoder verification (kind 2 host vectors, kind 3 inline vectors). Default true. */
+  verifyEncoder?: boolean;
+  /** Serve a kind-2 declaration that carries no verification vectors, marked unverified. Default false. */
+  allowUnverifiedEncoder?: boolean;
+  /** Verify each hydrated record against its digest on format 2. Default true. */
+  verifyRecords?: boolean;
+  /**
+   * Pin the expected manifest identity (sha256 hex). Checked against the
+   * header one 64-byte read in — a mismatched artifact is refused before
+   * anything else is fetched; the manifest-hash verification then binds
+   * the header's claim to the manifest bytes as always.
+   */
+  expectedIdentity?: string;
+  /**
+   * Kind-3 artifacts open lazily: the ~25 MiB inline-encoder region is not
+   * read at open, and by default starts downloading in the background the
+   * moment open resolves (the first query awaits it; the whole segment is
+   * digest-verified on arrival, and the header read at open is
+   * byte-compared against it before any result is returned).
+   * Set false to defer the transfer entirely to the first query. Default
+   * true.
+   */
+  prefetchEncoder?: boolean;
+  /**
+   * A store for bytes a pack commits to by sha256. At mount: the sketch's
+   * resident prefix and the query-interp segment holding the inline
+   * encoder, which dominate a cold URL mount. Per query: rerank vector
+   * rows (format 2), corpus records, and the digest pages that verify
+   * both. Keys are those digests in lowercase hex (a row's digest may be
+   * truncated to 16-31 bytes), so entries never go stale. Every hit is
+   * hashed and must match its key (a prefix, for a truncated key); a
+   * mismatch is treated as a miss and deleted, so the store need not be
+   * trusted, and get/put/delete faults never fail a read. Only reads that
+   * are verified on their own use it: nothing when verification is off,
+   * and never the lazy lexical index. diskBlobCache() (Node) is a ready
+   * implementation.
+   */
+  blobCache?: BlobCache;
+  /**
+   * Fully verify the index's lazy vector rows at open (one streamed pass
+   * against the identity-anchored vectorsSha256). Default false: without
+   * it, rows that feed reranking are covered by the whole-segment
+   * commitment but not verified per read until verifyVectors() runs —
+   * the documented transitional stance (spec section 6).
+   */
+  verifyIndexVectors?: boolean;
+  /**
+   * Budget for any single open-path read (manifest, segment table,
+   * query-interp, corpus tables, evaluation, digest pages), honored
+   * strictly. Default 256 MiB; Infinity defers to the 2 GiB backstop.
+   */
+  maxReadBytes?: number;
+  /** Budget for a single corpus record read. Default 16 MiB. */
+  maxRecordBytes?: number;
+  /**
+   * Lexical segments larger than this open lazily: term table and
+   * postings are read on demand and not verified per read until
+   * verifyLexical() runs. Smaller ones are read and verified whole at
+   * open. Default 8 MiB; Infinity reads every segment whole (up to
+   * maxReadBytes).
+   */
+  lazyLexicalBytes?: number;
+  /** Override the kind-3 wasm kernel loader. */
+  createEncoder?: () => Promise<unknown> | unknown;
+  /**
+   * Resident-scan acceleration. Default (undefined): in Node, when the
+   * corpus is large enough that the pure-JS sketch scan dominates query
+   * time (~16M sketch cells), the engine's SIMD scan kernel is staged in
+   * the background and serves queries once ready — the JS scan answers
+   * identically until then and permanently if staging fails. Pass false
+   * to force the JS scan; a ready scanner object (createSketchScanner's
+   * shape — caller-owned, not disposed by close()); or an async factory
+   * (sketchArtifact) => scanner, invoked once the sketch is fully
+   * resident (the injection point for browser bundles, which cannot load
+   * the Node engine entrypoint).
+   */
+  sketchScanner?: false | { scan: (pooledQuery: unknown, c: number) => unknown }
+    | ((sketch: unknown) => unknown | Promise<unknown>);
+  rerankParallelism?: number;
+  /**
+   * Read the records a query will probably show (its top lexical hits and
+   * top scan candidates) while the rerank's rows are in flight, so a
+   * remote query saves the round trip for the record reads. Default: on
+   * when the source declares a `preferredGapBytes` above 0 (the HTTP
+   * sources), off otherwise. Results are the same either way.
+   */
+  prefetchRecords?: boolean;
+  rerankGap?: number;
+  rerankMaxRangeBytes?: number;
+}
+
 export declare function openPikeletFile(
   input: string | CompleteRangeSource,
-  options?: {
-    /**
-     * Required to serve kind-2 (declared external encoder) artifacts. It is
-     * run against the declaration's verification vectors at open and the
-     * open fails if any disagree beyond the declared tolerance.
-     */
-    encodeQuery?: (text: string) => Promise<Float32Array | number[]> | Float32Array | number[];
-    /** Skip encoder verification (kind 2 host vectors, kind 3 inline vectors). Default true. */
-    verifyEncoder?: boolean;
-    /** Serve a kind-2 declaration that carries no verification vectors, marked unverified. Default false. */
-    allowUnverifiedEncoder?: boolean;
-    /** Verify each hydrated record against its digest on format 2. Default true. */
-    verifyRecords?: boolean;
-    /**
-     * Pin the expected manifest identity (sha256 hex). Checked against the
-     * header one 64-byte read in — a mismatched artifact is refused before
-     * anything else is fetched; the manifest-hash verification then binds
-     * the header's claim to the manifest bytes as always.
-     */
-    expectedIdentity?: string;
-    /**
-     * Kind-3 artifacts open lazily: the ~25 MiB inline-encoder region is not
-     * read at open, and by default starts downloading in the background the
-     * moment open resolves (the first query awaits it; the whole segment is
-     * digest-verified on arrival, and the header read at open is
-     * byte-compared against it before any result is returned).
-     * Set false to defer the transfer entirely to the first query. Default
-     * true.
-     */
-    prefetchEncoder?: boolean;
-    /**
-     * A store for bytes a pack commits to by sha256. At mount: the sketch's
-     * resident prefix and the query-interp segment holding the inline
-     * encoder, which dominate a cold URL mount. Per query: rerank vector
-     * rows (format 2), corpus records, and the digest pages that verify
-     * both. Keys are those digests in lowercase hex (a row's digest may be
-     * truncated to 16-31 bytes), so entries never go stale. Every hit is
-     * hashed and must match its key (a prefix, for a truncated key); a
-     * mismatch is treated as a miss and deleted, so the store need not be
-     * trusted, and get/put/delete faults never fail a read. Only reads that
-     * are verified on their own use it: nothing when verification is off,
-     * and never the lazy lexical index. diskBlobCache() (Node) is a ready
-     * implementation.
-     */
-    blobCache?: BlobCache;
-    /**
-     * Fully verify the index's lazy vector rows at open (one streamed pass
-     * against the identity-anchored vectorsSha256). Default false: without
-     * it, rows that feed reranking are covered by the whole-segment
-     * commitment but not verified per read until verifyVectors() runs —
-     * the documented transitional stance (spec section 6).
-     */
-    verifyIndexVectors?: boolean;
-    /**
-     * Budget for any single open-path read (manifest, segment table,
-     * query-interp, corpus tables, evaluation, digest pages), honored
-     * strictly. Default 256 MiB; Infinity defers to the 2 GiB backstop.
-     */
-    maxReadBytes?: number;
-    /** Budget for a single corpus record read. Default 16 MiB. */
-    maxRecordBytes?: number;
-    /**
-     * Lexical segments larger than this open lazily: term table and
-     * postings are read on demand and not verified per read until
-     * verifyLexical() runs. Smaller ones are read and verified whole at
-     * open. Default 8 MiB; Infinity reads every segment whole (up to
-     * maxReadBytes).
-     */
-    lazyLexicalBytes?: number;
-    /** Override the kind-3 wasm kernel loader. */
-    createEncoder?: () => Promise<unknown> | unknown;
-    /**
-     * Resident-scan acceleration. Default (undefined): in Node, when the
-     * corpus is large enough that the pure-JS sketch scan dominates query
-     * time (~16M sketch cells), the engine's SIMD scan kernel is staged in
-     * the background and serves queries once ready — the JS scan answers
-     * identically until then and permanently if staging fails. Pass false
-     * to force the JS scan; a ready scanner object (createSketchScanner's
-     * shape — caller-owned, not disposed by close()); or an async factory
-     * (sketchArtifact) => scanner, invoked once the sketch is fully
-     * resident (the injection point for browser bundles, which cannot load
-     * the Node engine entrypoint).
-     */
-    sketchScanner?: false | { scan: (pooledQuery: unknown, c: number) => unknown }
-      | ((sketch: unknown) => unknown | Promise<unknown>);
-    rerankParallelism?: number;
-    /**
-     * Read the records a query will probably show (its top lexical hits and
-     * top scan candidates) while the rerank's rows are in flight, so a
-     * remote query saves the round trip for the record reads. Default: on
-     * when the source declares a `preferredGapBytes` above 0 (the HTTP
-     * sources), off otherwise. Results are the same either way.
-     */
-    prefetchRecords?: boolean;
-    rerankGap?: number;
-    rerankMaxRangeBytes?: number;
-  }
+  options?: OpenPikeletFileOptions
 ): Promise<CompleteSearch>;
+
+/** A chain's query result: a pack's, plus the owning layer and the head. */
+export interface ChainQueryResult extends CompleteQueryResult {
+  /** Each result also carries `layer`, the depth of the member that holds it (0 for the base). */
+  results: Array<{ id: number; distance: number; layer: number } & Record<string, unknown>>;
+  /** The head's identity: with a result's id, the citation of LAYERED_PROFILE.md 5.6. */
+  identity: string;
+}
+
+/**
+ * An updated pack: a base plus the layers `append` wrote, served as one
+ * corpus (LAYERED_PROFILE.md 5). Ids are chain-global.
+ */
+export interface PikeletChain {
+  info(): {
+    profile: 'pikelet-layer-v1';
+    /** The head's identity, which commits to every member. */
+    identity: string;
+    baseIdentity: string;
+    /** The base's name and license: layers add records, not a new name. */
+    name: string | null;
+    license: string | null;
+    /** Members, base included. */
+    layers: number;
+    searchTiers: number;
+    /** Ids addressed, removed records included. */
+    records: number;
+    liveRecords: number;
+    tombstones: number;
+    supersessions: number;
+    dim: number;
+    metric: string;
+    /** The base's encoder: a layer inherits it (4.5). */
+    encoder: Record<string, unknown> | null;
+    encoderVerified: boolean | null;
+    fusion: Readonly<Required<FusionOptions>>;
+    /** Chain-global BM25 statistics (5.4). */
+    lexical: Record<string, unknown>;
+    sampleQueries: string[];
+    members: Array<{ depth: number; identity: string; records: number } & Record<string, unknown>>;
+    corpusIntegrity: string;
+    indexRowIntegrity: string;
+    lexicalIntegrity: string | null;
+  };
+  query(text: string, options?: CompleteQueryOptions): Promise<ChainQueryResult>;
+  /** A record by chain-global id, with its removal and supersession state (5.6). */
+  record(id: number): Promise<Record<string, unknown> & {
+    id: number;
+    layer: number;
+    tombstoned: boolean;
+    supersededBy: number | null;
+    successors: number[];
+    currentSuccessor: number | null;
+  }>;
+  /** Resolve a citation (identity, id) along the mounted ancestry (5.6). */
+  citation(identity: string, id: number): { ok: true; depth: number; id: number } | { ok: false; reason: string };
+  /** The base's evaluation segment, tagged as the base's (6.2); null when it carries none. */
+  evaluation(): Promise<(Record<string, unknown> & { evaluationScope: 'base'; evaluationIdentity: string }) | null>;
+  verifyLexical(options?: { chunkBytes?: number }): Promise<boolean>;
+  close(): Promise<void>;
+}
+
+/**
+ * Open a pack by one location, whether it is a compiled pack or the newest
+ * layer of an updated one: a file path, an http(s) URL, a range source, or a
+ * chain's members base-first. A layer is followed to its base through its
+ * parent locators (LAYERED_PROFILE.md 5.1.1). Tell the two apart by
+ * info().profile.
+ */
+export declare function openPack(
+  location: string | CompleteRangeSource | Array<string | CompleteRangeSource>,
+  options?: OpenPikeletFileOptions & {
+    /** Deepest chain accepted (layers above the base). Default 16. */
+    maxDepth?: number;
+    /** Where each member lives, by identity: tried before a layer's own locator (5.1.1). */
+    lineage?: Map<string, string>;
+    /** The transport for URL members and for parents found over HTTP. */
+    fetch?: (input: string, init?: {
+      method?: string;
+      headers?: Record<string, string>;
+      redirect?: 'follow' | 'manual' | 'error';
+      signal?: unknown;
+    }) => Promise<any>;
+    /** The source factory for URL members and parents found over HTTP. */
+    httpRangeSource?: (url: string, options?: Record<string, unknown>) => CompleteRangeSource & { init?(): Promise<unknown> };
+  }
+): Promise<CompleteSearch | PikeletChain>;
 
 /** Header formatVersion -> manifest profile accepted by this reader. */
 export declare const SUPPORTED_PROFILES: Readonly<Record<number, string>>;

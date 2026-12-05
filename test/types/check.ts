@@ -23,8 +23,8 @@ import type {
   SketchTier,
 } from 'pikelet-wasm';
 
-import { fuseCandidates, FUSION_DEFAULTS } from 'pikelet-wasm/complete';
-import type { FusionOptions, CompleteQueryResult } from 'pikelet-wasm/complete';
+import { fuseCandidates, FUSION_DEFAULTS, openPack } from 'pikelet-wasm/complete';
+import type { FusionOptions, CompleteQueryResult, CompleteSearch, PikeletChain } from 'pikelet-wasm/complete';
 
 // The entrypoints provide PikeletError / PIKELET_ERROR_CODES as named runtime
 // exports, but NOT the artifact classes — those are properties of the API
@@ -157,3 +157,32 @@ void artifactModule;
 void NotAValue;
 void PikeletError;
 void PIKELET_ERROR_CODES;
+
+async function openPackSurface(): Promise<void> {
+  // One call for a pack or the head of an updated pack; the common surface
+  // needs no narrowing, and info().profile tells the two apart.
+  const pack = await openPack('docs.pikelet', { expectedIdentity: 'a'.repeat(64), sketchScanner: false });
+  const out = await pack.query('how do I verify a pack', { k: 5, retrieval: 'hybrid', vector: new Float32Array(384) });
+  out.results[0]?.distance.toFixed(3);
+  await pack.record(0);
+  await pack.evaluation();
+  await pack.verifyLexical();
+  const info = pack.info();
+  if (info.profile === 'pikelet-layer-v1') {
+    const chain = pack as PikeletChain;
+    const hits = await chain.query('q');
+    hits.identity.toUpperCase();
+    hits.results[0]?.layer.toFixed(0);
+    const r = await chain.record(3);
+    if (r.tombstoned && r.currentSuccessor !== null) r.currentSuccessor.toFixed(0);
+    const c = chain.citation(hits.identity, 3);
+    if (c.ok) c.depth.toFixed(0);
+  } else {
+    (pack as CompleteSearch).recordRange(0).offset.toFixed(0);
+  }
+  await openPack(['base.pikelet', 'layer.pikelet'], { maxDepth: 4, lineage: new Map([['a'.repeat(64), 'base.pikelet']]) });
+  // @ts-expect-error query takes text first, never a vector
+  await pack.query(new Float32Array(384), 5);
+  await pack.close();
+}
+void openPackSurface;

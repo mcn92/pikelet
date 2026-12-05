@@ -48,9 +48,10 @@ export const CHAIN_DEFAULTS = Object.freeze({
  *   [base, layer1, layer2, ...]. Every member is opened through
  *   openPikeletFile(), so a string is a path and an object is a range source.
  * @param {object} [options] forwarded to each member's open, plus:
- *   maxDepth, and fetch (the transport for any parent the
- *   walk reaches over HTTP; default: the child source's own, else
- *   globalThis.fetch).
+ *   maxDepth, fetch (the transport for any parent the walk reaches over
+ *   HTTP; default: the child source's own, else globalThis.fetch), and
+ *   httpRangeSource (the source factory for such a parent; default the
+ *   portable httpRangeSource).
  */
 /**
  * 5.1.1: walk from a head to its base, resolving each parent by lineage
@@ -111,7 +112,10 @@ async function walkToBase(head, options) {
             // A lineage listing or host resolver is the operator's choice and
             // may name any origin, so its redirects are not confined.
             const confineTo = located.via === 'locator' ? childLocation : null;
-            cursor = httpRangeSource(cursor, {
+            // options.httpRangeSource: the host's source for a parent found
+            // over HTTP (the Node entry's, which sends presigned URLs
+            // unchanged); else the portable one.
+            cursor = (options.httpRangeSource || httpRangeSource)(cursor, {
                 // The walk's transport: the caller's, else the one the
                 // child source was opened with.
                 ...((options.fetch || childFetch) ? { fetch: options.fetch || childFetch } : {}),

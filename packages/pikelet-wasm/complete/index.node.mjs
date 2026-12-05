@@ -11,6 +11,7 @@
 
 import { httpRangeSource as portableHttpRangeSource } from './sources.mjs';
 import { nodeFetch } from './node-fetch.mjs';
+import { openPack as portableOpenPack } from './index.mjs';
 
 export * from './index.mjs';
 export { nodeFetch };
@@ -23,4 +24,14 @@ export { diskBlobCache, defaultBlobCacheDir, DEFAULT_BLOB_CACHE_BYTES, DEFAULT_S
 // 256 KiB; browsers, where each request costs more, measured the reverse.
 export function httpRangeSource(url, options = {}) {
     return portableHttpRangeSource(url, { fetch: nodeFetch, preferredGapBytes: 64 * 1024, cacheKeyParam: null, ...options });
+}
+
+// openPack with Node's transport: URL members and any parent found by
+// walking a layer's locators get this entry's httpRangeSource.
+export function openPack(location, options = {}) {
+    return portableOpenPack(location, {
+        fetch: nodeFetch,
+        httpRangeSource: (url, sourceOptions = {}) => httpRangeSource(url, { ...(options.fetch ? { fetch: options.fetch } : {}), ...sourceOptions }),
+        ...options,
+    });
 }

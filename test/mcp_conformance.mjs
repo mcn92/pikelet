@@ -3,7 +3,7 @@
 // version, resultType, CacheableResult hints, UnsupportedProtocolVersion)
 // and legacy handshake (2025-11-25 and earlier — initialize/initialized).
 // Runs against a stubbed pack (runMcpServer takes an injected
-// openPikeletFile), so it is protocol-only and fast enough for every CI
+// openPack), so it is protocol-only and fast enough for every CI
 // run — no compile, no encoder, no network.
 
 import { PassThrough } from 'node:stream';
@@ -52,7 +52,7 @@ function stubPack() {
     };
 }
 
-async function withServer(fn, { packPaths = ['stub.pikelet'], openPikeletFile = async () => stubPack(), onExit = null, toolsListGraceMs, httpRangeSource, blobCache } = {}) {
+async function withServer(fn, { packPaths = ['stub.pikelet'], openPack = async () => stubPack(), onExit = null, toolsListGraceMs, blobCache } = {}) {
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     const replies = [];
@@ -67,8 +67,7 @@ async function withServer(fn, { packPaths = ['stub.pikelet'], openPikeletFile = 
     });
     const done = runMcpServer({
         packPaths,
-        openPikeletFile,
-        httpRangeSource: httpRangeSource || (() => { throw new Error('no network in conformance'); }),
+        openPack,
         ...(blobCache === undefined ? {} : { blobCache }),
         serverVersion: '0.0.0-test',
         ...(toolsListGraceMs === undefined ? {} : { toolsListGraceMs }),
@@ -226,7 +225,7 @@ console.log('mount isolation');
             JSON.stringify(listed.unavailable));
     }, {
         packPaths: ['dead.pikelet', 'stub.pikelet'],
-        openPikeletFile: async (target) => {
+        openPack: async (target) => {
             if (String(target).endsWith('dead.pikelet')) throw new Error('host unreachable');
             return stubPack();
         },
@@ -245,7 +244,7 @@ console.log('mount isolation');
             call?.isError === true && /no pack mounted.*host unreachable/.test(call.content[0].text), call?.content?.[0]?.text);
     }, {
         packPaths: ['dead.pikelet'],
-        openPikeletFile: async () => { throw new Error('host unreachable'); },
+        openPack: async () => { throw new Error('host unreachable'); },
         onExit: (err) => { allExit = err; },
     });
     check('a total mount failure exits non-zero', allExit?.exitCode === 1);
@@ -287,7 +286,7 @@ console.log('slow mount');
             full.tools[0].inputSchema.properties.pack.description.includes('stub-pack') && Number.isFinite(full.ttlMs));
     }, {
         toolsListGraceMs: 20,
-        openPikeletFile: async () => { await gate; return stubPack(); },
+        openPack: async () => { await gate; return stubPack(); },
     });
 
     // A mount that settles inside the grace period gets the exact list and no
@@ -303,7 +302,7 @@ console.log('slow mount');
             !replies.some((r) => r.method === 'notifications/tools/list_changed'));
     }, {
         toolsListGraceMs: 5000,
-        openPikeletFile: async () => { await new Promise((r) => setTimeout(r, 30)); return stubPack(); },
+        openPack: async () => { await new Promise((r) => setTimeout(r, 30)); return stubPack(); },
     });
 }
 
@@ -332,9 +331,8 @@ console.log('blob cache wiring');
         await waitFor(1);
     }, {
         packPaths: ['https://host.invalid/remote.pikelet', 'local.pikelet'],
-        httpRangeSource: (url) => ({ url, async init() {}, async read() { throw new Error('unused'); } }),
         blobCache: cache,
-        openPikeletFile: async (target, options) => { seen.push({ remote: typeof target !== 'string', cache: options?.blobCache }); return stubPack(); },
+        openPack: async (target, options) => { seen.push({ remote: /^https:/.test(target), cache: options?.blobCache }); return stubPack(); },
     });
     check('a URL mount opens with the blob cache', seen.some((s) => s.remote && s.cache === cache), JSON.stringify(seen.map((s) => [s.remote, !!s.cache])));
     check('a local mount opens without it', seen.some((s) => !s.remote && s.cache === undefined));
@@ -409,7 +407,7 @@ console.log('slow calls, cancellation and concurrent mounts');
         await new Promise((resolve) => setTimeout(resolve, 50));
         check('a cancelled request gets no reply', !replies.some((r) => r.id === 10), JSON.stringify(replies.map((r) => r.id)));
         check('the uncancelled request behind it still answers', replies.some((r) => r.id === 11 && r.result));
-    }, { openPikeletFile: async () => slowPack() });
+    }, { openPack: async () => slowPack() });
 
     // Mounts run concurrently but, within the grace period, are registered
     // in the order given.
@@ -424,7 +422,7 @@ console.log('slow calls, cancellation and concurrent mounts');
             JSON.stringify(listed.packs.map((p) => [p.name, p.file])));
     }, {
         packPaths: ['slow.pikelet', 'fast.pikelet'],
-        openPikeletFile: async (target) => {
+        openPack: async (target) => {
             await new Promise((resolve) => setTimeout(resolve, String(target).endsWith('slow.pikelet') ? 700 : 600));
             return stubPack();
         },
@@ -491,7 +489,7 @@ console.log('progressive mounts');
     }, {
         packPaths: ['stalled.pikelet', 'local.pikelet'],
         toolsListGraceMs: 50,
-        openPikeletFile: async (target) => {
+        openPack: async (target) => {
             if (String(target).endsWith('stalled.pikelet')) { await gate; return named('stalled', 'stalled text'); }
             return named('local', 'local text');
         },
@@ -508,7 +506,7 @@ console.log('progressive mounts');
     }, {
         packPaths: ['stalled.pikelet', 'local.pikelet'],
         toolsListGraceMs: 200,
-        openPikeletFile: async (target) => {
+        openPack: async (target) => {
             if (String(target).endsWith('stalled.pikelet')) await new Promise((resolve) => setTimeout(resolve, 3000));
             return named(String(target).endsWith('stalled.pikelet') ? 'stalled' : 'local', 'x');
         },
@@ -530,7 +528,7 @@ console.log('progressive mounts');
     }, {
         packPaths: [{ location: 'a.pikelet', name: 'docs' }, 'b.pikelet'],
         toolsListGraceMs: 50,
-        openPikeletFile: async (target) => {
+        openPack: async (target) => {
             if (String(target).endsWith('a.pikelet')) { await shelfGate; return named('local', 'shelf text'); }
             return named('docs', 'other text');
         },
@@ -555,7 +553,7 @@ console.log('pack names from manifests');
         const listed = JSON.parse((await waitFor(2)).result.content[0].text).packs;
         check('the pack is served under its file name instead', listed[0].name === 'evil', listed[0].name);
         check('list_packs reports the declared name as data', listed[0].declaredName === hostile);
-    }, { packPaths: ['evil.pikelet'], openPikeletFile: async () => named(hostile) });
+    }, { packPaths: ['evil.pikelet'], openPack: async () => named(hostile) });
 
     const none = new Map();
     check('a shelf name that is not an identifier falls back to the manifest name',
@@ -611,13 +609,13 @@ console.log('verify_pack lexical integrity');
         check('full: true runs the whole-segment check and reports it verified',
             full.lexicalVerified === true && pack.calls === 1 && full.verdict === 'no-tests',
             JSON.stringify({ v: full.lexicalVerified, calls: pack.calls, verdict: full.verdict }));
-    }, { openPikeletFile: async () => pack });
+    }, { openPack: async () => pack });
 
     await withServer(async ({ send, waitFor }) => {
         const out = await verify(send, waitFor, 1, { full: true });
         check('a segment that fails the full check is a tool error, not a verdict',
             /lexical segment failed hash verification/.test(out.error || ''), JSON.stringify(out).slice(0, 160));
-    }, { openPikeletFile: async () => lazyPack({ fail: true }) });
+    }, { openPack: async () => lazyPack({ fail: true }) });
 }
 
 console.log('mcp install: checked paths, project-relative for Claude Code');

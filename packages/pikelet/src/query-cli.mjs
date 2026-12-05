@@ -25,8 +25,10 @@ export async function runQueryCommand(positionals, flags) {
   try {
     out = await queryOnce(pack, question, {
       k,
-      openPikeletFile: reader.openPikeletFile,
-      httpRangeSource: (url, options = {}) => reader.httpRangeSource(url, { fetch: nodeFetch, ...options }),
+      openPack: (location, options = {}) => reader.openPack(location, {
+        ...options,
+        httpRangeSource: (url, sourceOptions = {}) => reader.httpRangeSource(url, { fetch: nodeFetch, ...sourceOptions }),
+      }),
       blobCache: typeof reader.diskBlobCache === 'function' ? reader.diskBlobCache() : null,
       // One query, then exit: staging the WASM scan kernel (an engine load
       // of ~0.2 s, waited on at close) would cost more than it saves on a

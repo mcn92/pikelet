@@ -24,6 +24,27 @@ first.
   and were pinned on the pack only). Single-pack results are unchanged:
   byte-identical JSON for 104 phrase queries and 20 questions in all four
   retrieval modes. Journals, which are chains, pin phrases now too.
+- **`openPack()` opens a pack or an updated pack by one location.**
+  `openPack(location, options)` in `pikelet-wasm/complete` takes a file
+  path, an http(s) URL, a range source, or a chain's members base-first.
+  A compiled pack opens as `openPikeletFile` would, at no extra read; the
+  newest layer of an updated pack is followed to its base by its parent
+  locators and served as one chain. Both answer `query(text, { k })`,
+  `record()`, `evaluation()`, `verifyLexical()`, `info()` and `close()`;
+  `info().profile` tells them apart. Typed in `index.d.ts`
+  (`PikeletChain`, `CompleteQueryOptions`, `OpenPikeletFileOptions`).
+  Before, a library caller with an updated pack had no supported way to
+  search it: `openPikeletFile(head)` refused the layer without naming an
+  alternative, and embedding a question for `openPikeletChain` went
+  through an internal method. `openPikeletFile` now refuses a layer with
+  `code: 'PIKELET_LAYER'` and a message naming `openPack()`. The MCP
+  server and `pikelet query` mount through `openPack`.
+- **From Node, a chain's parents are read without the `?r=` cache key.**
+  A parent found by following a layer's locator over HTTP was opened with
+  the portable source, which adds `?r=` and breaks a presigned URL's
+  signature, so 0.18's Node fix did not reach chain parents.
+  `openPikeletChain` takes an `httpRangeSource` option for those reads, and
+  the Node `openPack` passes its own.
 - **A chain's `query()` takes text, like a pack's.** `openPikeletChain`'s
   `query(vector, k, { text })` is now `query(text, { k, ... })`: the chain
   embeds with its base's encoder, which also lets a chain over a base with

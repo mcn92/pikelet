@@ -484,85 +484,6 @@ function callListPacks(packs, mountFailures = [], mounting = []) {
   };
 }
 
-/**
- * Mount a chain named by a shelf entry's `lineage` (LAYERED_PROFILE.md 7).
- *
- * The members are opened base-first through openPikeletChain, which verifies
- * every parent commitment — so the listing only says WHERE the bytes are, and
- * the chain it reaches must be exactly the one listed. 7: "the listing
- * accelerates resolution, it does not define the chain."
- */
-async function mountChain(packs, spec, { httpRangeSource, log, head = null, blobCache = null, readerOptions = {} }) {
-  const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
-  // Without a lineage the head alone is opened and the reader walks each
-  // layer's parent locator down to the base (5.1.1, 7: "Entries without
-  // lineage are resolved by locators"). `head` is the already-opened source
-  // or path mountPack peeked at, so the head is not fetched twice.
-  const lineage = Array.isArray(spec.lineage) ? spec.lineage : [];
-  const members = [...lineage.map((m) => m.location), spec.location];
-  const opened = [];
-  for (const loc of members) {
-    if (loc === spec.location && head) {
-      opened.push(head);
-    } else if (/^https?:\/\//i.test(loc)) {
-      const source = httpRangeSource(loc);
-      await source.init();
-      opened.push(source);
-    } else {
-      opened.push(path.resolve(loc));
-    }
-  }
-  // Members share one set of open options, so a chain with any URL member
-  // caches all of them; an all-local chain never touches the cache.
-  const anyRemote = opened.some((member) => typeof member !== 'string');
-  const chain = await openPikeletChain(opened, { ...readerOptions, fetch: nodeFetch, ...(anyRemote && blobCache ? { blobCache } : {}) });
-  const info = chain.info();
-  // The head identity pins the whole chain: every layer commits to its parent,
-  // so this one hash covers every byte a query can touch.
-  if (spec.identity && info.identity !== spec.identity) {
-    await chain.close();
-    throw new Error(`${spec.location}: chain head identity ${info.identity.slice(0, 12)}… does not match the `
-      + `pinned ${spec.identity.slice(0, 12)}… — the chain at these locations is not the knowledge state the `
-      + 'mount pinned; refusing to serve it.');
-  }
-  // The listing must be exactly the chain that was reached, in order (7).
-  const reached = info.members.map((m) => m.identity);
-  const listed = [...lineage.map((m) => m.identity), info.identity];
-  if (lineage.length && (reached.length !== listed.length || reached.some((id, i) => id !== listed[i]))) {
-    await chain.close();
-    throw new Error(`${spec.location}: the chain reached by following parent commitments is not the listed `
-      + `lineage (reached ${reached.length} member(s), listed ${listed.length}); refusing to serve it (7).`);
-  }
-
-  const encoder = await chain.__head.passageEmbedder();
-  if (!encoder) {
-    await chain.close();
-    throw new Error(`${spec.location}: this chain's base cannot embed a query self-contained; `
-      + 'compile the base with the inline encoder to serve it over MCP');
-  }
-  const search = {
-    info: () => chain.info(),
-    query: (text, queryOptions) => chain.query(text, queryOptions),
-    record: (id) => chain.record(id),
-    // A chain has no evaluation segment of its own; the reader surfaces the
-    // base's, tagged evaluationScope 'base', and verify_pack labels the scope
-    // and skips goldens whose record a layer has since removed.
-    evaluation: () => chain.evaluation(),
-    verifyLexical: () => chain.verifyLexical(),
-    close: () => chain.close(),
-  };
-
-  const name = mountName(packs, spec, info, { chain: true });
-  packs.set(name, {
-    search, identity: info.identity,
-    file: isUrlLike(spec.location) ? spec.location : path.resolve(spec.location),
-    remote: isUrlLike(spec.location), chain: true,
-  });
-  log(`mounted ${name} as a chain (${info.layers} members, ${info.liveRecords} live of ${info.records} ids, `
-    + `${info.tombstones} tombstoned, identity ${info.identity.slice(0, 12)}…, `
-    + `${spec.identity ? 'identity-pinned' : 'unpinned'})`);
-}
-
 const isUrlLike = (v) => /^https?:\/\//i.test(String(v));
 
 // Open (or reopen, after a write) the journal's chain and register it under
@@ -570,24 +491,16 @@ const isUrlLike = (v) => /^https?:\/\//i.test(String(v));
 // in journal.json, so no locator walk is needed. The members are kept so a
 // later call can tell whether another session has changed the journal.
 async function mountJournal(packs, dir, { log, name = null }) {
+  // A chain even while it is only its base: the journal tools read chain
+  // state (tombstones, supersessions) that a lone pack does not have.
   const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
   const members = await journalMembers(dir);
-  const chain = await openPikeletChain(members);
-  const encoder = await chain.__head.passageEmbedder();
-  if (!encoder) {
-    await chain.close();
+  const search = await openPikeletChain(members);
+  const info = search.info();
+  if (info.encoder?.kind === 'external-transformers-v1') {
+    await search.close();
     throw new Error(`${dir}: the journal's base cannot embed queries; recreate it with \`pikelet journal init\``);
   }
-  const info = chain.info();
-  const search = {
-    info: () => chain.info(),
-    query: (text, queryOptions) => chain.query(text, queryOptions),
-    record: (id) => chain.record(id),
-    evaluation: () => chain.evaluation(),
-    verifyLexical: () => chain.verifyLexical(),
-    close: () => chain.close(),
-    chain,
-  };
   let packName = name;
   if (!packName) {
     packName = 'journal';
@@ -718,7 +631,7 @@ async function callLatest(packs, journalName, args) {
   if (args.tag !== undefined && typeof args.tag !== 'string') throw new Error('latest: tag must be a string');
   if (args.standing !== undefined && typeof args.standing !== 'boolean') throw new Error('latest: standing must be true or false');
   const mounted = packs.get(journalName);
-  const chain = mounted.search.chain;
+  const chain = mounted.search;
   const item = (r) => ({
     id: r.id,
     title: r.title,
@@ -798,43 +711,35 @@ function uniqueName(packs, name, reserved = null) {
   return `${name}-${n}`;
 }
 
-// readerOptions are passed to every reader open, file or chain member, beneath
+// Mount a pack: a compiled pack, the newest layer of an updated one (its
+// chain found by walking parent locators, 5.1.1), or a shelf entry naming a
+// chain's `lineage` (LAYERED_PROFILE.md 7). openPack verifies every parent
+// commitment, so a lineage listing only says WHERE the bytes are, and the
+// chain reached must be exactly the one listed: "the listing accelerates
+// resolution, it does not define the chain."
+//
+// URL packs are the format's native habitat: range-read off dumb HTTP,
+// nothing downloaded but the resident slice and per-query ranges. A pinned
+// identity is enforced by the reader itself, one header read in, and for a
+// chain on its head, whose identity commits to every member. A URL mount's
+// resident index prefix and encoder come from the blob cache when an earlier
+// process fetched them (keyed by digest, hash-checked on every hit); an
+// all-local mount never uses one. readerOptions go to every open, beneath
 // the options the mount sets itself.
-async function mountPack(packs, spec, { openPikeletFile, httpRangeSource, log, blobCache = null, readerOptions = {} }) {
-  // A shelf entry naming a lineage is a chain, not a pack (7).
-  if (Array.isArray(spec.lineage) && spec.lineage.length) {
-    return mountChain(packs, spec, { httpRangeSource, log, blobCache, readerOptions });
-  }
-  const isUrl = /^https?:\/\//i.test(spec.location);
-  const target = isUrl ? httpRangeSource(spec.location) : path.resolve(spec.location);
-  if (isUrl) await target.init();
-  // URL packs are the format's native habitat: range-read off dumb HTTP,
-  // nothing downloaded but the resident slice and per-query ranges. The
-  // reader's own bounded full-download fallback covers hosts that ignore
-  // Range (`pikelet doctor <url>` certifies a host).
-  // A pinned identity is enforced by the reader itself, one header read
-  // in — a mismatched pack is refused before any of it is opened.
-  // A URL mount's resident index prefix and encoder come from the blob cache
-  // when an earlier process fetched them (keyed by digest, hash-checked on
-  // every hit). A local file is already on disk, so it never uses one.
+async function mountPack(packs, spec, { openPack, log, blobCache = null, readerOptions = {} }) {
+  const lineage = Array.isArray(spec.lineage) ? spec.lineage : [];
+  const locations = [...lineage.map((m) => m.location), spec.location]
+    .map((loc) => (isUrlLike(loc) ? loc : path.resolve(loc)));
+  const remote = locations.some(isUrlLike);
   const openOptions = {
     ...readerOptions,
     ...(spec.identity ? { expectedIdentity: spec.identity } : {}),
-    ...(isUrl && blobCache ? { blobCache } : {}),
+    ...(remote && blobCache ? { blobCache } : {}),
   };
   let search;
   try {
-    search = await openPikeletFile(target, openOptions);
+    search = await openPack(locations.length === 1 ? locations[0] : locations, openOptions);
   } catch (err) {
-    // A layer is the head of a chain, never a pack on its own, and the
-    // single-file reader refuses its profile (4.1). Mount the chain by
-    // walking its parent locators instead (5.1.1, 7), so `--pack` takes the
-    // newest layer of an updated pack exactly as it takes a base. Deciding
-    // on the refusal, not a manifest peek, costs a plain pack no extra read.
-    const { LAYER_PROFILE } = await import('pikelet-wasm/complete/layer-manifest.mjs');
-    if (String(err?.message).includes(`unsupported profile ${LAYER_PROFILE}`)) {
-      return mountChain(packs, spec, { httpRangeSource, log, head: target, blobCache: isUrl ? blobCache : null, readerOptions });
-    }
     if (/identity mismatch/.test(String(err?.message))) {
       throw new Error(`${spec.location}: ${err.message} — the pack at this location is not the `
         + 'knowledge state the mount pinned; refusing to serve it.');
@@ -842,14 +747,33 @@ async function mountPack(packs, spec, { openPikeletFile, httpRangeSource, log, b
     throw err;
   }
   const info = search.info();
+  const chain = info.profile === 'pikelet-layer-v1';
+  // The listing must be exactly the chain that was reached, in order (7).
+  if (lineage.length) {
+    const reached = (info.members || []).map((m) => m.identity);
+    const listed = [...lineage.map((m) => m.identity), info.identity];
+    if (reached.length !== listed.length || reached.some((id, i) => id !== listed[i])) {
+      await search.close();
+      throw new Error(`${spec.location}: the chain reached by following parent commitments is not the listed `
+        + `lineage (reached ${reached.length} member(s), listed ${listed.length}); refusing to serve it (7).`);
+    }
+  }
   if (info.encoder && info.encoder.kind === 'external-transformers-v1') {
     await search.close();
     throw new Error(`${spec.location}: kind-2 packs need a host encoder and cannot be mounted self-contained; `
       + 'compile packs with the inline encoder (the compile default) to serve them over MCP');
   }
-  const name = mountName(packs, spec, info);
-  packs.set(name, { search, identity: info.identity, file: isUrl ? spec.location : path.resolve(spec.location), remote: isUrl });
-  log(`mounted ${name} (${info.records} records, identity ${info.identity.slice(0, 12)}…, ${spec.identity ? 'identity-pinned' : 'unpinned'}) from ${spec.location}`);
+  const name = mountName(packs, spec, info, { chain });
+  packs.set(name, {
+    search, identity: info.identity,
+    file: isUrlLike(spec.location) ? spec.location : path.resolve(spec.location),
+    remote: isUrlLike(spec.location), ...(chain ? { chain: true } : {}),
+  });
+  log(chain
+    ? `mounted ${name} as a chain (${info.layers} members, ${info.liveRecords} live of ${info.records} ids, `
+      + `${info.tombstones} tombstoned, identity ${info.identity.slice(0, 12)}…, `
+      + `${spec.identity ? 'identity-pinned' : 'unpinned'})`
+    : `mounted ${name} (${info.records} records, identity ${info.identity.slice(0, 12)}…, ${spec.identity ? 'identity-pinned' : 'unpinned'}) from ${spec.location}`);
 }
 
 
@@ -1074,10 +998,9 @@ export async function loadShelf(location) {
 
 /**
  * Mount packs and serve MCP on stdio until stdin closes. `openPack` is
- * injected (the CLI passes pikelet-wasm/complete's openPikeletFile) so
- * tests can stub it.
+ * injected (the CLI passes pikelet-wasm/complete's) so tests can stub it.
  */
-export async function runMcpServer({ packPaths, journal = null, openPikeletFile, httpRangeSource, serverVersion = '0.0.0', toolsListGraceMs = TOOLS_LIST_GRACE_MS, blobCache = null, stdin = process.stdin, stdout = process.stdout, log = (line) => process.stderr.write(`${terminalSafe(line)}\n`) }) {
+export async function runMcpServer({ packPaths, journal = null, openPack, serverVersion = '0.0.0', toolsListGraceMs = TOOLS_LIST_GRACE_MS, blobCache = null, stdin = process.stdin, stdout = process.stdout, log = (line) => process.stderr.write(`${terminalSafe(line)}\n`) }) {
   if ((!Array.isArray(packPaths) || packPaths.length === 0) && !journal) {
     throw new Error('mcp requires at least one --pack <file.pikelet> or a --journal');
   }
@@ -1159,7 +1082,7 @@ export async function runMcpServer({ packPaths, journal = null, openPikeletFile,
     try {
       const own = new Map();
       if (slot.journal) await mountJournal(own, journalDir, { log });
-      else await mountPack(own, slot.spec, { openPikeletFile, httpRangeSource, log, blobCache });
+      else await mountPack(own, slot.spec, { openPack, log, blobCache });
       slot.own = own;
       slot.state = 'ready';
     } catch (err) {

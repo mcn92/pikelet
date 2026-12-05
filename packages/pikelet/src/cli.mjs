@@ -115,12 +115,16 @@ export async function main(argv) {
     await runMcpServer({
       packPaths,
       journal: anchored.journal ?? null,
-      openPikeletFile: reader.openPikeletFile,
-      // Pack bytes never pass through Node fetch's response decoder.
-      httpRangeSource: (url, options = {}) => {
-        warnInsecure(url);
-        return reader.httpRangeSource(url, { fetch: nodeFetch, ...options });
-      },
+      // Every URL a mount reads, a walked parent's included, comes through
+      // this source, so each plain-http one is warned about. Pack bytes never
+      // pass through Node fetch's response decoder.
+      openPack: (location, options = {}) => reader.openPack(location, {
+        ...options,
+        httpRangeSource: (url, sourceOptions = {}) => {
+          warnInsecure(url);
+          return reader.httpRangeSource(url, { fetch: nodeFetch, ...sourceOptions });
+        },
+      }),
       serverVersion: CLI_VERSION,
       blobCache,
     });
