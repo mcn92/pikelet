@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from '@huggingface/transformers';
-import Pikelet from 'pikelet-wasm';
+import Pikelet from 'pikelet-wasm/hnsw';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(here, process.argv[2] || 'data-full');

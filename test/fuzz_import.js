@@ -36,7 +36,7 @@
 'use strict';
 
 const { spawnSync } = require('node:child_process');
-const Pikelet = require('pikelet-wasm');
+const Pikelet = require('pikelet-wasm/hnsw');
 
 // ─── PRNG (seeded xoshiro128** for reproducibility) ─────────────────────────
 

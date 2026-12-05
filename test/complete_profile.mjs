@@ -36,7 +36,7 @@ import { groundQuery, groundingWords } from '../packages/pikelet-wasm/complete/g
 import { loadStudentModel, embedTextWithStudent } from './fixtures/encoder-conformance/student-embedder.mjs';
 
 const require = createRequire(import.meta.url);
-const Pikelet = require('pikelet-wasm');
+const Pikelet = require('pikelet-wasm/hnsw');
 const { exportSketchArtifact } = require('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

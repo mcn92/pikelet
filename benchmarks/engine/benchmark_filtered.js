@@ -10,7 +10,7 @@
 
 'use strict';
 
-const Pikelet = require('pikelet-wasm');
+const Pikelet = require('pikelet-wasm/hnsw');
 const { parseBenchmarkArgs, resolveSingleValue } = require('./bench_args');
 
 const parsedArgs = parseBenchmarkArgs();

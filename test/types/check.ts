@@ -3,8 +3,8 @@
 // that the declarations match the documented runtime surface — including
 // what must NOT type-check, via @ts-expect-error.
 
-import Pikelet, { PikeletError, PIKELET_ERROR_CODES } from 'pikelet-wasm';
-import WebPikelet from 'pikelet-wasm/web';
+import Pikelet, { PikeletError, PIKELET_ERROR_CODES } from 'pikelet-wasm/hnsw';
+import WebPikelet from 'pikelet-wasm/hnsw/web';
 // The internal artifact module (no package export subpath), by path.
 import {
   PikeletSketchArtifact as SketchArtifactCtor,
@@ -21,7 +21,7 @@ import type {
   SketchArtifactSearchResult,
   SketchStageEvent,
   SketchTier,
-} from 'pikelet-wasm';
+} from 'pikelet-wasm/hnsw';
 
 import { fuseCandidates, FUSION_DEFAULTS, openPack } from 'pikelet-wasm/complete';
 import type { FusionOptions, CompleteQueryResult, CompleteSearch, PikeletChain } from 'pikelet-wasm/complete';
@@ -30,7 +30,7 @@ import type { FusionOptions, CompleteQueryResult, CompleteSearch, PikeletChain }
 // exports, but NOT the artifact classes — those are properties of the API
 // object. Importing the name only yields a type; using it as a value must not
 // compile.
-import { PikeletSketchArtifact as NotAValue } from 'pikelet-wasm';
+import { PikeletSketchArtifact as NotAValue } from 'pikelet-wasm/hnsw';
 
 function fusionSurface(): void {
   // fuseCandidates is generic over the hit type: it returns the caller's own

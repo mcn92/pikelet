@@ -8,9 +8,10 @@
     "lib": ["esnext"],
     "types": [],
     "paths": {
-      "pikelet-wasm": ["../../packages/pikelet-wasm/src/pikelet.d.ts"],
-      "pikelet-wasm/node": ["../../packages/pikelet-wasm/src/pikelet.d.ts"],
-      "pikelet-wasm/web": ["../../packages/pikelet-wasm/src/pikelet.web.d.ts"],
+      "pikelet-wasm": ["../../packages/pikelet-wasm/complete/index.d.ts"],
+      "pikelet-wasm/hnsw": ["../../packages/pikelet-wasm/src/pikelet.d.ts"],
+      "pikelet-wasm/hnsw/node": ["../../packages/pikelet-wasm/src/pikelet.d.ts"],
+      "pikelet-wasm/hnsw/web": ["../../packages/pikelet-wasm/src/pikelet.web.d.ts"],
       "pikelet-wasm/complete": ["../../packages/pikelet-wasm/complete/index.d.ts"]
     }
   },

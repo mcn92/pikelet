@@ -1,4 +1,4 @@
-// Types for the browser / Cloudflare Workers entrypoints (`pikelet-wasm/web`).
+// Types for the browser / Cloudflare Workers entrypoints (`pikelet-wasm/hnsw/web`).
 // These runtimes expose the portable API, including range-readable Search
 // Artifacts. Only PikeletError and PIKELET_ERROR_CODES exist as named runtime
 // exports; every other re-export below is type-only. Node-only helpers

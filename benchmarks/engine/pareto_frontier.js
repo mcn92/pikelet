@@ -69,7 +69,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const Pikelet = require('pikelet-wasm');
+const Pikelet = require('pikelet-wasm/hnsw');
 const { parseBenchmarkArgs, resolveSingleValue, resolveSweepValues } = require('./bench_args');
 const {
   validateResult, scoreQuery, uniqueQueries, digestVectors, exactDistance, squaredNorm, tieThreshold,

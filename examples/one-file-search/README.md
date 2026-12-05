@@ -6,7 +6,7 @@ evaluation compiled into one content-addressed `.pikelet`
 range requests, with no backend and no separate search service.
 
 ```js
-import { openPikeletFile } from 'pikelet-wasm/complete';
+import { openPikeletFile } from 'pikelet-wasm';
 const search = await openPikeletFile('wikipedia.pikelet');   // or an HTTP range source
 const out = await search.query('how do volcanoes form');
 // { results: [{ title, text, url, distance, ... }],

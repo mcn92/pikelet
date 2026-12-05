@@ -1,5 +1,5 @@
 /**
- * pikelet-wasm/complete — reader for complete .pikelet artifacts
+ * pikelet-wasm (also pikelet-wasm/complete) — reader for .pikelet packs
  * (spec/COMPLETE_PROFILE.md, profile pikelet-complete-v2). Opens either
  * encoder kind (3 inline-transformer, the default; 2 host-supplied encoder)
  * from a file path in Node or a range source anywhere. Files from before
@@ -45,7 +45,7 @@ export declare function httpRangeSource(url: string, options?: {
   /**
    * Rows of the vector rerank closer than this many bytes are fetched in
    * one request, reading the bytes between them. Default 256 KiB, or 64 KiB
-   * from the Node entry ('pikelet-wasm/complete' under Node). A pack's
+   * from the Node entry ('pikelet-wasm' under Node). A pack's
    * manifest recommendedGap applies only when it is wider.
    */
   preferredGapBytes?: number;

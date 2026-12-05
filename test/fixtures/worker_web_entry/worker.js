@@ -1,4 +1,4 @@
-import Pikelet from 'pikelet-wasm/web';
+import Pikelet from 'pikelet-wasm/hnsw/web';
 
 let indexPromise = null;
 

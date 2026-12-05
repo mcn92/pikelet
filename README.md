@@ -61,7 +61,7 @@ npx pikelet mcp install --client claude-code --pack ./docs.pikelet
 Or query it from code:
 
 ```js
-import { openPack } from 'pikelet-wasm/complete';
+import { openPack } from 'pikelet-wasm';
 const pack = await openPack('docs.pikelet');   // a path, a URL, or an updated pack's newest layer
 const out = await pack.query('how is a remote pack verified', { k: 5 });
 console.log(out.results[0]?.title, out.grounding?.uncovered);
@@ -141,8 +141,9 @@ It is also not new retrieval research. HNSW is HNSW, BM25 is BM25, HTTP Range is
 ## Repository map
 
 ```text
-packages/pikelet-wasm/   The pikelet-wasm library: C++ HNSW engine compiled to WASM
-                         (used at compile time), readers and builders for .pikelet
+packages/pikelet-wasm/   The pikelet-wasm library: readers and builders for .pikelet
+                         (the package root), and the C++ HNSW engine compiled to
+                         WASM for your own vectors (pikelet-wasm/hnsw)
 packages/pikelet/        The pikelet CLI: compile, query, MCP server, layers, journal
 docs/                    Deeper dives, design notes, measurement reports
 spec/                    Byte-level artifact contracts

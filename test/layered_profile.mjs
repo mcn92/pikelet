@@ -791,7 +791,7 @@ console.log('ancestry and citation scoping (5.6)');
 // function declaration does, and the caller runs earlier in the file.
 const { openLexicalIndex: openLexicalIndexImpl } = await import('../packages/pikelet-wasm/complete/index.mjs');
 const require_ = createRequire(import.meta.url);
-const Pikelet = require_('pikelet-wasm');
+const Pikelet = require_('pikelet-wasm/hnsw');
 const { exportSketchArtifact } = require_('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
 const maskTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-layered-'));
 

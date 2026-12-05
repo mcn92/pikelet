@@ -482,7 +482,7 @@ export interface PikeletApi {
 
 /**
  * The Node.js API: the portable surface plus filesystem helpers. These helpers
- * exist only on the Node entrypoints (`pikelet-wasm`, `pikelet-wasm/node`); the
+ * exist only on the Node entrypoints (`pikelet-wasm/hnsw`, `pikelet-wasm/hnsw/node`); the
  * browser/Workers entrypoints do not expose them, and importing those returns
  * the narrower {@link PikeletApi}.
  */

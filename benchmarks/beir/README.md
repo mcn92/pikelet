@@ -222,7 +222,7 @@ Until 2026-09-23 the E and H rows were scored in vector-distance order:
 wrote `1 - distance` like the dense-only configurations, so their rows
 equalled D/G within the top-100 set. Both scripts now write the fused rank
 as the score. The E rows above are re-measured that way with the current
-fusion defaults (`FUSION_DEFAULTS` in `pikelet-wasm/complete`: lexical rank
+fusion defaults (`FUSION_DEFAULTS` in `pikelet-wasm`: lexical rank
 weight 0.5, vector-margin guard 0.05); under the previous equal-weight RRF
 the fused-rank numbers were SciFact 0.6941 / 0.8267, NFCorpus 0.3345 /
 0.1565, ArguAna 0.3494 / 0.7368. The H rows are re-measured the same way.

@@ -1,4 +1,4 @@
-import Pikelet from 'pikelet-wasm/web';
+import Pikelet from 'pikelet-wasm/hnsw/web';
 
 const DATASET_URL = '/webanns_1k/arxiv_1k.jsonl';
 const TOP_K = 10;

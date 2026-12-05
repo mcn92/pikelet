@@ -10,6 +10,22 @@ first.
 
 ## Unreleased
 
+### Breaking
+
+- **`pikelet-wasm` is the pack reader; the HNSW engine is
+  `pikelet-wasm/hnsw`.** `import { openPack } from 'pikelet-wasm'` now
+  gives what `pikelet-wasm/complete` gave (which still works, as the same
+  module), and the package's `main` and `types` point at it. The engine
+  that was the root moves: `import Pikelet from 'pikelet-wasm'` becomes
+  `'pikelet-wasm/hnsw'`, `'pikelet-wasm/web'` becomes
+  `'pikelet-wasm/hnsw/web'` and `'pikelet-wasm/node'` becomes
+  `'pikelet-wasm/hnsw/node'`; the old `/web` and `/node` paths are gone.
+  The engine's API is unchanged. Packs have not used the engine's graph
+  since compile and append stopped building one; it stays a supported
+  library for your own vectors. The `complete/*.mjs` subpaths other than
+  the root and `complete/builder` are the CLI's internals, untyped and
+  with no stability promise.
+
 ### Changed
 
 - **Format 2 is frozen.** Every future Pikelet reader opens every format-2

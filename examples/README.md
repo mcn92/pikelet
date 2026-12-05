@@ -46,5 +46,5 @@ The examples that predate the single-file `.pikelet`, which drive
 vectors, are kept for reference in
 [`archive/v0/examples/`](../archive/v0/examples/). They are no longer
 built, tested or maintained. The smallest of them, the bundled browser
-page for `pikelet-wasm/web`, is now the `npm run test:browser` fixture in
+page for `pikelet-wasm/hnsw/web`, is now the `npm run test:browser` fixture in
 [`test/fixtures/hello-pack/`](../test/fixtures/hello-pack/).

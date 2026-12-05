@@ -27,7 +27,7 @@ import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import Pikelet from 'pikelet-wasm';
+import Pikelet from 'pikelet-wasm/hnsw';
 import { buildSketchArtifactBytes } from '../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js';
 import { PikeletSketchArtifact } from '../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js';
 import { fuseCandidates, fusionDefaultsFor } from 'pikelet-wasm/complete';

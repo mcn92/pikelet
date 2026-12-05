@@ -9,7 +9,7 @@
 
 'use strict';
 
-const Pikelet = require('pikelet-wasm');
+const Pikelet = require('pikelet-wasm/hnsw');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -935,7 +935,7 @@ async function testRuntimeEntryPoints() {
 
     // CommonJS package entry
     {
-        const CjsPikelet = require('pikelet-wasm');
+        const CjsPikelet = require('pikelet-wasm/hnsw');
         const idx = await CjsPikelet.create({ dim: 4, maxElements: 10 });
         idx.add(new Float32Array([1, 0, 0, 0]));
         const results = idx.search(new Float32Array([1, 0, 0, 0]), 1);
@@ -943,9 +943,23 @@ async function testRuntimeEntryPoints() {
         idx.dispose();
     }
 
+    // The package root is the pack reader (0.19); the engine is /hnsw.
+    {
+        const root = await import('pikelet-wasm');
+        const complete = await import('pikelet-wasm/complete');
+        assert(typeof root.openPack === 'function' && root.openPack === complete.openPack,
+            'the package root is the pack reader, the same module as pikelet-wasm/complete');
+        assert(typeof root.default === 'undefined' || typeof root.default.create !== 'function',
+            'the package root is not the HNSW engine');
+        assert(require('pikelet-wasm').openPack === complete.openPack, 'require() of the root reaches the same reader');
+        for (const gone of ['pikelet-wasm/web', 'pikelet-wasm/node']) {
+            assertThrows(() => require.resolve(gone), `${gone} is no longer an export (it is pikelet-wasm/hnsw${gone.slice(12)})`);
+        }
+    }
+
     // ESM package entry
     {
-        const { default: EsmPikelet } = await import('pikelet-wasm');
+        const { default: EsmPikelet } = await import('pikelet-wasm/hnsw');
         const idx = await EsmPikelet.create({ dim: 4, maxElements: 10 });
         idx.add(new Float32Array([1, 0, 0, 0]));
         const results = idx.search(new Float32Array([1, 0, 0, 0]), 1);
@@ -2987,7 +3001,7 @@ async function testPikeletErrorContract() {
     assert(Pikelet.PIKELET_ERROR_CODES.INDEX_DISPOSED === 'INDEX_DISPOSED',
         'CJS API exposes stable error codes');
 
-    const esm = await import('pikelet-wasm');
+    const esm = await import('pikelet-wasm/hnsw');
     assert(esm.PikeletError === Pikelet.PikeletError, 'Node ESM exposes the same PikeletError class');
 
     await expectCodeAsync(

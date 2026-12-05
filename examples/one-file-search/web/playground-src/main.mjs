@@ -422,7 +422,7 @@ async function mount(url) {
         source = httpRangeSource(url);
         search = await openPikeletFile(source, {
             sketchScanner: async (sketch) => {
-                const { default: Pikelet } = await import('pikelet-wasm/web');
+                const { default: Pikelet } = await import('pikelet-wasm/hnsw/web');
                 return Pikelet.createSketchScanner(sketch, { maxRerank: 4096 });
             },
         });

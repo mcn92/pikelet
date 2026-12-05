@@ -17,7 +17,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Pikelet = require('pikelet-wasm');
+const Pikelet = require('pikelet-wasm/hnsw');
 // The artifact module is internal to pikelet-wasm (no package export), so
 // it is loaded by path.
 const {

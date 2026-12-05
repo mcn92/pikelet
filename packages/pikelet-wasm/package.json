@@ -1,63 +1,16 @@
 {
   "name": "pikelet-wasm",
   "version": "0.18.0",
-  "description": "Vector search engine and .pikelet artifact readers/builders, in WebAssembly. Compile a corpus into one self-contained, hash-verified search file, or use the underlying HNSW engine directly. Runs in Node.js, browsers, and Cloudflare Workers with no native dependencies.",
-  "main": "src/pikelet.js",
-  "types": "src/pikelet.d.ts",
+  "description": "Read and build .pikelet knowledge packs: one self-contained, hash-verified search file, opened from disk or over HTTP Range in Node.js, browsers and Cloudflare Workers. Also ships the HNSW vector search engine behind it (pikelet-wasm/hnsw) for your own vectors.",
+  "main": "complete/index.mjs",
+  "types": "complete/index.d.ts",
   "exports": {
     ".": {
-      "workerd": {
-        "types": "./src/pikelet.web.d.ts",
-        "default": "./src/pikelet.workerd.mjs"
-      },
-      "browser": {
-        "types": "./src/pikelet.web.d.ts",
-        "default": "./src/pikelet.web.mjs"
-      },
-      "import": {
-        "types": "./src/pikelet.d.ts",
-        "default": "./src/pikelet.node.mjs"
-      },
-      "require": {
-        "types": "./src/pikelet.d.ts",
-        "default": "./src/pikelet.js"
-      },
-      "default": {
-        "types": "./src/pikelet.d.ts",
-        "default": "./src/pikelet.js"
-      }
-    },
-    "./web": {
-      "workerd": {
-        "types": "./src/pikelet.web.d.ts",
-        "default": "./src/pikelet.workerd.mjs"
-      },
-      "browser": {
-        "types": "./src/pikelet.web.d.ts",
-        "default": "./src/pikelet.web.mjs"
-      },
-      "import": {
-        "types": "./src/pikelet.web.d.ts",
-        "default": "./src/pikelet.web.mjs"
-      },
-      "default": {
-        "types": "./src/pikelet.web.d.ts",
-        "default": "./src/pikelet.web.mjs"
-      }
-    },
-    "./node": {
-      "import": {
-        "types": "./src/pikelet.d.ts",
-        "default": "./src/pikelet.node.mjs"
-      },
-      "require": {
-        "types": "./src/pikelet.d.ts",
-        "default": "./src/pikelet.js"
-      },
-      "default": {
-        "types": "./src/pikelet.d.ts",
-        "default": "./src/pikelet.js"
-      }
+      "types": "./complete/index.d.ts",
+      "workerd": "./complete/index.mjs",
+      "browser": "./complete/index.mjs",
+      "node": "./complete/index.node.mjs",
+      "default": "./complete/index.mjs"
     },
     "./complete": {
       "types": "./complete/index.d.ts",
@@ -65,6 +18,60 @@
       "browser": "./complete/index.mjs",
       "node": "./complete/index.node.mjs",
       "default": "./complete/index.mjs"
+    },
+    "./hnsw": {
+      "workerd": {
+        "types": "./src/pikelet.web.d.ts",
+        "default": "./src/pikelet.workerd.mjs"
+      },
+      "browser": {
+        "types": "./src/pikelet.web.d.ts",
+        "default": "./src/pikelet.web.mjs"
+      },
+      "import": {
+        "types": "./src/pikelet.d.ts",
+        "default": "./src/pikelet.node.mjs"
+      },
+      "require": {
+        "types": "./src/pikelet.d.ts",
+        "default": "./src/pikelet.js"
+      },
+      "default": {
+        "types": "./src/pikelet.d.ts",
+        "default": "./src/pikelet.js"
+      }
+    },
+    "./hnsw/web": {
+      "workerd": {
+        "types": "./src/pikelet.web.d.ts",
+        "default": "./src/pikelet.workerd.mjs"
+      },
+      "browser": {
+        "types": "./src/pikelet.web.d.ts",
+        "default": "./src/pikelet.web.mjs"
+      },
+      "import": {
+        "types": "./src/pikelet.web.d.ts",
+        "default": "./src/pikelet.web.mjs"
+      },
+      "default": {
+        "types": "./src/pikelet.web.d.ts",
+        "default": "./src/pikelet.web.mjs"
+      }
+    },
+    "./hnsw/node": {
+      "import": {
+        "types": "./src/pikelet.d.ts",
+        "default": "./src/pikelet.node.mjs"
+      },
+      "require": {
+        "types": "./src/pikelet.d.ts",
+        "default": "./src/pikelet.js"
+      },
+      "default": {
+        "types": "./src/pikelet.d.ts",
+        "default": "./src/pikelet.js"
+      }
     },
     "./complete/builder": {
       "types": "./complete/builder.d.ts",

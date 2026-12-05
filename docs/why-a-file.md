@@ -67,7 +67,7 @@ npx pikelet compile --source ./docs --out docs.pikelet
 ```
 
 ```js
-import { openPikeletFile, httpRangeSource } from 'pikelet-wasm/complete';
+import { openPikeletFile, httpRangeSource } from 'pikelet-wasm';
 
 const pack = await openPikeletFile(httpRangeSource('https://example.com/docs.pikelet'), {
   expectedIdentity: '<sha256>',
@@ -85,7 +85,7 @@ The same artifact can also be opened from a local path or any custom source impl
 **Or use the search engine directly**, if you already have vectors and don't need the artifact layer:
 
 ```js
-import Pikelet from 'pikelet-wasm';
+import Pikelet from 'pikelet-wasm/hnsw';
 
 const index = await Pikelet.create({ dim: 384, maxElements: 100000, metric: 'cosine', quantized: true });
 index.add(vector);

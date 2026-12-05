@@ -147,7 +147,7 @@ effort, so keep a conversation pack private.
 ## 3. Query it from code
 
 ```js
-import { openPack } from 'pikelet-wasm/complete';
+import { openPack } from 'pikelet-wasm';
 
 const pack = await openPack('docs.pikelet');
 
@@ -178,6 +178,12 @@ There is no relevance verdict in the response. Releases before 0.17 also
 returned `matchQuality` (`'strong' | 'weak' | 'none'`) for packs calibrated
 by 0.14.0 and earlier; [docs/calibration.md](docs/calibration.md) explains
 why it was removed.
+
+The package root is the reader and its public API, typed in
+`complete/index.d.ts`; `pikelet-wasm/complete` is the same module, and
+`pikelet-wasm/complete/builder` builds packs. The other
+`pikelet-wasm/complete/*.mjs` subpaths are the `pikelet` CLI's internals:
+untyped, and with no stability promise between releases.
 
 ## 4. Give it to an LLM
 
@@ -262,14 +268,14 @@ it.)
 Mount it by URL from code: `openPack` takes the URL as it takes a path.
 
 ```js
-import { openPack } from 'pikelet-wasm/complete';
+import { openPack } from 'pikelet-wasm';
 
 const pack = await openPack('https://example.com/docs.pikelet', {
   expectedIdentity: 'a8df9bb053b8369c06a01b62666b5a565690cd4b9f531f989053700fe734e17b',
 });
 ```
 
-Under Node, `pikelet-wasm/complete` reads over `nodeFetch`, a `node:http`
+Under Node, `pikelet-wasm` reads over `nodeFetch`, a `node:http`
 transport that never decompresses and refuses any response a server
 encoded; browsers and Workers use their own `fetch`. Pass `{ fetch }` to
 `openPack` to choose another transport.
@@ -300,7 +306,7 @@ network. From the release after 0.13.0, the verified pieces a query reads
 (rerank rows, records, digest pages) are kept the same way. The keys
 are content digests, so an entry never goes stale, and every hit is
 re-hashed before use. `--no-cache` turns it off. From code, pass
-`blobCache: diskBlobCache()` (exported by `pikelet-wasm/complete` under Node)
+`blobCache: diskBlobCache()` (exported by `pikelet-wasm` under Node)
 to `openPikeletFile`.
 
 To publish several packs together, list them in a static
@@ -394,8 +400,9 @@ and [docs/agent-journal.md](docs/agent-journal.md).
 
 ## The engine layer
 
-Everything above is the artifact layer. Underneath it is the HNSW engine,
-which you can use directly when you already have vectors and want an index
+Everything above is the artifact layer, which is the package root
+(`pikelet-wasm`). Beside it is the HNSW engine, at `pikelet-wasm/hnsw`
+(`pikelet-wasm/hnsw/web` for bundlers and Workers), which you can use directly when you already have vectors and want an index
 rather than a queryable pack. At this layer you supply the embedding model,
 the query vectors, and the metadata hydration yourself; grounding, the
 lexical index, golden queries and the corpus records are all artifact-layer
@@ -437,14 +444,14 @@ Use the path that matches what you already have:
 - Vectors saved as JSON / JSONL: `Pikelet.loadJsonFile(...)` on the Node entrypoints
 - Existing Pikelet snapshot on disk: `Pikelet.loadSnapshotFile(...)` on the Node entrypoints
 
-If you are working from a repo checkout, `import Pikelet from 'pikelet-wasm'` already resolves to the in-tree package: the repository is an npm workspace, and `npm install` at the root links `node_modules/pikelet-wasm` to `packages/pikelet-wasm`. The entrypoints themselves live at `packages/pikelet-wasm/src/`.
+If you are working from a repo checkout, `import Pikelet from 'pikelet-wasm/hnsw'` already resolves to the in-tree package: the repository is an npm workspace, and `npm install` at the root links `node_modules/pikelet-wasm` to `packages/pikelet-wasm`. The engine's entrypoints live at `packages/pikelet-wasm/src/`; the pack reader, which is the package root, at `packages/pikelet-wasm/complete/`.
 
 ### Local Node workflow
 
 #### 1. Build an index from in-memory vectors
 
 ```js
-import Pikelet from 'pikelet-wasm';
+import Pikelet from 'pikelet-wasm/hnsw';
 
 const rows = [
   { id: 'doc-1', vector: [1, 0, 0, 0] },
@@ -469,7 +476,7 @@ Use this path when your embedder already returns arrays or `Float32Array`s in th
 On the Node.js entrypoints, Pikelet can load vectors directly from disk:
 
 ```js
-import Pikelet from 'pikelet-wasm';
+import Pikelet from 'pikelet-wasm/hnsw';
 
 const { index, ids, idMap } = await Pikelet.loadJsonFile('vectors.jsonl', {
   metric: 'cosine',
@@ -504,7 +511,7 @@ If you want to reuse a built index later, export a snapshot:
 
 ```js
 import fs from 'node:fs';
-import Pikelet from 'pikelet-wasm';
+import Pikelet from 'pikelet-wasm/hnsw';
 
 const { index } = await Pikelet.fromVectors([
   [1, 0, 0, 0],

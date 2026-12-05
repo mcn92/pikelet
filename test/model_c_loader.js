@@ -60,7 +60,7 @@ async function main() {
     }, 'Node ESM');
 
     await verifyEntry(async () => {
-        const entry = require.resolve('pikelet-wasm');
+        const entry = require.resolve('pikelet-wasm/hnsw');
         delete require.cache[entry];
         return require(entry);
     }, 'Node CJS');

@@ -142,10 +142,10 @@ async function main() {
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
-// ./web imports its WASM as an asset URL ('../dist/engine.wasm?url'), which
+// ./hnsw/web imports its WASM as an asset URL ('../dist/engine.wasm?url'), which
 // only a bundler understands; test:browser bundles the packed tarball through
 // Vite and runs it. Here it only has to resolve inside the install.
-const BUNDLER_ONLY = new Set(['./web']);
+const BUNDLER_ONLY = new Set(['./hnsw/web']);
 const out = [];
 for (const sub of JSON.parse(process.argv[2])) {
   const spec = 'pikelet-wasm' + sub.slice(1);
@@ -171,7 +171,7 @@ console.log(JSON.stringify(out));
   const probed = run(process.execPath, [probe, JSON.stringify(subpaths)], { cwd: project });
   if (probed.status !== 0) throw new Error(`export probe failed:\n${probed.stderr}`);
   for (const r of JSON.parse(probed.stdout)) {
-    const how = r.sub === './web' ? ' (resolves; bundler entry)' : '';
+    const how = r.sub === './hnsw/web' ? ' (resolves; bundler entry)' : '';
     check(!r.error && r.resolved.startsWith(installed), `export ${r.sub}${how}`, r.error || `resolved outside the install: ${r.resolved}`);
   }
   const typeFiles = new Set();

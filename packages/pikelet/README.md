@@ -21,7 +21,7 @@ npx pikelet mcp install --pack search.pikelet --client claude-code
 ```
 
 ```js
-import { openPack } from 'pikelet-wasm/complete';
+import { openPack } from 'pikelet-wasm';
 const search = await openPack('search.pikelet');
 const out = await search.query('how do I remap keys', { k: 5 });
 // out.results (each with its distance), out.grounding.uncovered
@@ -223,7 +223,7 @@ Entries include record text, so the store is owner-only (directories
 0700, files 0600) whatever the umask, and its root is tightened to 0700 if
 an earlier version left it open.
 `--no-cache` turns it off; local files never use it. Library callers pass `diskBlobCache()` (from
-`pikelet-wasm/complete` under Node) as `openPikeletFile`'s `blobCache`.
+`pikelet-wasm` under Node) as `openPikeletFile`'s `blobCache`.
 
 Either form takes `#<sha256>` to pin the pack's manifest identity — a
 mount that finds different bytes at that location refuses to serve. And
