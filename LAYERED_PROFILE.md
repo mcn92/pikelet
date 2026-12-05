@@ -615,8 +615,9 @@ post-hoc mask returns nothing for that tier while the correct answer
 exists, and arranging that takes only one deletion per candidate slot. Conformance fixture (A) contains exactly this case, on
 the base, for both the vector and the lexical path.
 
-`query(text, k, options)` executes the complete profile's steps with these
-substitutions:
+`query(text, options)` executes the complete profile's steps with these
+substitutions (the reference reader runs one implementation of them,
+`complete/retrieve.mjs`, for a single pack and a chain alike):
 
 1. **Encode** once with the base's encoder.
 2. **Lexical candidates** (hybrid chains): for each query term, look the
@@ -638,8 +639,11 @@ substitutions:
    declared tie rule for chains). This merged list is `searched`, and it
    contains no tombstoned id by construction.
 4. **Fuse** with `fuseCandidates` exactly as today over `searched` and the
-   merged lexical order. `fusedRank`, `lexicalRank`, `vectorRank` refer to
-   the merged lists.
+   merged lexical order, then **pin** as a single pack does: when the
+   query, lowercased with everything but letters, digits and apostrophes
+   turned to spaces, is three or more words and occurs verbatim in one of
+   the top three merged lexical hits, that record moves to the front.
+   `fusedRank`, `lexicalRank`, `vectorRank` refer to the merged lists.
 5. **Ground** the query against the fused window's top passages exactly
    as the complete profile does, hydrating them from their owning tiers.
 6. **Hydrate** each returned id from its owning tier's corpus segment

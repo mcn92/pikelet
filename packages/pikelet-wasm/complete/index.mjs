@@ -23,7 +23,7 @@
 // with a message saying it needs recompiling.
 
 import { openLexicalIndex, openLexicalIndexLazy } from './lexical.mjs';
-import { groundQuery, GROUNDING_PASSAGES } from './grounding.mjs';
+import { retrieve, queryK, queryText, queryVector } from './retrieve.mjs';
 import { parseRowMapSegment } from './rowmap.mjs';
 import { PikeletSketchArtifact } from '../src/artifact/pikelet-artifact.js';
 import { blobCacheGet, blobCachePut, verifySegmentSha256 } from '../src/artifact/pikelet-artifact-common.js';
@@ -44,7 +44,8 @@ export { httpRangeSource } from './sources.mjs';
 // before the artifact is written to disk.
 export { openLexicalIndex } from './lexical.mjs';
 export { fuseCandidates, FUSION_DEFAULTS, ENCODER_FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
-import { fuseCandidates, fusionDefaultsFor } from './fusion.mjs';
+import { fusionDefaultsFor } from './fusion.mjs';
+export { LEXICAL_CANDIDATES, LEXICAL_CUTOFF } from './retrieve.mjs';
 export {
     KERNEL_LAYOUT, KERNEL_MAX_LAYERS, expectedBlobBytes, parseInlineTransformerEncoder,
     createInlineTransformerEmbedder, INLINE_TEST_VECTOR_TEXTS,
@@ -75,17 +76,6 @@ const RECORD_CACHE = 256;
 // The embedded index is a .pikelet-sketch artifact (SKETCH_PROFILE.md);
 // its fixed-size header is what format 2 commits to in the manifest.
 const SKETCH_HEADER_BYTES = 256;
-// Hybrid retrieval: BM25 candidates fetched from the lexical segment per
-// query; the fusion rule and its constants live in fusion.mjs, shared with
-// the chain reader and the BEIR ladder.
-export const LEXICAL_CANDIDATES = 24;
-// Records prefetched per side (lexical, vector) while a remote query's rows
-// are read: the grounding window.
-const PREFETCH_RECORDS = 5;
-// Only BM25 hits scoring at least top / LEXICAL_CUTOFF join fusion:
-// common terms give every matching document a near-tied score that carries
-// no ranking information.
-export const LEXICAL_CUTOFF = 1.5;
 // Query-interpretation segments above this size open lazily (kind 3's
 // inline encoder is ~25 MiB); smaller ones keep the one-read eager path.
 const LAZY_QI_BYTES = 4 * 1024 * 1024;
@@ -1225,7 +1215,7 @@ export async function openPikeletFile(input, options = {}) {
         // ~16 KiB: 440 vs 200 requests/query at C=600 with a 2 KiB gap); a source
         // that prefers a wider gap (HTTP's 256 KiB) keeps its own. A chain reads it
         // per tier through __chainTier.
-        // Record prefetch (see retrieveCandidates) pays off only where each
+        // Record prefetch (see retrieve.mjs) pays off only where each
         // read is a round trip: on by default for sources that declare a
         // coalescing gap (the HTTP sources), off for local files.
         // options.prefetchRecords overrides either way.
@@ -1239,123 +1229,20 @@ export async function openPikeletFile(input, options = {}) {
         // ENCODER_FUSION_DEFAULTS); query({ fusion }) overrides them per call.
         const packFusion = fusionDefaultsFor(encoderInfo?.model);
 
-        // The one retrieval path behind query(): resident sketch scan plus BM25
-        // candidates, exact rerank, rank fusion and phrase pinning.
-        const retrieveCandidates = async (trimmed, context, k, queryOptions) => {
-            let fusedFull = null;
-            // retrieval: 'hybrid' (default with a lexical segment) - BM25 top matches
-            // join the exact rerank as extra candidates (recovering known items the
-            // sketch's top-C missed), and the final order fuses distance and BM25 ranks
-            // (fuseCandidates, fusion.mjs); near-tied low BM25 scores are cut first
-            // (LEXICAL_CUTOFF).
-            // 'augmented' - lexical candidates join the rerank but order stays by pure
-            // distance, for workloads scored against exact nearest neighbors.
-            // 'vector' | 'lexical' - for measurement and debugging.
-            const retrieval = queryOptions.retrieval ?? 'hybrid';
-            if (!['hybrid', 'vector', 'lexical', 'augmented'].includes(retrieval)) {
-                throw new Error(`query() retrieval must be hybrid, vector, lexical, or augmented, got ${retrieval}`);
-            }
-            if (queryOptions.fusion !== undefined && (queryOptions.fusion === null || typeof queryOptions.fusion !== 'object')) {
-                throw new Error('query() fusion must be an object of rrfK, lexicalWeight and guardMargin');
-            }
-            const fusion = queryOptions.fusion ? { ...packFusion, ...queryOptions.fusion } : packFusion;
-            const lexicalRaw = lexicalIndex && retrieval !== 'vector'
-                ? await lexicalIndex.search(trimmed, LEXICAL_CANDIDATES)
-                : [];
-            const lexicalHits = lexicalRaw.filter((h) => h.score >= lexicalRaw[0].score / LEXICAL_CUTOFF);
-            // The records this query will most likely show are read while the
-            // rerank's rows are in flight: the top lexical hits now, the top
-            // scan candidates (by sketch distance) once the scan picks them.
-            // Over a range-read source this takes the record reads off the
-            // critical path when the guess is right; a wrong guess costs a
-            // few KiB.
-            if (remoteRecords) prefetch(lexicalHits.slice(0, PREFETCH_RECORDS).map((h) => h.id));
-            const onCandidates = remoteRecords
-                ? (ids) => {
-                    const owners = [];
-                    for (const row of ids) {
-                        const id = rowMap ? rowMap.owner[row] : row;
-                        if (!owners.includes(id)) owners.push(id);
-                        if (owners.length === PREFETCH_RECORDS) break;
-                    }
-                    prefetch(owners);
-                }
-                : undefined;
-            // With a row map (3.9) the sketch searches rows: a record's lexical
-            // match joins the rerank with every row it owns, k is scaled to the
-            // mean rows per record, and the reranked rows collapse to records
-            // below, each scored by its best row.
-            const extraRows = rowMap
-                ? lexicalHits.flatMap((h) => Array.from({ length: rowMap.offsets[h.id + 1] - rowMap.offsets[h.id] }, (_, i) => rowMap.offsets[h.id] + i))
-                : lexicalHits.map((h) => h.id);
-            const searchK = rowMap ? Math.min(sketch.count, Math.ceil(k * sketch.count / recordCount)) : k;
-            const rerankedRows = (await sketch.search(context.vector, searchK, {
-                rerank: queryOptions.rerank,
-                parallelism: queryOptions.parallelism ?? queryOptions.rerankParallelism ?? options.rerankParallelism,
-                gap: queryOptions.gap ?? queryOptions.rerankGap ?? options.rerankGap ?? rerankGapHint,
-                maxRangeBytes: queryOptions.maxRangeBytes ?? options.rerankMaxRangeBytes,
-                // Present once background staging finished; the
-                // sketch reader ignores it for any query whose C
-                // exceeds the scanner's buffers.
-                ...(scanner ? { scanner } : {}),
-                ...(extraRows.length ? { extraCandidates: extraRows } : {}),
-                ...(onCandidates ? { onCandidates } : {}),
-                // The full reranked list, not k: fusion ranks the whole window
-                // and grounding reads its top passages whatever the caller's k.
-                fullRerankOutput: true,
-            })).results;
-            // The rerank output is distance-ordered, so a record's first row
-            // is its best: keeping first occurrences gives the records in
-            // order of their best row's distance.
-            let searched = rerankedRows;
-            if (rowMap) {
-                const seen = new Set();
-                searched = [];
-                for (const row of rerankedRows) {
-                    const id = rowMap.owner[row.id];
-                    if (!seen.has(id)) { seen.add(id); searched.push({ id, distance: row.distance }); }
-                }
-            }
-            const hits = searched.slice(0, k);
-            // Full-window fused order: a k-truncated list would drop the fused top
-            // hit grounding grades for callers asking for a small k.
-            if (retrieval === 'lexical') {
-                const byId = new Map(searched.map((hit) => [hit.id, hit]));
-                fusedFull = lexicalHits.map((h) => byId.get(h.id)).filter(Boolean);
-            } else if (retrieval !== 'augmented' && lexicalHits.length) {
-                const lexRank = new Map(lexicalHits.map((h, i) => [h.id, i]));
-                fusedFull = fuseCandidates(searched, lexicalHits.map((h) => h.id), fusion);
-                // One batched hydration for phrase pinning's candidates (top lexical hits)
-                // and grounding's (fusedFull's top few): over a range-read source each
-                // uncached hydrate() is a round trip, so the two stages share one. A record
-                // that fails here does not fail the query; it is just missing from the map,
-                // and a site that actually needs it hydrates (and fails) itself.
-                const phraseCandidates = lexicalHits.slice(0, 3);
-                const groundingCandidates = fusedFull.slice(0, GROUNDING_PASSAGES);
-                const batchIds = [...new Set([...phraseCandidates, ...groundingCandidates].map((h) => h.id))];
-                const batch = new Map();
-                await Promise.all(batchIds.map(async (id) => {
-                    try { batch.set(id, await hydrate(id)); } catch { /* see comment above */ }
-                }));
-                // Phrase pinning: a verbatim occurrence of the query (>= 3
-                // content words) in one of the top lexical hits is the
-                // strongest evidence of support there is; rank it first.
-                const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-                const phrase = norm(trimmed);
-                if (phrase.split(' ').length >= 3) {
-                    for (const h of phraseCandidates) {
-                        if (norm(batch.get(h.id)?.text).includes(phrase)) {
-                            fusedFull = [searched.find((x) => x.id === h.id), ...fusedFull.filter((x) => x.id !== h.id)].filter(Boolean);
-                            break;
-                        }
-                    }
-                }
-                // Rank transparency: a consumer can see a verbatim hit sitting
-                // at fused rank 3 behind two semantic near-misses.
-                for (const [i, hit] of fusedFull.entries()) { hit.fusedRank = i + 1; hit.lexicalRank = lexRank.has(hit.id) ? lexRank.get(hit.id) + 1 : null; hit.vectorRank = searched.findIndex((x) => x.id === hit.id) + 1; }
-            }
-            const fused = retrieval === 'augmented' ? null : fusedFull?.slice(0, k) ?? null;
-            return { hits, fused, searched, fusedFull };
+        // This pack as retrieve()'s one tier (retrieve.mjs): the same path a
+        // chain runs over several. Getter for the scanner, which staging sets
+        // after open() returns.
+        const packTier = {
+            rowBase: 0,
+            records: recordCount,
+            sketch,
+            rowMap,
+            lexicalIndex,
+            mask: null,
+            hydrate,
+            prefetch: remoteRecords ? prefetch : null,
+            rerankGap: rerankGapHint,
+            get scanner() { return scanner; },
         };
 
         return {
@@ -1439,39 +1326,14 @@ export async function openPikeletFile(input, options = {}) {
 
             async query(text, queryOptions = {}) {
                 assertOpen();
-                // k: absent means the default; anything supplied must be a
-                // positive integer (an explicit 0, -1, or 2.5 is an error,
-                // not a silent fallback) and is capped to the corpus size
-                // before it sizes the search.
-                let k = 5;
-                if (queryOptions.k !== undefined) {
-                    if (!Number.isSafeInteger(queryOptions.k) || queryOptions.k < 1) {
-                        throw new Error('query() k must be a positive integer');
-                    }
-                    k = queryOptions.k;
-                }
-                k = Math.min(k, Math.max(recordCount, 1));
-                const trimmed = String(text || '').trim();
-                if (!trimmed) throw new Error('query text is required');
-                const context = await embed(trimmed);
-                const { hits, fused, searched, fusedFull } = await retrieveCandidates(trimmed, context, k, queryOptions);
-                // The search's id and distance are authoritative: they are
-                // written last so a corpus record carrying its own `id` or
-                // `distance` field cannot overwrite them (reserved names).
-                const results = await Promise.all((fused || hits).map(async (hit) => {
-                    const record = await hydrate(hit.id);
-                    return { ...record, id: hit.id, distance: hit.distance, ...(hit.fusedRank ? { fusedRank: hit.fusedRank, lexicalRank: hit.lexicalRank, vectorRank: hit.vectorRank } : {}) };
-                }));
-                // Grounding: which query words the best of the top passages
-                // contains and which none does, so a consumer can tell a topical
-                // match ("much money darcy make year") from an answer
-                // (grounding.mjs), from the passages fusion ranks first;
-                // recordId names the graded passage.
-                const passageOrder = (fusedFull?.length ? fusedFull : searched).slice(0, GROUNDING_PASSAGES);
-                const passageTexts = await Promise.all(passageOrder.map(async (hit) => (await hydrate(hit.id))?.text ?? ''));
-                const graded = groundQuery(trimmed, passageTexts);
-                const grounding = graded ? { ...graded, recordId: passageOrder[graded.passageIndex]?.id ?? null } : null;
-                return { results, ...(grounding ? { grounding } : {}) };
+                const k = queryK(queryOptions.k, recordCount);
+                const trimmed = queryText(text);
+                const vector = queryOptions.vector !== undefined
+                    ? queryVector(queryOptions.vector, dim)
+                    : (await embed(trimmed)).vector;
+                return retrieve({
+                    tiers: [packTier], text: trimmed, vector, k, queryOptions, mountOptions: options, fusion: packFusion,
+                });
             },
 
             /** Hydrate one corpus record by id (verified per record on format 2). */
@@ -1592,6 +1454,12 @@ export async function openPikeletFile(input, options = {}) {
                     rowMap,
                     lexicalIndex,
                     hydrate,
+                    // Record reads started ahead of need, where each read is
+                    // a round trip (remote sources); null otherwise.
+                    prefetch: remoteRecords ? prefetch : null,
+                    // This member's query embedding ({vector}); a chain
+                    // embeds with its base's (4.5).
+                    embedQuery: embed,
                     readRecordBytes,
                     encoderInfo,
                     segments,

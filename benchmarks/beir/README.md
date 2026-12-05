@@ -319,7 +319,7 @@ dataset where the two rankings meaningfully disagree at the top (that would
 be the interesting case to add next — a corpus with real known-item/keyword
 lookups, closer to what surfaced the calibration-side lexical blind spot;
 see `LEXICAL_CUTOFF` and `fuseCandidates()` in
-`packages/pikelet-wasm/complete/index.mjs` and `complete/fusion.mjs`).
+`packages/pikelet-wasm/complete/retrieve.mjs` and `complete/fusion.mjs`).
 
 **`config.json`'s `hybridWeight: 0.35` field is still stale/unused dead
 config**, but the reason has changed: production's fusion does now carry a

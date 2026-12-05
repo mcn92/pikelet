@@ -9,8 +9,8 @@
 // What this file adds on top of those opens:
 //   - chain resolution and ancestry verification (5.1 steps 1-2, 3.2, 3.3)
 //   - the interval table, per-tier masks and chain state (5.1 step 4)
-//   - a query() that generates candidates per search tier with that tier's
-//     mask supplied to the scan, merges by distance, and fuses once (5.3)
+//   - the search tiers retrieve.mjs runs a query over (5.3): the same
+//     retrieval path a single pack takes (a pack is the one-tier case)
 //   - record()/citation resolution over global ids (5.6)
 //
 // The caller may supply every member base-first, or just the head and let the
@@ -21,12 +21,12 @@
 // one wave; the locator walk is sequential, because each hop's location is
 // only known once its child's manifest has been read.
 
-import { openPikeletFile, readChainMemberShell, readMemberManifest, LEXICAL_CANDIDATES, LEXICAL_CUTOFF } from './index.mjs';
+import { openPikeletFile, readChainMemberShell, readMemberManifest } from './index.mjs';
+import { retrieve, queryK, queryText, queryVector, bitAt } from './retrieve.mjs';
 import { resolveParentLocation, assertConfined } from './layer-locator.mjs';
 import { httpRangeSource } from './sources.mjs';
-import { fuseCandidates, FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
+import { FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
 import { parseTombstoneSegment, firstSupersetViolation } from './tombstones.mjs';
-import { groundQuery, GROUNDING_PASSAGES } from './grounding.mjs';
 import { validateAgainstParent, chainIngestDeclaration, validateIngestAgainstChain, LAYER_PROFILE, MAX_DEPTH } from './layer-manifest.mjs';
 import { parseInheritedQuerySegment } from './layer-encoder.mjs';
 import {
@@ -314,6 +314,22 @@ export async function openPikeletChain(members, options = {}) {
         const supersessions = buildSupersessionMap(perLayerTombstones);
         const ancestry = buildAncestry(chainMembers);
         const headTombstoneCount = countBits(headBitset);
+        // The search tiers as retrieve() takes them (retrieve.mjs). A mask
+        // that deletes nothing is omitted: passing one makes the sketch
+        // reader over-fetch.
+        const retrievalTiers = searchTiers.map((t, j) => ({
+            rowBase: t.rowBase,
+            records: t.records,
+            sketch: t.reader.sketch,
+            rowMap: t.reader.rowMap,
+            lexicalIndex: t.reader.lexicalIndex,
+            mask: maskCounts[j] > 0 ? masks[j] : null,
+            hydrate: t.reader.hydrate,
+            prefetch: t.reader.prefetch,
+            rerankGap: t.reader.rerankGap,
+            get scanner() { return t.reader.scanner; },
+            resultFields: () => ({ layer: t.depth }),
+        }));
         const lexStats = globalLexicalStats(searchTiers.map((t) => ({
             docCount: t.reader.lexicalIndex ? t.reader.lexicalIndex.docCount : 0,
             totalTokens: t.reader.lexicalIndex ? t.reader.lexicalIndex.totalTokens : 0,
@@ -371,141 +387,25 @@ export async function openPikeletChain(members, options = {}) {
             },
 
             /**
-             * 5.3. One encode, per-tier masked candidate generation, merge by
-             * distance, fuse once. Equal distances break by ascending global id
-             * — the reference reader's declared tie rule for chains.
+             * 5.3. One encode with the base's encoder, then retrieve.mjs over
+             * the search tiers: per-tier masked candidates, merged by
+             * distance (equal distances break by ascending global id, the
+             * reference reader's declared tie rule), fused once, phrase
+             * pinned and grounded, as a single pack is. queryOptions.vector
+             * takes a precomputed query embedding instead.
              */
-            async query(vector, k = 5, queryOptions = {}) {
+            async query(text, queryOptions = {}) {
                 assertOpen();
-                if (!Number.isSafeInteger(k) || k < 1) throw new Error('chain query() k must be a positive integer');
-                const retrieval = queryOptions.retrieval ?? 'hybrid';
-                if (!['hybrid', 'vector', 'lexical', 'augmented'].includes(retrieval)) {
-                    throw new Error(`query() retrieval must be hybrid, vector, lexical, or augmented, got ${retrieval}`);
-                }
-                // --- 2. Lexical candidates (5.3 step 2, 5.4) -------------------
-                // df is summed across tiers per query term, so a term scores
-                // with one idf everywhere (per-tier df would let layer records
-                // outrank base records on the same term). With comparable
-                // scores, each tier's own top LEXICAL_CANDIDATES contains its
-                // share of the merged top LEXICAL_CANDIDATES, so the cutoff
-                // and cap below are exact over the merged, live-only list.
-                let lexicalHits = [];
-                const lexTiers = searchTiers.map((t, j) => ({ lex: t.reader.lexicalIndex, j }))
-                    .filter((x) => x.lex);
-                if (retrieval !== 'vector' && queryOptions.text && lexTiers.length) {
-                    const perTierDf = await Promise.all(lexTiers.map(({ lex }) => lex.documentFrequencies(queryOptions.text)));
-                    const df = new Map();
-                    for (const m of perTierDf) for (const [term, n] of m) df.set(term, (df.get(term) || 0) + n);
-                    const merged = [];
-                    for (const { lex, j } of lexTiers) {
-                        const tierMask = masks[j];
-                        // The mask goes into search() so a tombstoned row never
-                        // takes a slot before the cap (5.3); lazy openers
-                        // return a promise, which await covers.
-                        const hits = await lex.search(queryOptions.text, LEXICAL_CANDIDATES, {
-                            exclude: maskCounts[j] > 0 ? (id) => bitAt(tierMask, id) : undefined,
-                            // globalLexicalStats names the corpus size `N`;
-                            // search() takes `docCount`.
-                            stats: { docCount: lexStats.N, avgdl: lexStats.avgdl },
-                            df,
-                        });
-                        for (const h of hits) {
-                            merged.push({ id: searchTiers[j].rowBase + h.id, localId: h.id, tier: j, score: h.score });
-                        }
-                    }
-                    merged.sort((a, b) => (b.score - a.score) || (a.id - b.id));
-                    lexicalHits = merged.length
-                        ? merged.filter((h) => h.score >= merged[0].score / LEXICAL_CUTOFF).slice(0, LEXICAL_CANDIDATES)
-                        : [];
-                }
-
-                // --- 3. Vector candidates (5.3 step 3) -------------------------
-                const perTier = await Promise.all(searchTiers.map(async (t, j) => {
-                    // The lexical hits this tier owns join its exact rerank, so
-                    // a known-item match the sketch scan's top-C missed is still
-                    // scored by true distance (the single-file reader's rule).
-                    // They were masked while postings scored; the check here is
-                    // belt and braces, since extraCandidates bypass the mask.
-                    const extra = lexicalHits.filter((h) => h.tier === j && !(maskCounts[j] > 0 && bitAt(masks[j], h.localId)))
-                        .map((h) => h.localId);
-                    // An all-zero mask is equivalent to no mask, and passing one
-                    // makes the sketch reader over-fetch; it is omitted when the
-                    // tier has no live deletion (maskCounts, computed at mount).
-                    const out = await t.reader.sketch.search(vector, Math.min(k, t.records), {
-                        rerank: queryOptions.rerank,
-                        // The single-file reader's fetch tuning, with the same
-                        // precedence: the query's own value, then the mount's,
-                        // then this tier's default gap (its manifest hint as a
-                        // floor under its source's preference).
-                        parallelism: queryOptions.parallelism ?? queryOptions.rerankParallelism ?? options.rerankParallelism,
-                        gap: queryOptions.gap ?? queryOptions.rerankGap ?? options.rerankGap ?? t.reader.rerankGap,
-                        maxRangeBytes: queryOptions.maxRangeBytes ?? options.rerankMaxRangeBytes,
-                        ...(maskCounts[j] > 0 ? { exclude: masks[j] } : {}),
-                        // The tier's own staged scan kernel. Read per query, not
-                        // captured at mount: staging finishes in the background
-                        // after the member's open returns.
-                        ...(t.reader.scanner ? { scanner: t.reader.scanner } : {}),
-                        ...(extra.length ? { extraCandidates: extra } : {}),
-                        // Every reranked candidate, not the top k: abstention is
-                        // fit at a fixed top-10 window whatever the caller's k,
-                        // as in the single-file reader.
-                        fullRerankOutput: true,
-                    });
-                    return out.results.map((r) => ({
-                        id: t.rowBase + r.id, localId: r.id, tier: j,
-                        depth: t.depth, distance: r.distance,
-                    }));
-                }));
-                const searched = perTier.flat()
-                    .sort((a, b) => (a.distance - b.distance) || (a.id - b.id));
-
-                // --- 4. Fuse (5.3 step 4) --------------------------------------
-                // fusedFull is the full-window order (not k-truncated):
-                // grounding grades what fusion ranks first. Null where the
-                // mode keeps distance order.
-                let fusedFull = null;
-                if (retrieval === 'lexical') {
-                    const byId = new Map(searched.map((hit) => [hit.id, hit]));
-                    fusedFull = lexicalHits.map((h) => byId.get(h.id)).filter(Boolean);
-                } else if (retrieval === 'hybrid' && lexicalHits.length) {
-                    const lexRank = new Map(lexicalHits.map((h, i) => [h.id, i]));
-                    fusedFull = fuseCandidates(searched, lexicalHits.map((h) => h.id),
-                        queryOptions.fusion ? { ...chainFusion, ...queryOptions.fusion } : chainFusion);
-                    const vecRank = new Map(searched.map((h, i) => [h.id, i]));
-                    fusedFull = fusedFull.map((hit, i) => ({
-                        ...hit,
-                        fusedRank: i + 1,
-                        lexicalRank: lexRank.has(hit.id) ? lexRank.get(hit.id) + 1 : null,
-                        vectorRank: vecRank.get(hit.id) + 1,
-                    }));
-                }
-                const top = (fusedFull ?? searched).slice(0, k);
-                const results = await Promise.all(top.map(async (hit) => {
-                    // ownerOf searches the interval table, whose entries carry
-                    // no reader; searchTiers[] is the parallel array that does.
-                    const owner = ownerOf(table, hit.id);
-                    if (!owner) throw new Error(`fused result id ${hit.id} owns no search tier (5.2)`);
-                    const tier = searchTiers[owner.tier.tier];
-                    const record = await tier.reader.hydrate(owner.localId);
-                    return {
-                        ...record, id: hit.id, distance: hit.distance, layer: tier.depth,
-                        ...(hit.fusedRank ? { fusedRank: hit.fusedRank, lexicalRank: hit.lexicalRank, vectorRank: hit.vectorRank } : {}),
-                    };
-                }));
-                // Grounding (grounding.mjs), from the passages fusion ranks
-                // first; recordId is the chain-global id of the graded passage.
-                const passageOrder = (fusedFull?.length ? fusedFull : searched).slice(0, GROUNDING_PASSAGES);
-                const passageTexts = await Promise.all(passageOrder.map(async (hit) => {
-                    const owner = ownerOf(table, hit.id);
-                    return (await searchTiers[owner.tier.tier].reader.hydrate(owner.localId))?.text ?? '';
-                }));
-                const graded = groundQuery(queryOptions.text ?? '', passageTexts);
-                const grounding = graded ? { ...graded, recordId: passageOrder[graded.passageIndex]?.id ?? null } : null;
-                return {
-                    results,
-                    ...(grounding ? { grounding } : {}),
-                    identity: chainMembers[chainMembers.length - 1].identity,
-                };
+                const k = queryK(queryOptions.k, table.rowTotal);
+                const trimmed = queryText(text);
+                const vector = queryOptions.vector !== undefined
+                    ? queryVector(queryOptions.vector, base.dim)
+                    : (await base.embedQuery(trimmed)).vector;
+                const out = await retrieve({
+                    tiers: retrievalTiers, text: trimmed, vector, k, queryOptions, mountOptions: options,
+                    fusion: chainFusion, lexicalStats: lexStats,
+                });
+                return { ...out, identity: chainMembers[chainMembers.length - 1].identity };
             },
 
             /** 5.6: a bare id is an id in the mounted head. */
@@ -715,12 +615,6 @@ function countBits(bytes) {
         while (x) { n += x & 1; x >>= 1; }
     }
     return n;
-}
-
-function bitAt(bitset, id) {
-    const byte = id >> 3;
-    if (!bitset || byte >= bitset.length) return false;
-    return ((bitset[byte] >> (id & 7)) & 1) === 1;
 }
 
 /**

@@ -1145,14 +1145,25 @@ console.log('chain files: a base and two layers assemble and re-read');
     check('global lexical stats count tombstoned records (5.4)',
         ci.lexical.N === 25 && ci.lexical.statsIncludeTombstoned === true);
 
-    const qres = await chain.query(ladderVector(3), 5, { text: 'record 3 body text' });
+    const qres = await chain.query('record 3 body text', { k: 5, vector: ladderVector(3) });
     const qids = qres.results.map((r) => r.id);
     check('a query returns no tombstoned id', !qids.some((id) => [3, 4, 7].includes(id)), JSON.stringify(qids));
     check('results carry the owning layer depth', qres.results.every((r) => Number.isInteger(r.layer)));
     check('the response carries the head identity for citation (5.3)', qres.identity === l2Identity);
+    // The chain embeds text with its base's encoder: here a host encoder
+    // (options.encodeQuery, kind 2), forwarded to the base's open.
+    {
+        const hosted = await openPikeletChain([basePath, l1Path, l2Path], { encodeQuery: async () => ladderVector(3), allowUnverifiedEncoder: true });
+        const byText = await hosted.query('record 3 body text', { k: 5 });
+        await hosted.close();
+        check('a chain embeds query text with its base\'s host encoder',
+            JSON.stringify(byText.results.map((r) => [r.id, r.distance])) === JSON.stringify(qres.results.map((r) => [r.id, r.distance])));
+    }
+    await rejectsAsync('a chain over a host-encoder base with no encodeQuery says what to pass',
+        () => chain.query('record 3 body text'), /pass options\.encodeQuery/);
 
     // A query whose nearest rows are all tombstoned still finds live ones.
-    const nearDeleted = await chain.query(ladderVector(4), 3, {});
+    const nearDeleted = await chain.query('nearest to record 4', { k: 3, vector: ladderVector(4), retrieval: 'vector' });
     check('a query nearest a deleted record returns live neighbours',
         !nearDeleted.results.map((r) => r.id).some((id) => [3, 4, 7].includes(id)));
 
@@ -1181,21 +1192,30 @@ console.log('chain files: a base and two layers assemble and re-read');
     // vector candidate. Fusion only reorders vector candidates, so it was
     // dropped. (The fusion guard keeps the vector top hit first; the lexical
     // match lands second.)
-    const known = await chain.query(ladderVector(24), 2, { text: '10' });
+    const known = await chain.query('10', { k: 2, vector: ladderVector(24) });
     check('a lexical-only hit outside the vector window is still returned',
         known.results.some((r) => r.id === 10 && r.lexicalRank === 1),
         JSON.stringify(known.results.map((r) => [r.id, r.lexicalRank, r.vectorRank])));
+
+    // Phrase pinning, as on a single pack: the query occurs verbatim in a
+    // layer record whose vector is twenty rungs from the query's, so only
+    // pinning puts it first (the fusion guard keeps the vector top hit
+    // first otherwise). The chain reader used to skip this step.
+    const phrased = await chain.query('record 22 body text', { k: 3, vector: ladderVector(0) });
+    check('a chain pins a verbatim phrase match first, from any tier',
+        phrased.results[0]?.id === 22 && phrased.results[0]?.layer === 1 && phrased.results[0]?.fusedRank === 1,
+        JSON.stringify(phrased.results.map((r) => [r.id, r.layer, r.fusedRank, r.vectorRank])));
 
     // 5.4: df is summed across tiers. "record" and "body" occur in every
     // record (base 20, layer 5) with identical tf and length, so under one
     // global idf every live record ties and the tie breaks by ascending id:
     // the base's records lead. Per-tier df gave the layer's 5 records a far
     // larger idf and they took the top of the lexical list.
-    const flat = await chain.query(ladderVector(0), 22, { text: 'record body' });
+    const flat = await chain.query('record body', { k: 22, vector: ladderVector(0) });
     const lexFirst = flat.results.find((r) => r.lexicalRank === 1);
     check('global df: the lexical list is led by the base, not inflated layer scores',
         lexFirst?.id === 0 && lexFirst?.layer === 0, JSON.stringify(lexFirst && [lexFirst.id, lexFirst.layer]));
-    const lexOnly = await chain.query(ladderVector(0), 3, { text: 'record body', retrieval: 'lexical' });
+    const lexOnly = await chain.query('record body', { k: 3, vector: ladderVector(0), retrieval: 'lexical' });
     check('retrieval lexical returns lexical order',
         JSON.stringify(lexOnly.results.map((r) => r.id)) === JSON.stringify([0, 1, 2]),
         JSON.stringify(lexOnly.results.map((r) => r.id)));
@@ -1214,7 +1234,7 @@ console.log('chain files: a base and two layers assemble and re-read');
     rejects('a global df below the tier\'s own is refused',
         () => baseLexIdx.search('record', 1, { df: new Map([['record', 3]]) }), /below this index's own df/);
     await rejectsAsync('an unknown retrieval mode is refused, not treated as hybrid',
-        () => chain.query(ladderVector(0), 1, { text: 'x', retrieval: 'bogus' }), /retrieval must be/);
+        () => chain.query('x', { k: 1, vector: ladderVector(0), retrieval: 'bogus' }), /retrieval must be/);
 
     check('chain info() reports no calibration status or drift',
         !('calibrationStatus' in ci) && !('calibrationDrift' in ci) && !('driftLimit' in ci));
@@ -1340,7 +1360,7 @@ console.log('chain: encoder, grounding, fetch tuning and read-side layer rules')
     check('a chain over a base with a pre-0.17 fit mounts and reports no calibration',
         i1.layers === 2 && !('calibrationStatus' in i1) && !('calibrationDrift' in i1) && !('driftLimit' in i1),
         JSON.stringify(Object.keys(i1)));
-    const plainQuery = await c1.query(ladderVector(50), 5, { text: 'record body' });
+    const plainQuery = await c1.query('record body', { k: 5, vector: ladderVector(50) });
     check('a chain query carries results and grounding, and no verdict',
         plainQuery.results.length === 5 && !!plainQuery.grounding
         && !('matchQuality' in plainQuery) && !('confidence' in plainQuery) && !('calibration' in plainQuery),
@@ -1363,14 +1383,14 @@ console.log('chain: encoder, grounding, fetch tuning and read-side layer rules')
     // grounding: each tier searches the same window whatever k is.
     {
         const kc = await openPikeletChain([b1.outPath, buildLayer(b1, 5, 'k').outPath]);
-        const at1 = await kc.query(ladderVector(50), 1, { text: 'record body zeppelin' });
-        const at10 = await kc.query(ladderVector(50), 10, { text: 'record body zeppelin' });
+        const at1 = await kc.query('record body zeppelin', { k: 1, vector: ladderVector(50) });
+        const at10 = await kc.query('record body zeppelin', { k: 10, vector: ladderVector(50) });
         check('chain ranking and grounding do not depend on the caller\'s k',
             at1.results[0]?.id === at10.results[0]?.id && JSON.stringify(at1.grounding) === JSON.stringify(at10.grounding),
             `k=1 ${at1.results[0]?.id} ${JSON.stringify(at1.grounding)}, k=10 ${at10.results[0]?.id}`);
         // Grounding: which passage best covers the query and which query
         // words it lacks, as a single file reports it.
-        const g = (await kc.query(ladderVector(50), 5, { text: 'record body zeppelin' })).grounding;
+        const g = (await kc.query('record body zeppelin', { k: 5, vector: ladderVector(50) })).grounding;
         check('a chain query returns grounding',
             !!g && Array.isArray(g.uncovered) && Array.isArray(g.covered), JSON.stringify(g));
         check('grounding names the query words the best passage lacks',
@@ -1413,9 +1433,12 @@ console.log('chain: encoder, grounding, fetch tuning and read-side layer rules')
                     async close() {},
                 };
             };
-            const chain = await openPikeletChain([src(base.outPath), src(layer.outPath)], mountOptions);
+            // Record prefetch (on by default for a source with a gap) adds
+            // record reads; this probe counts index-row reads, so it is off
+            // unless a measurement turns it on.
+            const chain = await openPikeletChain([src(base.outPath), src(layer.outPath)], { prefetchRecords: false, ...mountOptions });
             const before = reads;
-            await chain.query(ladderVector(50), 5, { rerank: 60, ...queryOptions });
+            await chain.query('record 50', { k: 5, vector: ladderVector(50), retrieval: 'vector', rerank: 60, ...queryOptions });
             const n = reads - before;
             await chain.close();
             return n;
@@ -1431,6 +1454,10 @@ console.log('chain: encoder, grounding, fetch tuning and read-side layer rules')
         // costs more reads than the same wide gap uncapped.
         check('a chain query\'s maxRangeBytes reaches the tiers',
             await readsFor({ prefer: 1 << 20, queryOptions: { maxRangeBytes: 1 } }) > wide);
+        // A chain reads ahead the records a remote query will likely show,
+        // as a single pack does (retrieve.mjs).
+        check('a chain over a remote source prefetches records, as a single pack does',
+            await readsFor({ prefer: 1 << 20, mountOptions: { prefetchRecords: true } }) > wide);
     }
 
     // The lazy lexical reader shares pending reads and caches postings: an
@@ -3415,8 +3442,8 @@ console.log('mcp: a mounted chain embeds queries with the query prefix');
     const QUERY = 'why does the sea rise and fall';
     const direct = await openPikeletChain([basePath, layerPath]);
     const enc = await direct.__head.passageEmbedder();
-    const asQuery = await direct.query(await enc.embedQuery(QUERY), 1, { text: QUERY });
-    const asPassage = await direct.query(await enc.embed(QUERY), 1, { text: QUERY });
+    const asQuery = await direct.query(QUERY, { k: 1, vector: await enc.embedQuery(QUERY) });
+    const asPassage = await direct.query(QUERY, { k: 1, vector: await enc.embed(QUERY) });
     await direct.close();
     check('the fixture separates the two sides of the prefix contract',
         asQuery.results[0].distance !== asPassage.results[0].distance,

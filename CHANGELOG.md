@@ -12,6 +12,23 @@ first.
 
 ### Changed
 
+- **An updated pack ranks like a compiled one.** A chain (a pack plus the
+  layers `append` wrote) ran its own copy of the query pipeline, which
+  skipped phrase pinning and record prefetch. Both readers now run one
+  implementation (`complete/retrieve.mjs`), a single pack being a chain of
+  one tier. On the repository's docs/ pack (996 records) plus one
+  appended record, 52 six-word phrases copied from base records ranked
+  their source first 23 times on the chain and 31 on the pack alone; now
+  31 on both, and 52 of 52 two-word controls return the same top five
+  (was 46: identifiers such as `build_cos_table` split into three words
+  and were pinned on the pack only). Single-pack results are unchanged:
+  byte-identical JSON for 104 phrase queries and 20 questions in all four
+  retrieval modes. Journals, which are chains, pin phrases now too.
+- **A chain's `query()` takes text, like a pack's.** `openPikeletChain`'s
+  `query(vector, k, { text })` is now `query(text, { k, ... })`: the chain
+  embeds with its base's encoder, which also lets a chain over a base with
+  a host encoder (`options.encodeQuery`) be queried. Both readers accept
+  `vector` in the options for a precomputed query embedding.
 - **`compile` and `append` no longer build an HNSW graph.** A pack stores
   quantized rows and their sketches, never a graph, yet both commands
   inserted every vector into the engine and exported a snapshot only to

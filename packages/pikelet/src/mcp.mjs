@@ -491,11 +491,6 @@ function callListPacks(packs, mountFailures = [], mounting = []) {
  * every parent commitment — so the listing only says WHERE the bytes are, and
  * the chain it reaches must be exactly the one listed. 7: "the listing
  * accelerates resolution, it does not define the chain."
- *
- * The chain reader's query() takes a vector (a chain encodes once with the
- * base's encoder and merges across tiers), while every MCP tool passes text.
- * This adapts one to the other so search/get_record/verify_pack need no
- * chain-specific branch.
  */
 async function mountChain(packs, spec, { httpRangeSource, log, head = null, blobCache = null, readerOptions = {} }) {
   const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
@@ -547,13 +542,7 @@ async function mountChain(packs, spec, { httpRangeSource, log, head = null, blob
   }
   const search = {
     info: () => chain.info(),
-    async query(text, queryOptions = {}) {
-      // The query side of the encoder's prefix contract: embed() applies the
-      // passage prefix, which on e5/arctic/bge puts the query in the wrong
-      // space for both retrieval and the abstention scorer.
-      const vector = await encoder.embedQuery(String(text ?? ''));
-      return chain.query(vector, queryOptions.k ?? 5, { ...queryOptions, text: String(text ?? '') });
-    },
+    query: (text, queryOptions) => chain.query(text, queryOptions),
     record: (id) => chain.record(id),
     // A chain has no evaluation segment of its own; the reader surfaces the
     // base's, tagged evaluationScope 'base', and verify_pack labels the scope
@@ -592,10 +581,7 @@ async function mountJournal(packs, dir, { log, name = null }) {
   const info = chain.info();
   const search = {
     info: () => chain.info(),
-    async query(text, queryOptions = {}) {
-      const vector = await encoder.embedQuery(String(text ?? ''));
-      return chain.query(vector, queryOptions.k ?? 5, { ...queryOptions, text: String(text ?? '') });
-    },
+    query: (text, queryOptions) => chain.query(text, queryOptions),
     record: (id) => chain.record(id),
     evaluation: () => chain.evaluation(),
     verifyLexical: () => chain.verifyLexical(),

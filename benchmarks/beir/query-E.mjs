@@ -11,7 +11,7 @@
 // PikeletIndex config D queries). This configuration builds the real
 // sketch artifact from the same snapshot D would build (index.export()) and
 // drives it through the actual reader class, reproducing the exact fusion
-// complete/index.mjs runs: BM25 hits within LEXICAL_CUTOFF of the top
+// complete/retrieve.mjs runs: BM25 hits within LEXICAL_CUTOFF of the top
 // lexical score join the exact rerank as extraCandidates (so every fused
 // candidate carries a true, not synthesized, vector distance), then RRF
 // (RRF_K=60) fuses the reranked vector order with the BM25 order.

@@ -285,6 +285,12 @@ export interface CompleteSearch {
      * (info().fusion). Hybrid retrieval only.
      */
     fusion?: FusionOptions;
+    /**
+     * A precomputed query embedding (dim components, the pack's encoder with
+     * its query prefix applied by the caller); the text still drives keyword
+     * search, phrase pinning and grounding.
+     */
+    vector?: Float32Array | ArrayLike<number>;
     rerank?: number;
     parallelism?: number;
     gap?: number;

@@ -101,8 +101,7 @@ const dir = path.join(tmp, 'j');
     const rec = await chain.record(1);
     check('a note record keeps its metadata', rec.note?.kind === 'decision' && rec.note.repo?.commits?.[0] === 'c9927bf'
         && rec.note.created === meta(1).created, JSON.stringify(rec.note));
-    const enc = await chain.__head.passageEmbedder();
-    const out = await chain.query(await enc.embedQuery('why did we stop using BGE'), 3, { text: 'why did we stop using BGE' });
+    const out = await chain.query('why did we stop using BGE', { k: 3 });
     check('search finds the note that answers', out.results[0]?.id === 2, out.results.map((r) => r.id).join(','));
     check('a chain query carries no verdict', !('matchQuality' in out) && !('calibration' in out) && !('calibrationStatus' in chain.info()));
     await chain.close();
