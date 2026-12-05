@@ -13,7 +13,9 @@ re-read of the code. It covers the engine and its wrappers only; the
 `.pikelet` artifact formats, the inline encoder, and grounding are
 specified in `spec/` and `complete/`. Since 0.19 the engine is the package's
 `pikelet-wasm/hnsw` export (`/hnsw/web`, `/hnsw/node`); the package root is
-the pack reader.
+the pack reader. Packs do not use the engine's graph; using it to speed up
+large local packs was measured and deferred
+([measurement](measurements/local-pack-hnsw/README.md)).
 
 > Verification note: every mechanism below was read out of the source. Where a
 > behavior is subtle (default divergence between layers, deletion state on
