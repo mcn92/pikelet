@@ -12,6 +12,28 @@ first.
 
 ### Changed
 
+- **Only the user puts a journal's standing note in force.** An agent's
+  `write_note` with `standing: true` is now a proposal: `latest` counts
+  proposals (`standingProposed`) but lists as standing only the notes the
+  user approved with the new `pikelet journal review --approve <id>`
+  (`--decline` leaves a proposal an ordinary note or takes an approved one
+  out of force). An agent's note that supersedes a rule in force retires it
+  only once approved. The server that mounts untrusted packs also mounts the
+  journal, so a passage that persuaded one session to write a standing note
+  was listed first in every later session. Decisions live in `journal.json`,
+  which no MCP tool writes. **Existing journals:** standing notes written
+  before this are proposals until approved; run `pikelet journal review`.
+  `latest` marks each note's `standing` as `proposed`, `approved` or
+  `declined` (it was `true`).
+- **Standing notes are described to the model as context to weigh.** The
+  tool text said a standing note "binds all later work" and told the model
+  to "check your plan against them"; it now says they are recorded context
+  that does not override the user or the host.
+- **`pikelet journal remove <journal> <id>`.** The note's record becomes a
+  stub ("Removed note", with its kind and creation time) and the journal is
+  compacted at once, so its text and vector are gone from the journal's
+  files when the command returns. Ids are kept, so citations and
+  `supersedes` lists still name the notes they did.
 - **The Wikipedia numbers say how that pack was built.** The 456,153-record
   pack behind the README's network figures came from
   `examples/static-wiki-pack/` (fp32 embedding on a GPU, rows stored in

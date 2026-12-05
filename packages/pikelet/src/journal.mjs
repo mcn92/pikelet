@@ -4,8 +4,9 @@
 // reaches the producer depth limit.
 //
 // On disk a journal is a directory:
-//   journal.json        format, name, creation time, and the chain's member
-//                       files, base first
+//   journal.json        format, name, creation time, the chain's member
+//                       files, base first, and the user's review of
+//                       standing notes (which are in force)
 //   base-NNNN.pikelet   the current base (NNNN counts compactions)
 //   base-NNNN.LLLL.pikelet  its layers, one note each
 //   .lock               held while a write or compaction runs
@@ -490,15 +491,17 @@ export function shapeNote(args, { created, authoredBy, session }) {
   };
 }
 
-async function compactLocked(dir, state, log, { assertOwned, token }) {
+// `replace` (record id -> chunk) rewrites those records in the new base and
+// keeps every id; `update` changes the rest of the state written with it.
+async function compactLocked(dir, state, log, { assertOwned, token }, { replace, update = (s) => s } = {}) {
   const { compactChain } = await import('./compact.mjs');
   const generation = (state.generation || 1) + 1;
   const baseFile = `base-${String(generation).padStart(4, '0')}.pikelet`;
   const written = await buildInPlace(dir, baseFile, token,
-    (staged) => compactChain({ head: state.members.map((m) => path.join(dir, m)), out: staged, force: true }, { log }),
+    (staged) => compactChain({ head: state.members.map((m) => path.join(dir, m)), out: staged, force: true }, { log, replace }),
     () => assertUnchanged(dir, state, assertOwned));
   const old = state.members;
-  const next = { ...state, generation, members: [baseFile], lastCompacted: new Date().toISOString() };
+  const next = update({ ...state, generation, members: [baseFile], lastCompacted: new Date().toISOString() });
   // writeState flushes journal.json and the directory, so the new base and the
   // state naming it are on disk before the members they replace are removed.
   await writeState(dir, next);
@@ -569,7 +572,7 @@ export async function latestNotes(chain, { kind, tag, limit = 10 } = {}) {
   const out = [];
   for (let id = info.records - 1; id >= 0 && out.length < limit; id--) {
     const r = await chain.record(id);
-    if (!r || r.tombstoned || !r.note) continue;
+    if (!r || r.tombstoned || !r.note || r.note.removed) continue;
     if (kind && r.note.kind !== kind) continue;
     if (tag && !(r.note.tags || []).includes(String(tag).toLowerCase())) continue;
     out.push(r);
@@ -577,23 +580,132 @@ export async function latestNotes(chain, { kind, tag, limit = 10 } = {}) {
   return out;
 }
 
+// The user's review of standing notes, from journal.json. Agents write only
+// through write_note, which never touches it, so an agent can propose a
+// standing note but only the user puts one in force.
+const reviewIds = (v) => (Array.isArray(v) ? v.filter((x) => Number.isSafeInteger(x) && x >= 0) : []);
+export function reviewOf(state) {
+  return { approved: new Set(reviewIds(state?.review?.approved)), declined: new Set(reviewIds(state?.review?.declined)) };
+}
+const NO_REVIEW = Object.freeze({ approved: new Set(), declined: new Set() });
+
+/** The user's review of a journal's standing notes, read fresh from journal.json. */
+export async function journalReview(nameOrPath) {
+  return reviewOf(await readState(resolveJournalDir(nameOrPath)));
+}
+
 /**
- * Standing notes still in force, newest first: notes written with
- * `standing: true` that no later note lists in `supersedes`. Any note can
- * retire a standing one, not only another standing note. Returns the first
- * `limit` and how many are in force in all.
+ * Standing notes, newest first. A note written with `standing: true` is a
+ * proposal until the user approves it (`pikelet journal review --approve`);
+ * an approved one is in force until the user removes or declines it, or
+ * approves a later note that lists it in `supersedes`. Returns the first
+ * `limit` in force, how many are in force, and the proposals awaiting review:
+ * unreviewed standing notes, and unreviewed notes that would retire one in
+ * force.
  */
-export async function standingNotes(chain, { limit = STANDING_LIMIT } = {}) {
+export async function standingNotes(chain, { limit = STANDING_LIMIT, review = NO_REVIEW } = {}) {
   const info = chain.info();
-  const retired = new Set();
-  const inForce = [];
+  const notes = [];
   for (let id = info.records - 1; id >= 0; id--) {
     const r = await chain.record(id);
-    if (!r || r.tombstoned || !r.note) continue;
-    if (r.note.standing && !retired.has(r.id)) inForce.push(r);
-    for (const old of r.note.supersedes || []) retired.add(old);
+    if (r && !r.tombstoned && r.note && !r.note.removed) notes.push(r);
   }
-  return { notes: inForce.slice(0, limit), total: inForce.length };
+  const retired = new Set();
+  for (const r of notes) {
+    if (!review.approved.has(r.id)) continue;
+    for (const old of r.note.supersedes || []) if (old < r.id) retired.add(old);
+  }
+  const inForce = notes.filter((r) => r.note.standing && review.approved.has(r.id) && !retired.has(r.id));
+  const inForceIds = new Set(inForce.map((r) => r.id));
+  const proposed = notes.filter((r) => !review.approved.has(r.id) && !review.declined.has(r.id) && !retired.has(r.id)
+    && (r.note.standing || (r.note.supersedes || []).some((old) => old < r.id && inForceIds.has(old))));
+  return { notes: inForce.slice(0, limit), total: inForce.length, proposed };
+}
+
+/**
+ * Record the user's decision on standing notes. `approve` puts a proposed
+ * note in force (and retires what it supersedes); `decline` leaves a
+ * proposal an ordinary note, or takes an approved one out of force, without
+ * deleting it. Returns the ids changed.
+ */
+export async function reviewNotes(nameOrPath, { approve = [], decline = [] } = {}, { lockWaitMs } = {}) {
+  const dir = resolveJournalDir(nameOrPath);
+  await readState(dir);
+  const both = approve.filter((id) => decline.includes(id));
+  if (both.length) throw new CliError(`note #${both[0]} cannot be both approved and declined`);
+  return withLock(dir, async (owner) => {
+    const state = await readState(dir);
+    const review = reviewOf(state);
+    const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
+    const chain = await openPikeletChain(state.members.map((m) => path.join(dir, m)));
+    try {
+      // A declined proposal may still be approved later, so it counts as open.
+      const open = await standingNotes(chain, { review: { approved: review.approved, declined: new Set() } });
+      const approvable = new Set(open.proposed.map((r) => r.id));
+      const inForce = new Set((await standingNotes(chain, { review })).notes.map((r) => r.id));
+      for (const id of approve) {
+        if (review.approved.has(id)) throw new CliError(`note #${id} is already approved`);
+        if (!approvable.has(id)) throw new CliError(`note #${id} is not a standing note awaiting review (see pikelet journal review)`);
+      }
+      for (const id of decline) {
+        if (!approvable.has(id) && !inForce.has(id)) {
+          throw new CliError(`note #${id} is neither awaiting review nor in force (see pikelet journal review)`);
+        }
+      }
+    } finally {
+      await chain.close();
+    }
+    for (const id of approve) { review.approved.add(id); review.declined.delete(id); }
+    for (const id of decline) { review.declined.add(id); review.approved.delete(id); }
+    const sorted = (set) => [...set].sort((a, b) => a - b);
+    await owner.assertOwned();
+    await writeState(dir, { ...state, review: { approved: sorted(review.approved), declined: sorted(review.declined) } });
+    return { dir, approved: approve, declined: decline };
+  }, { waitMs: lockWaitMs });
+}
+
+/**
+ * Remove a note: its record becomes a stub ("Removed note", with its kind
+ * and creation time) and the journal is compacted at once, so the note's
+ * text and vector leave the journal's files when this returns. Every id is
+ * kept, so citations and `supersedes` lists still name the notes they did.
+ */
+export async function removeNote(nameOrPath, id, { log = (l) => console.log(l), lockWaitMs } = {}) {
+  const dir = resolveJournalDir(nameOrPath);
+  if (!Number.isSafeInteger(id) || id < 0) throw new CliError('a note is named by its id, a non-negative integer');
+  await readState(dir);
+  return withLock(dir, async (owner) => {
+    const state = await readState(dir);
+    await makePrivate(dir, log);
+    const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
+    const chain = await openPikeletChain(state.members.map((m) => path.join(dir, m)));
+    let old;
+    try {
+      old = id < chain.info().records ? await chain.record(id) : null;
+    } finally {
+      await chain.close();
+    }
+    if (!old || old.tombstoned || !old.note) throw new CliError(`#${id} is not a note in this journal`);
+    if (old.note.removed) throw new CliError(`note #${id} was already removed on ${old.note.removed.slice(0, 10)}`);
+    const removed = new Date().toISOString();
+    const stub = {
+      id: old.docId, docId: old.docId, title: 'Removed note', headingPath: ['removed'], url: null, anchor: null,
+      sourcePath: 'journal/removed',
+      text: `Removed note\nThe user removed this note from the journal on ${removed.slice(0, 10)}.`,
+      note: { kind: old.note.kind, created: old.note.created, removed, tags: [] },
+    };
+    const { state: next } = await compactLocked(dir, state, log, owner, {
+      replace: new Map([[id, stub]]),
+      update: (s) => {
+        const review = reviewOf(s);
+        review.approved.delete(id);
+        review.declined.delete(id);
+        return s.review ? { ...s, review: { approved: [...review.approved], declined: [...review.declined] } } : s;
+      },
+    });
+    await makePrivate(dir, log);
+    return { dir, id, members: next.members };
+  }, { waitMs: lockWaitMs });
 }
 
 export async function openJournalChain(nameOrPath) {

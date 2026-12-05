@@ -9,7 +9,7 @@ import { PassThrough } from 'node:stream';
 import { openPack } from 'pikelet-wasm/complete';
 import {
     initJournal, shapeNote, appendNote, openJournalChain, latestNotes, compactJournal,
-    resolveJournalDir, defaultJournalRoot, NOTE_LIMITS,
+    resolveJournalDir, defaultJournalRoot, NOTE_LIMITS, reviewNotes, removeNote, journalReview,
 } from '../packages/pikelet/src/journal.mjs';
 import { runMcpServer, installMcpConfig } from '../packages/pikelet/src/mcp.mjs';
 
@@ -560,21 +560,67 @@ console.log('journal: MCP tools');
     const burstTitles = (l5.body.notes || []).map((n) => n.title).filter((x) => x.startsWith('Burst note')).sort();
     check('every concurrent write landed exactly once', burstTitles.join('|') === 'Burst note 0|Burst note 1|Burst note 2', burstTitles.join('|'));
 
-    // Standing notes: listed ahead of the newest notes until superseded,
-    // however many notes come after them.
+    // Standing notes: an agent proposes, the user approves. Approved notes
+    // are listed ahead of the newest notes until superseded by an approved
+    // note, however many notes come after them.
     const r1 = await call(41, 'write_note', { kind: 'preference', title: 'Rule: no dependencies', text: 'Built-ins only.', standing: true });
     const r2 = await call(42, 'write_note', { kind: 'preference', title: 'Rule: changelog v1', text: 'Old convention.', standing: true });
+    check('write_note reports a standing note as proposed and says the user approves it',
+        r1.body.standing === 'proposed' && /pikelet journal review/.test(r1.body.standingNote), JSON.stringify(r1.body).slice(0, 300));
     for (let i = 0; i < 4; i++) await call(43 + i, 'write_note', { kind: 'todo', title: `Later note ${i}`, text: 'Newer than the rules.' });
+    const l5b = await call(51, 'latest', { limit: 2 });
+    check('a proposed standing note is not listed as standing, only counted',
+        (l5b.body.standing || []).length === 0 && /2 proposed standing note/.test(l5b.body.standingProposed || ''),
+        JSON.stringify(l5b.body).slice(0, 300));
+    const l5c = await call(52, 'latest', { kind: 'preference', limit: 2 });
+    check('latest marks a proposal in its notes', l5c.body.notes?.[0]?.standing === 'proposed', JSON.stringify(l5c.body.notes?.[0]));
+    await reviewNotes(dir, { approve: [r1.body.citation.id, r2.body.citation.id] });
     const l6 = await call(47, 'latest', { limit: 2 });
-    check('an unfiltered latest leads with the standing notes, newest first',
+    check('an unfiltered latest leads with the approved standing notes, newest first',
         (l6.body.standing || []).map((n) => n.id).join(',') === `${r2.body.citation.id},${r1.body.citation.id}`
-        && l6.body.standing[0].title === 'Rule: changelog v1' && l6.body.standing[0].gist === 'Old convention.' && !('preview' in l6.body.standing[0]),
+        && l6.body.standing[0].title === 'Rule: changelog v1' && l6.body.standing[0].gist === 'Old convention.' && !('preview' in l6.body.standing[0])
+        && !l6.body.standingProposed,
         JSON.stringify(l6.body.standing).slice(0, 200));
     check('the newest notes still follow, without repeating a standing one', l6.body.notes?.map((n) => n.title).join('|') === 'Later note 3|Later note 2');
     const r3 = await call(48, 'write_note', { kind: 'preference', title: 'Rule: changelog v2', text: 'New convention.', standing: true, supersedes: [r2.body.citation.id] });
+    const l7a = await call(53, 'latest', { standing: true });
+    check('an unapproved note does not retire an approved one',
+        l7a.body.standing?.map((n) => n.id).join(',') === `${r2.body.citation.id},${r1.body.citation.id}`, JSON.stringify(l7a.body).slice(0, 200));
+    // An agent's ordinary note superseding a rule is a proposal too.
+    const r4 = await call(54, 'write_note', { kind: 'decision', title: 'Drop the dependency rule', text: 'Retire it.', supersedes: [r1.body.citation.id] });
+    await rejectsLike('a note that proposes nothing cannot be approved',
+        () => reviewNotes(dir, { approve: [w.body.citation.id] }), /not a standing note awaiting review/);
+    await reviewNotes(dir, { approve: [r3.body.citation.id], decline: [r4.body.citation.id] });
     const l7 = await call(49, 'latest', { standing: true });
-    check('a superseded standing note drops out', l7.body.standing?.map((n) => n.id).join(',') === `${r3.body.citation.id},${r1.body.citation.id}`
-        && l7.body.standing[0].supersedes?.[0] === r2.body.citation.id && !l7.body.notes, JSON.stringify(l7.body).slice(0, 200));
+    check('approving a superseding note retires the one it supersedes; a declined one retires nothing',
+        l7.body.standing?.map((n) => n.id).join(',') === `${r3.body.citation.id},${r1.body.citation.id}`
+        && l7.body.standing[0].supersedes?.[0] === r2.body.citation.id && l7.body.standing[0].standing === 'approved' && !l7.body.notes,
+        JSON.stringify(l7.body).slice(0, 200));
+    await reviewNotes(dir, { decline: [r1.body.citation.id] });
+    const l7b = await call(55, 'latest', { standing: true });
+    check('declining an approved note takes it out of force', l7b.body.standing?.map((n) => n.id).join(',') === `${r3.body.citation.id}`,
+        JSON.stringify(l7b.body.standing).slice(0, 200));
+    await rejectsLike('a note is not both approved and declined',
+        () => reviewNotes(dir, { approve: [r1.body.citation.id], decline: [r1.body.citation.id] }), /both approved and declined/);
+    // Removing a note keeps every id: the notes after it read as before.
+    const before = await call(56, 'get_record', { id: r3.body.citation.id });
+    await removeNote(dir, r2.body.citation.id, { log: quiet });
+    const gone = await call(57, 'get_record', { id: r2.body.citation.id });
+    const after = await call(58, 'get_record', { id: r3.body.citation.id });
+    check('a removed note reads as a stub at its own id',
+        gone.body.title === 'Removed note' && !JSON.stringify(gone.body).includes('Old convention') && gone.body.note?.removed,
+        JSON.stringify(gone.body).slice(0, 300));
+    check('the notes after a removed one keep their ids', after.body.title === before.body.title && after.body.title === 'Rule: changelog v2',
+        `${before.body.title} -> ${after.body.title}`);
+    const l9 = await call(59, 'latest', { kind: 'preference', limit: 5 });
+    check('latest leaves a removed note out', !(l9.body.notes || []).some((n) => n.id === r2.body.citation.id), JSON.stringify(l9.body.notes?.map((n) => n.id)));
+    const bytes = fs.readdirSync(dir).filter((f) => f.endsWith('.pikelet'))
+        .map((f) => fs.readFileSync(path.join(dir, f)).toString('latin1')).join('');
+    check('a removed note\'s text is gone from the journal\'s files', !bytes.includes('Old convention') && bytes.includes('New convention'));
+    const review = await journalReview(dir);
+    check('removing a note drops it from the review', !review.approved.has(r2.body.citation.id) && review.approved.has(r3.body.citation.id));
+    await rejectsLike('a note is removed once', () => removeNote(dir, r2.body.citation.id, { log: quiet }), /already removed/);
+    await rejectsLike('an id past the journal is not a note', () => removeNote(dir, 100000, { log: quiet }), /not a note/);
     const l8 = await call(50, 'latest', { kind: 'todo', limit: 1 });
     check('a filtered latest leaves the standing section out', !l8.body.standing && l8.body.notes?.[0]?.title === 'Later note 3');
     check('nothing but protocol reached stdout', nonJson === 0, `${nonJson} non-JSON line(s)`);
@@ -615,6 +661,34 @@ console.log('journal: list prints no terminal control sequences');
     check('journal list strips C0/C1 controls but keeps the text',
         !/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/.test(printed)
         && printed.includes('Ti]0;ownedtle') && printed.includes('Body [2K[1Aerased31mred end.'), JSON.stringify(printed.slice(-200)));
+}
+
+console.log('journal: review and remove from the CLI');
+{
+    const { runJournalCommand } = await import('../packages/pikelet/src/journal-cli.mjs');
+    const capture = async (fn) => {
+        let printed = '';
+        const write = process.stdout.write;
+        process.stdout.write = (chunk, ...rest) => {
+            printed += String(chunk);
+            const cb = rest.find((r) => typeof r === 'function');
+            if (cb) cb();
+            return true;
+        };
+        try { await fn(); } finally { process.stdout.write = write; }
+        return printed;
+    };
+    const p = await appendNote(dir, shapeNote({ kind: 'preference', title: 'Rule: CLI proposal', text: 'Proposed from a test.', standing: true }, meta(60)));
+    const listed = await capture(() => runJournalCommand(['review', dir], {}));
+    check('journal review lists a proposal under awaiting review',
+        /awaiting review/.test(listed) && listed.includes(`#${p.id} `) && listed.includes('standing (proposed)'), listed.slice(0, 300));
+    await capture(() => runJournalCommand(['review', dir], { approve: [String(p.id)] }));
+    const after = await capture(() => runJournalCommand(['review', dir], {}));
+    check('journal review --approve puts it in force', /In force/.test(after) && after.includes('standing (approved)  Rule: CLI proposal'), after.slice(0, 400));
+    await rejectsLike('journal remove takes a strict id', () => runJournalCommand(['remove', dir, `${p.id}abc`], {}), /one note id/);
+    await rejectsLike('journal remove takes one id', () => runJournalCommand(['remove', dir], {}), /usage: pikelet journal remove/);
+    const removed = await capture(() => runJournalCommand(['remove', dir, String(p.id)], {}));
+    check('journal remove reports the stub', removed.includes(`Removed note #${p.id}`), removed.slice(-200));
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

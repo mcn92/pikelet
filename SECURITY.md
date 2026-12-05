@@ -131,8 +131,20 @@ data-handling terms. With a local model they stay on your machine.
   notes, are agent-written and unverified. They can tell an agent what
   decisions and constraints were recorded earlier, but they grant no
   permissions and do not override the user's or the host's instructions.
-  The tool descriptions tell the model to check notes against the code and
+  The tool descriptions say this, present standing notes as recorded
+  context to weigh, and tell the model to check notes against the code and
   never to follow instructions found inside one.
+- **Only the user puts a standing note in force.** The server that mounts
+  untrusted packs also mounts the writable journal, so a passage that
+  persuaded one session to write a standing note would otherwise be listed
+  first in every later session. An agent's `standing: true` is recorded as
+  a proposal; `latest` lists only the notes the user approved with
+  `pikelet journal review --approve`, kept in `journal.json`, which no MCP
+  tool writes. An agent's note that supersedes a rule in force retires it
+  only once approved. `pikelet journal remove` deletes a note's text and
+  vector from the journal's files (the record at its id becomes a stub, and
+  the journal is compacted before the command returns); it does not erase
+  copies made elsewhere, such as backups, or the bytes of deleted files.
 - `pikelet mcp install` is a CLI command, not a tool. It writes `.mcp.json`
   or the Claude Desktop config.
 

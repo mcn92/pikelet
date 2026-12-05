@@ -322,17 +322,21 @@ from any vendor, can later mount it and pick up where the work stands.
 npx pikelet journal init myproject          # ~/.pikelet/journals/myproject/
 npx pikelet mcp install --client claude-code --pack ./docs.pikelet --journal myproject
 npx pikelet journal list myproject          # read what the agents wrote
+npx pikelet journal review myproject        # approve or decline proposed standing notes
 ```
 
 With `--journal`, the server adds two tools. `write_note(kind, title,
 text, tags?, repo?, sources?, standing?, supersedes?)` appends one note and
 returns its citation; the server, not the model, records the time, the
-client and the session. A note written with `standing: true` is a rule that
-binds later work (a constraint, a convention) until a later note lists it
-in `supersedes`. `latest(kind?, tag?, standing?, limit?)` lists notes
-newest first, for orienting at the start of a session; an unfiltered call
-leads with every standing note in force, so a project's ground rules do not
-scroll away. Journal notes also come back from `search` and `get_record`,
+client and the session. A note written with `standing: true` proposes a
+ground rule (a constraint, a convention); it is in force only after you
+approve it with `pikelet journal review --approve <id>`, and stays in force
+until you decline it, remove it, or approve a later note that lists it in
+`supersedes`. `latest(kind?, tag?, standing?, limit?)` lists notes newest
+first, for orienting at the start of a session; an unfiltered call leads
+with every standing note in force, so a project's ground rules do not
+scroll away. `pikelet journal remove <journal> <id>` deletes a note's text
+from the journal's files and leaves a stub at its id. Journal notes also come back from `search` and `get_record`,
 always marked `agentWritten` and unverified.
 
 Several sessions can share one journal. Writes queue on a lock file (a
@@ -466,7 +470,7 @@ The work lives beside it:
 | `src/mcp.mjs` | the MCP server (`search`, `list_packs`, `get_record`, `verify_pack`, journal tools), pack and chain mounting, shelves, `mcp install` |
 | `src/append.mjs` | `append`: a layer of new, deleted or superseded records over a chain |
 | `src/compact.mjs` | `compact` and `rebase` |
-| `src/journal.mjs`, `src/journal-cli.mjs` | the journal: notes, standing notes, locking, `journal init/list` |
+| `src/journal.mjs`, `src/journal-cli.mjs` | the journal: notes, standing notes and their review, removal, locking, `journal init/list/review/remove/compact` |
 | `src/doctor.mjs` | the `doctor <url>` hosting probe |
 | `src/node-support.mjs` | the supported Node releases, checked on every start |
 | `src/text-scan.mjs` | linear-time text scanners the ingesters use in place of backtracking regular expressions |

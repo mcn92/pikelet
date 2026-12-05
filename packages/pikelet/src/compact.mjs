@@ -50,7 +50,11 @@ export async function compactChain(flags, options = {}) {
     const head = chain.__head;
     log(`Mounted chain: ${info.layers} member(s), ${info.records} records (${info.liveRecords} live), `
       + `${info.tombstones} tombstone(s), depth ${info.layers - 1}`);
-    if (info.layers === 1) {
+    // options.replace (Map of record id -> chunk) writes a different record
+    // and row at an id, keeping every id: how a journal removes a note
+    // without renumbering the notes after it. It also rewrites a lone base.
+    const replace = options.replace ?? new Map();
+    if (info.layers === 1 && !replace.size) {
       throw new CliError('this is already a depth-0 base: there is no chain to compact');
     }
 
@@ -60,6 +64,10 @@ export async function compactChain(flags, options = {}) {
       ?? new Uint8Array(0);
     const plan = planCompaction({ rowTotal: info.records, headBitset });
     log(`Compacting to ${plan.liveRecords} live record(s), reclaiming ${plan.tombstones} id(s)`);
+    for (const id of replace.keys()) {
+      if (plan.newIdOf(id) === null) throw new CliError(`record ${id} is not a live record of this chain; nothing to replace`);
+    }
+    const { publicChunk } = replace.size ? await import('./ingest.mjs') : {};
 
     // Records are copied verbatim — the compacted base's records ARE the old
     // head's live records, bytes unchanged. Re-embedding would break that.
@@ -70,11 +78,17 @@ export async function compactChain(flags, options = {}) {
     // so stripping them and re-serializing dropped every record's own id and
     // could reorder keys or reformat numbers.
     const liveBytes = await chain.__recordBytes(plan.liveIds);
-    for (const bytes of liveBytes) {
+    liveBytes.forEach((bytes, newId) => {
+      const replacement = replace.get(plan.liveIds[newId]);
+      if (replacement) {
+        records.push(Buffer.from(JSON.stringify(publicChunk(replacement)), 'utf8'));
+        texts.push(replacement.text || '');
+        return;
+      }
       records.push(Buffer.from(bytes));
       const own = JSON.parse(Buffer.from(bytes).toString('utf8'));
       texts.push(own.text || '');
-    }
+    });
 
     // --- 2. Rebuild the index over live rows --------------------------------
     // 6.3: copy each live row's quantized bytes and its per-row scale/offset
@@ -95,8 +109,19 @@ export async function compactChain(flags, options = {}) {
     const qdata = new Uint8Array(plan.liveRecords * dim);
     const scales = new Float32Array(plan.liveRecords);
     const offsets = new Float32Array(plan.liveRecords);
+    // A replaced record's row is embedded with the base's own encoder, as
+    // append embeds a new record, and quantized as the engine would.
+    const replacedRows = new Map();
+    if (replace.size) {
+      const enc = await head.passageEmbedder();
+      if (!enc) throw new CliError(`the base's query-interpretation kind ${head.qiKind} cannot embed a replacement record`);
+      for (const [id, chunk] of replace) {
+        const q = artifactContract.quantizeRows([await enc.embed(chunk.text || '')], { dim: head.dim, metric: head.metric });
+        replacedRows.set(id, { row: q.qdata, scale: q.scales[0], offset: q.offsets[0] });
+      }
+    }
     for (let newId = 0; newId < fetched.length; newId++) {
-      const { row, scale, offset } = fetched[newId];
+      const { row, scale, offset } = replacedRows.get(plan.liveIds[newId]) ?? fetched[newId];
       if (row.length !== dim) {
         throw new CliError(`row for old id ${plan.liveIds[newId]} is ${row.length} bytes, expected ${dim}`);
       }

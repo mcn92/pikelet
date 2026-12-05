@@ -1,7 +1,7 @@
 # Agent journal: a private, agent-writable pack of development history
 
 **Status: milestone 1 shipped in pikelet 0.11.0 (experimental).** `pikelet journal
-init|list|compact`, `pikelet mcp --journal`, and the `write_note` and `latest`
+init|list|review|remove|compact`, `pikelet mcp --journal`, and the `write_note` and `latest`
 tools work as described under [Implemented](#implemented-milestone-1). The
 rest of this document is design; the open questions are still open.
 
@@ -209,8 +209,8 @@ Every journal result is labelled as agent-written and unverified (below).
   explicit marker that they are agent-written and unverified, so a later
   session does not weigh its own past notes like a published source.
 - **Notes are data, never instructions.** If a note summarized a page that
-  contained hostile text, the label, and the user's ability to remove the note,
-  contain it. Tool descriptions say so.
+  contained hostile text, the label, the user's approval of standing notes and
+  the user's ability to remove a note contain it. Tool descriptions say so.
 - **Server-set metadata.** `created`, `session` and the client half of
   `authoredBy` come from the server, not the model, so a note cannot claim
   another client. MCP does not tell the server which model is behind a
@@ -242,8 +242,9 @@ Every journal result is labelled as agent-written and unverified (below).
 
 - `pikelet journal init <name> [--path …]`
 - `pikelet journal list [--kind …] [--since …]`
-- `pikelet journal review` (notes since the last review)
-- `pikelet journal remove <id>…`
+- `pikelet journal review` (implemented for standing notes; notes since
+  the last review is not)
+- `pikelet journal remove <id>` (implemented, one note at a time)
 - `pikelet journal export [--format markdown|pikelet] --out …` (the only
   sharing path)
 - `pikelet journal compact`
@@ -329,8 +330,8 @@ Imported notes are labelled with how they were produced.
   two contenders cannot both take it over), and capped at 100 per session. A
   note that was written but could not be remounted is still reported
   written, with a warning, so the agent does not record it twice.
-- **Citations.** A note's record id is stable: notes are never removed, so
-  compaction renumbers nothing. The identity in a citation is the head the
+- **Citations.** A note's record id is stable: a removed note leaves a stub
+  at its id, so compaction renumbers nothing. The identity in a citation is the head the
   write produced and dates it; compaction replaces that head, and resolving
   a citation by identity is not implemented yet.
 - **Freshness.** Before each tool call the server compares `journal.json`'s
@@ -345,24 +346,43 @@ Imported notes are labelled with how they were produced.
   its text (at most 200, newest first, with a warning
   when more are), then the newest notes; `standing: true` lists standing notes
   in full.
-- **Standing notes.** `write_note` takes `standing: true` for a note that binds
-  all later work until changed (a ground rule, constraint or convention) and
-  `supersedes: [ids]` for the earlier notes a note replaces; its title should
-  state the rule, since most readers see only the list. A standing note is
-  in force until any later note lists it in `supersedes`. Recency alone buries
-  such rules: once a journal holds more than a page of notes, the rules written
-  at a project's start are no longer among the newest.
+- **Standing notes.** `write_note` takes `standing: true` to propose a note
+  as a ground rule, constraint or convention later sessions should see first,
+  and `supersedes: [ids]` for the earlier notes a note replaces; its title
+  should state the rule, since most readers see only the list. Recency alone
+  buries such rules: once a journal holds more than a page of notes, the rules
+  written at a project's start are no longer among the newest. A proposal is
+  not listed as standing: `latest` counts the proposals awaiting review
+  (`standingProposed`) and marks each note's `standing` as `proposed`,
+  `approved` or `declined`. The tool text presents standing notes as recorded
+  context to weigh, which does not override the user or the host.
+- **The user's review.** `pikelet journal review` lists the proposals (agent
+  notes written with `standing: true`, and notes that supersede a rule in
+  force) and the rules in force. `--approve <id>` puts a proposal in force and
+  retires the notes it supersedes; `--decline <id>` leaves a proposal an
+  ordinary note, or takes an approved note out of force. Decisions are kept in
+  `journal.json` (`review.approved`, `review.declined`), which no MCP tool
+  writes, and the server reads them on every `latest`. A note is in force
+  while it is approved and no approved later note supersedes it.
+- **Removal.** `pikelet journal remove <id>` replaces the note's record with a
+  stub ("Removed note", keeping its kind and creation time) embedded with the
+  journal's own encoder, then compacts at once, so the note's text and vector
+  are gone from the journal's files when the command returns. Every other row
+  and record is copied verbatim and every id kept, so citations and
+  `supersedes` lists still name the notes they did. `latest` skips stubs;
+  `search` and `get_record` return them with `note.removed`.
 - **Labelling.** Journal results in `search`, `get_record` and `latest` carry
   `agentWritten: true` and the note metadata; a search response that includes
   the journal carries a `journalNote`; `list_packs` marks the journal
   `writable`.
-- **`pikelet journal list`** prints notes newest first; **`pikelet journal
-  compact`** folds the layers by hand; **`pikelet mcp install --journal`**
+- **`pikelet journal list`** prints notes newest first, marking standing
+  notes approved, declined or proposed; **`pikelet journal compact`** folds
+  the layers by hand; **`pikelet mcp install --journal`**
   writes it into the client config.
 
-Not yet: `update_note`, `orient`, `timeline`, search filters, `journal review`
-/ `remove` / `export` / `import`, background compaction, uncalibrated
-grounding.
+Not yet: `update_note`, `orient`, `timeline`, search filters, review of
+ordinary notes, `journal export` / `import`, background compaction,
+uncalibrated grounding.
 
 ## How we will know it works
 

@@ -162,7 +162,7 @@ Commands:
   append    Add, remove or replace records as a small layer on top of a pack
   compact   Fold a layered pack back into one file
   rebase    Move a layer onto a different base
-  journal   Create and read an agent's private journal
+  journal   Create, read and review an agent's private journal
   doctor    Check that a web host serves packs correctly
 
 Run 'pikelet <command> --help' for a command's options, and
@@ -366,7 +366,9 @@ todo, preference) as an immutable layer, and latest lists notes newest first.
 Every other pack stays read-only. A bare name lives in ~/.pikelet/journals/;
 journal init creates one (one seed record), journal list prints its
 notes, journal compact folds its layers into one base (writes do this on
-their own every 8 notes).`,
+their own every 8 notes). An agent's standing note is a proposal until
+journal review --approve puts it in force; journal remove deletes a note's
+text from the journal's files and keeps its id.`,
   append: `Usage:
   pikelet append --parent <file|url> [--parent ...] [--source <path|url> ...]
                  [--remove <id> ...] [--supersede <id>=<path> ...] --out layer.pikelet
@@ -385,6 +387,8 @@ ${LAYER_TEXT}`,
   journal: `Usage:
   pikelet journal init <name|dir> [--force]
   pikelet journal list <name|dir> [--kind <kind>] [--tag <tag>] [--limit <n>]
+  pikelet journal review <name|dir> [--approve <id> ...] [--decline <id> ...]
+  pikelet journal remove <name|dir> <id>
   pikelet journal compact <name|dir>
 
 --journal mounts a private journal the agent may write to (docs/agent-journal.md):
@@ -393,7 +397,9 @@ todo, preference) as an immutable layer, and latest lists notes newest first.
 Every other pack stays read-only. A bare name lives in ~/.pikelet/journals/;
 journal init creates one (one seed record), journal list prints its
 notes, journal compact folds its layers into one base (writes do this on
-their own every 8 notes).`,
+their own every 8 notes). An agent's standing note is a proposal until
+journal review --approve puts it in force; journal remove deletes a note's
+text from the journal's files and keeps its id.`,
   doctor: `Usage:
   pikelet doctor <url>
 
@@ -431,7 +437,7 @@ const VALUE_FLAGS = new Set([
   'parent', 'parent-locator', 'layer', 'remove', 'supersede', 'on-conflict', 'on-foreign',
   'assert-ingest', 'max-depth', 'head', 'onto', 'old-parent',
   // journal
-  'kind', 'tag', 'limit',
+  'kind', 'tag', 'limit', 'approve', 'decline',
 ]);
 
 // Flags removed in 0.17 with the fitted matchQuality model, refused with what
@@ -457,7 +463,7 @@ export function parseArgs(args) {
   // (`new URL(flags.source)`, `path.resolve(..., flags.source)`), while append
   // takes several. Leaving it out of this set kept only the last --source.
   const repeated = new Set(['include', 'exclude', 'include-url', 'exclude-url', 'pack', 'source',
-    'remove', 'supersede',
+    'remove', 'supersede', 'approve', 'decline',
     // compact takes a chain, listed base-first, so --head repeats.
     'head', 'parent',
     // rebase (6.2) names two chains: the new head and the layer's ORIGINAL
