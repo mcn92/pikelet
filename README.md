@@ -83,7 +83,7 @@ For the agent test, the same file was served by a server whose only relevant cap
 | Each fresh query after that                | ~0.5–1.1 MiB                |
 | Whole session: 5 queries and a repeat      | 80.8 MiB, 12.5% of the file |
 
-The complete artifact is never downloaded. The transcript and per-query table are in [the Wikipedia demonstration](docs/wikipedia-demonstration.md); [`benchmarks/range-proof/`](benchmarks/range-proof/) reproduces it.
+The complete artifact is never downloaded. The transcript and per-query table are in [the Wikipedia demonstration](docs/wikipedia-demonstration.md); [`benchmarks/range-proof/`](benchmarks/range-proof/) reproduces it. This pack was built by a separate GPU pipeline that also stores rows in cluster order, which `pikelet compile` does not do: a compiled pack of the same corpus would need about 1.6 times as many row requests per query ([how it was built](docs/wikipedia-demonstration.md#how-this-pack-was-built)).
 
 ## Packs for agents
 

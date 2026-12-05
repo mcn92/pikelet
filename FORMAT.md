@@ -37,7 +37,9 @@ still be added before 1.0.
 
 ## What is in a pack
 
-Two packs built by the current compiler, for scale:
+Two packs built with the current container builder, for scale (the
+Wikipedia pack by a separate embedding pipeline;
+[how](docs/wikipedia-demonstration.md#how-this-pack-was-built)):
 
 | Segment | 3-record folder | Simple English Wikipedia (456,153 records) |
 | --- | ---: | ---: |
@@ -55,7 +57,9 @@ A reader never needs the whole file. Opening the Wikipedia pack reads the
 header, manifest, segment tables and the index's 46.1 MiB resident prefix;
 the encoder (~25 MiB) loads with the first query; each later query reads
 roughly 0.5–1.1 MiB of rows and records
-([measured](docs/wikipedia-demonstration.md)).
+([measured](docs/wikipedia-demonstration.md); its rows are stored in cluster
+order, which `compile` does not do, and a compiled pack makes more requests
+per query).
 
 ## Binary structure
 

@@ -12,6 +12,15 @@ first.
 
 ### Changed
 
+- **The Wikipedia numbers say how that pack was built.** The 456,153-record
+  pack behind the README's network figures came from
+  `examples/static-wiki-pack/` (fp32 embedding on a GPU, rows stored in
+  k-means cluster order), not from `pikelet compile`. The demonstration
+  page now says so and measures the difference: replaying 200 recorded
+  queries, rows in source order (what `compile` keeps) cost 146.5 row
+  requests per query against 93.6 for the shipped order. The README,
+  FORMAT.md and why-a-file.md point to it where they quote per-query
+  traffic.
 - **An updated pack ranks like a compiled one.** A chain (a pack plus the
   layers `append` wrote) ran its own copy of the query pipeline, which
   skipped phrase pinning and record prefetch. Both readers now run one
