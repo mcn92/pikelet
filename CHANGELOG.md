@@ -8,7 +8,16 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
-## Unreleased
+## pikelet-wasm 0.18.0 / pikelet 0.18.0 — 2026-12-04
+
+Remote packs answer sooner. A query over HTTP makes fewer dependent round
+trips (keyword lookups take one window read, and record text is read
+while the rerank's rows are in flight), Node merges nearby rerank rows
+into fewer requests, and rows a merged read carries are kept for related
+queries. Results are unchanged, packs open unchanged, and `compile` writes
+the same bytes as 0.17. Nothing is removed or renamed; the additions are
+the `prefetchRecords` reader option, the sketch reader's `onCandidates`
+search callback and `stats().coalescedRowsCached`.
 
 ### Changed
 
