@@ -83,6 +83,8 @@ export declare function measureRecommendedRerank(input: {
   sketchBytes: Uint8Array | ArrayBufferLike;
   queryVectors?: Float32Array[] | null;
   snapshotBytes?: Uint8Array | ArrayBufferLike | null;
+  /** Quantized rows to dequantize into self-queries, when there are no float vectors or snapshot. */
+  rows?: { dim: number; count: number; qdata: Uint8Array; scales: Float32Array; offsets: Float32Array } | null;
   k?: number;
   targetRecall?: number;
   maxQueries?: number;

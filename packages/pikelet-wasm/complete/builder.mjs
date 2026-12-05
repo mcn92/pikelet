@@ -332,6 +332,9 @@ export async function measureRecommendedRerank({
   sketchBytes,
   queryVectors = null,
   snapshotBytes = null,
+  // Quantized rows ({ dim, count, qdata, scales, offsets }), for a caller
+  // that has rows but no float vectors or snapshot (compact).
+  rows = null,
   k = 10,
   targetRecall = 0.98,
   maxQueries = 256,
@@ -356,7 +359,7 @@ export async function measureRecommendedRerank({
       queries = sampleEvenly(queryVectors, maxQueries);
       querySource = 'corpus-embeddings';
     } else {
-      queries = selfQueriesFromSnapshot(artifactModule.parseUint8Snapshot(snapshotBytes), maxQueries);
+      queries = selfQueriesFromSnapshot(rows ?? artifactModule.parseUint8Snapshot(snapshotBytes), maxQueries);
       querySource = 'dequantized-rows';
     }
     const truth = [];

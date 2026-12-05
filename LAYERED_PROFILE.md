@@ -1026,6 +1026,15 @@ tombstones, no supersession walks, depth zero, and reclaimed id space
 5. Record `compactedFrom: { identity: <old head>, depth, liveRecords,
    tombstones }` in the manifest and write the lineage segment (kind 7,
    below), which is REQUIRED for a base compacted from a chain.
+6. Measure `recommendedRerank` over the compacted rows, as `compile`
+   does, with dequantized rows as the queries; a depth measured for the
+   base or a layer does not describe the unified corpus.
+7. Carry the base's `corpus.provenance` and `sampleQueries`, and write an
+   evaluation segment whose golden queries are the base's under the
+   translation: a golden whose expected record was removed is dropped,
+   one whose record was superseded expects the current successor, and
+   only goldens that retrieve their expected record from the compacted
+   file are kept, so the tests it carries are true of it.
 
 Compaction MUST be byte-deterministic given the chain. The output has a
 new identity and starts a new chain at depth 0. Compaction MUST NOT change

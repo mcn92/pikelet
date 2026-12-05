@@ -17,7 +17,7 @@ const SEED = 424242;
 // the depth verify_pack replays at.
 export const GOLDEN_K = 10;
 
-const reproduces = (golden, results) => (golden.expectId !== undefined
+export const reproduces = (golden, results) => (golden.expectId !== undefined
   ? results.some((r) => r.id === golden.expectId)
   : results.some((r) => (r.title || '').trim() === golden.expectTitle));
 

@@ -48,6 +48,18 @@ first.
   URL whose signature covers its query string, so `pikelet query` and
   `pikelet mcp` could not read a pack from an S3, R2 or GCS presigned URL.
   Browsers and Workers still send it; pass `cacheKeyParam` to choose.
+- **`compact` keeps what `compile` gave the pack.** A compacted base now
+  carries the base's name, license and source (`corpus.provenance`) and
+  sample queries, which it used to drop, so `info()` reported `name` and
+  `license` as null and a redistributed pack lost its license. It carries
+  the base's golden queries under the new ids: one whose record was
+  removed is dropped, one whose record was superseded follows it to the
+  replacement, and each is re-run against the compacted file and kept only
+  if it still retrieves its record, so `verify_pack` has tests to run
+  instead of reporting none. And it measures the rerank depth over the
+  compacted rows, as `compile` does, instead of writing `min(records,
+  100)`; the sweep is recorded in the evaluation segment. A chain's
+  `info()` now reports `license` beside `name`.
 - **`pikelet` pins `pikelet-wasm` exactly** (`0.18.0`, was `^0.18.0`).
   Ranking lives in the reader, so a version-pinned `npx pikelet@x.y.z mcp`
   config could otherwise pick up a later reader and rank differently.

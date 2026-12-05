@@ -16,7 +16,8 @@
 import fs from 'node:fs/promises';
 import fssync from 'node:fs';
 import path from 'node:path';
-import { CliError } from './common.mjs';
+import { CliError, packBuildTimestamp } from './common.mjs';
+import { GOLDEN_K, reproduces } from './goldens.mjs';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
 import { printLine } from './terminal-text.mjs';
 
@@ -103,11 +104,40 @@ export async function compactChain(flags, options = {}) {
       scales[newId] = scale;
       offsets[newId] = offset;
     }
-    const indexBytes = artifactContract.exportSketchArtifact(
-      { dim, count: plan.liveRecords, metric: head.metricCode, qdata, scales, offsets },
-      null,
-      { recommendedRerank: Math.min(plan.liveRecords, 100) },
-    ).bytes;
+    // The rerank depth is measured over the compacted rows, as compile
+    // measures it: a fixed depth would be too shallow for a large corpus and
+    // wasteful for a small one.
+    const rows = { dim, count: plan.liveRecords, metric: head.metricCode, qdata, scales, offsets };
+    const sketchFor = (options) => artifactContract.exportSketchArtifact(rows, null, options).bytes;
+    const rerankSweep = await builder.measureRecommendedRerank({ sketchBytes: sketchFor({}), rows });
+    log(`Measured rerank operating point: C=${rerankSweep.recommendedRerank} `
+      + `(recall@${rerankSweep.k} ${rerankSweep.recall} over ${rerankSweep.queries} ${rerankSweep.querySource} queries)`);
+    if (rerankSweep.targetReached === false) {
+      log(`warn: recall@${rerankSweep.k} target ${rerankSweep.targetRecall} not reached at the reader's default `
+        + `rerank ceiling C=${rerankSweep.rerankCeiling}; queries are served at recall ${rerankSweep.recall} `
+        + 'unless a caller passes a deeper rerank');
+    }
+    const indexBytes = sketchFor({ recommendedRerank: rerankSweep.recommendedRerank });
+
+    // The base's golden queries, carried to the new ids. A golden whose
+    // record a layer removed is dropped; one whose record was superseded
+    // follows it to its current successor. Every candidate is re-verified
+    // against the written file below, so the tests stay true of its bytes.
+    const baseEvaluation = await chain.evaluation();
+    const goldenCandidates = [];
+    let goldensRemoved = 0;
+    for (const golden of Array.isArray(baseEvaluation?.goldenQueries) ? baseEvaluation.goldenQueries : []) {
+      if (typeof golden?.text !== 'string') continue;
+      if (!Number.isSafeInteger(golden.expectId)) {
+        if (typeof golden.expectTitle === 'string') goldenCandidates.push({ text: golden.text, expectTitle: golden.expectTitle });
+        continue;
+      }
+      const old = await chain.record(golden.expectId).catch(() => null);
+      const target = old && !old.tombstoned ? golden.expectId : old?.currentSuccessor ?? null;
+      const newId = target === null ? null : plan.newIdOf(target);
+      if (newId === null) goldensRemoved++;
+      else goldenCandidates.push({ text: golden.text, expectId: newId });
+    }
 
     // --- 3. Corpus and lexical over live records; statistics now exact ------
     const corpus = builder.buildCorpusSegment(records);
@@ -154,7 +184,16 @@ export async function compactChain(flags, options = {}) {
       throw new CliError(`the base's query-interp segment is version ${qiVersion}; this build writes version 1`);
     }
 
-    const assemble = (target) => builder.assemblePikeletFile({
+    const generatedAt = packBuildTimestamp();
+    const evaluationBytes = (goldenQueries) => Buffer.from(JSON.stringify({
+      kind: baseEvaluation?.kind ?? 'docs-site-build-v1',
+      ...(generatedAt ? { generatedAt } : {}),
+      querySet: Array.isArray(baseEvaluation?.querySet) ? baseEvaluation.querySet : [],
+      goldenQueries,
+      rerankSweep,
+    }), 'utf8');
+
+    const assemble = (target, goldenQueries) => builder.assemblePikeletFile({
       profile: builder.PROFILE_V2,
       dim: head.dim,
       metric: head.metric,
@@ -162,9 +201,14 @@ export async function compactChain(flags, options = {}) {
       corpus: {
         ...corpus.corpus,
         // The compacted base carries the chain's ingestion declaration so it is
-        // appendable on its own terms (6.1).
+        // appendable on its own terms (6.1), and the content's name, license
+        // and source as compile recorded them.
         ...(head.corpusIngest ? { ingest: head.corpusIngest } : {}),
+        ...(head.corpusProvenance ? { provenance: head.corpusProvenance } : {}),
       },
+      recommendedRerank: rerankSweep.recommendedRerank,
+      lexical: lexical.meta,
+      sampleQueries: head.sampleQueries ?? [],
       index: {},
       compactedFrom: {
         identity: info.identity,
@@ -176,11 +220,37 @@ export async function compactChain(flags, options = {}) {
       { kind: 'index', bytes: indexBytes },
       { kind: 'corpus', bytes: corpus.bytes },
       { kind: 'query-interp', bytes: builder.buildQueryInterpSegment(qiKindRead, encoderBytes) },
+      { kind: 'evaluation', bytes: evaluationBytes(goldenQueries) },
       { kind: 'lexical', bytes: lexical.bytes },
       { kind: 'lineage', bytes: lineage },
     ], target);
 
-    const written = assemble(outPath);
+    let written = assemble(outPath, []);
+    // Verified through the written file's own retrieval, then embedded by
+    // reassembling it; the evaluation segment feeds no retrieval, so they
+    // stay true of the final bytes. Only a pack that carries its encoder
+    // (kind 3) can run them here.
+    const kept = [];
+    if (goldenCandidates.length && qiKindRead === 3) {
+      const { openPikeletFile } = await import('pikelet-wasm/complete');
+      const pack = await openPikeletFile(outPath, { createEncoder: await builder.loadInlineEncoderKernel() });
+      try {
+        for (const golden of goldenCandidates) {
+          if (reproduces(golden, (await pack.query(golden.text, { k: GOLDEN_K })).results)) kept.push(golden);
+        }
+      } finally {
+        await pack.close();
+      }
+      if (kept.length) written = assemble(outPath, kept);
+    }
+    const goldensTotal = goldenCandidates.length + goldensRemoved;
+    if (goldensTotal) {
+      log(`Golden queries: kept ${kept.length} of the base's ${goldensTotal}`
+        + (goldensRemoved ? `; ${goldensRemoved} expected a record that was removed` : '')
+        + (goldenCandidates.length - kept.length
+          ? `; ${goldenCandidates.length - kept.length} ${qiKindRead === 3 ? 'no longer retrieve their source' : 'cannot be verified without the pack\'s own encoder'}`
+          : ''));
+    }
 
     log(`Wrote ${outPath}`);
     log(`  ${(written.fileBytes / 1024 / 1024).toFixed(2)} MiB, ${plan.liveRecords} records, depth 0, `

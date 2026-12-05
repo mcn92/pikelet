@@ -3091,6 +3091,104 @@ console.log('compact: live records are copied byte for byte (6.3)');
     fs.rmSync(ct, { recursive: true, force: true });
 }
 
+console.log('compact: the base keeps its name, license and tests, and re-measures its rerank depth (6.3)');
+{
+    // compact used to write no evaluation segment (verify_pack: no tests),
+    // no corpus.provenance (name and license null) and a fixed rerank depth
+    // of min(records, 100), so an updated pack lost what compile gave it.
+    const { execFileSync } = await import('node:child_process');
+    const { openPikeletFile } = await import('../packages/pikelet-wasm/complete/index.mjs');
+    const { openPikeletChain } = await import('../packages/pikelet-wasm/complete/layer-reader.mjs');
+    const BIN = path.resolve('packages/pikelet/bin/pikelet.mjs');
+    const run = (args) => {
+        try {
+            return { ok: true, text: execFileSync(process.execPath, [BIN, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PIKELET_NO_NODE_WARNING: '1' } }) };
+        } catch (err) { return { ok: false, text: String(err.stdout || '') + String(err.stderr || '') }; }
+    };
+    const pt = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-compact-keeps-'));
+    const docs = path.join(pt, 'docs');
+    fs.mkdirSync(docs);
+    const body = (title, line) => `# ${title}\n\n${Array(4).fill(line).join('\n')}\n`;
+    const topics = {
+        tides: ['Tides', 'The moon pulls the ocean and makes tides rise and fall twice a day.'],
+        volcanoes: ['Volcanoes', 'Magma rises through the crust and erupts from the vent as lava.'],
+        bread: ['Bread', 'Yeast ferments sugar so the dough rises before it is baked.'],
+        glaciers: ['Glaciers', 'Snow packs into ice that flows slowly downhill under its own weight.'],
+        comets: ['Comets', 'A comet is a ball of ice and dust whose tail points away from the sun.'],
+        bees: ['Bees', 'Honey bees gather nectar and store it as honey in wax combs.'],
+    };
+    for (const [file, [title, line]] of Object.entries(topics)) fs.writeFileSync(path.join(docs, `${file}.md`), body(title, line));
+    const basePath = path.join(pt, 'base.pikelet');
+    const compiled = run(['compile', '--source', docs, '--out', basePath, '--name', 'nature-notes', '--license', 'CC-BY-4.0']);
+    check('the base compiles with a name and license', compiled.ok, compiled.text.slice(-300));
+    try {
+        const base = await openPikeletFile(basePath);
+        const baseEval = await base.evaluation();
+        const baseGoldens = baseEval.goldenQueries.filter((g) => Number.isSafeInteger(g.expectId));
+        const ids = [...new Set(baseGoldens.map((g) => g.expectId))];
+        await base.close();
+        check('the base carries golden queries for at least two records', ids.length >= 2, JSON.stringify(baseEval.goldenQueries));
+        // One golden's record is removed; another's is superseded by an
+        // edited version of the same document.
+        const removedId = ids[0];
+        const supersededId = ids[1];
+        const supersededRecord = await (async () => { const b = await openPikeletFile(basePath); try { return await b.record(supersededId); } finally { await b.close(); } })();
+        const supersededFile = Object.keys(topics).find((f) => topics[f][0] === supersededRecord.title);
+        const edits = path.join(pt, 'edits');
+        fs.mkdirSync(edits);
+        fs.writeFileSync(path.join(edits, `${supersededFile}.md`), body(topics[supersededFile][0], `${topics[supersededFile][1]} This note was revised.`));
+        const layerPath = path.join(pt, 'l1.pikelet');
+        const appended = run(['append', '--parent', basePath, '--source', edits, '--out', layerPath,
+            '--remove', String(removedId), '--supersede', `${supersededId}=${supersededFile}.md`]);
+        check('append removes one golden\'s record and supersedes another\'s', appended.ok, appended.text.slice(-300));
+
+        const chain = await openPikeletChain([basePath, layerPath]);
+        const chainInfo = chain.info();
+        await chain.close();
+        check('a chain reports the base\'s name and license', chainInfo.name === 'nature-notes' && chainInfo.license === 'CC-BY-4.0',
+            JSON.stringify({ name: chainInfo.name, license: chainInfo.license }));
+
+        const outPath = path.join(pt, 'compacted.pikelet');
+        const compacted = run(['compact', '--head', basePath, '--head', layerPath, '--out', outPath]);
+        check('compact succeeds', compacted.ok, compacted.text.slice(-300));
+        const removedCount = baseGoldens.filter((g) => g.expectId === removedId).length;
+        check('compact says how many of the base\'s tests it kept and why the rest went',
+            new RegExp(`Golden queries: kept \\d+ of the base's ${baseEval.goldenQueries.length}; ${removedCount} expected a record that was removed`).test(compacted.text),
+            compacted.text.split('\n').filter((l) => /Golden|rerank/.test(l)).join(' | '));
+
+        const pack = await openPikeletFile(outPath);
+        const info = pack.info();
+        check('the compacted base keeps the name and license', info.name === 'nature-notes' && info.license === 'CC-BY-4.0',
+            JSON.stringify({ name: info.name, license: info.license }));
+        const ev = await pack.evaluation();
+        const kept = ev?.goldenQueries ?? [];
+        check('the compacted base carries tests', kept.length > 0 && kept.length <= baseEval.goldenQueries.length - removedCount, `${kept.length} kept`);
+        const removedText = new Set(baseGoldens.filter((g) => g.expectId === removedId).map((g) => g.text));
+        check('no test expects the removed record', kept.every((g) => !removedText.has(g.text)));
+        let allPass = true;
+        for (const g of kept) {
+            const results = (await pack.query(g.text, { k: 10 })).results;
+            const pass = g.expectId !== undefined ? results.some((r) => r.id === g.expectId) : results.some((r) => (r.title || '').trim() === g.expectTitle);
+            if (!pass) allPass = false;
+        }
+        check('every carried test passes against the compacted file', allPass);
+        const supersededTexts = new Set(baseGoldens.filter((g) => g.expectId === supersededId).map((g) => g.text));
+        const followed = kept.filter((g) => supersededTexts.has(g.text));
+        const revised = await Promise.all(followed.map((g) => pack.record(g.expectId)));
+        check('a test whose record was superseded follows it to the revised record',
+            followed.length > 0 && revised.every((r) => /revised/.test(r.text)), JSON.stringify(followed));
+        const buf = fs.readFileSync(outPath);
+        const manifest = JSON.parse(buf.subarray(64, 64 + buf.readUInt32LE(8)).toString('utf8'));
+        check('the rerank depth is measured, recorded in the manifest and the evaluation sweep',
+            ev.rerankSweep && manifest.recommendedRerank === ev.rerankSweep.recommendedRerank
+            && ev.rerankSweep.querySource === 'dequantized-rows' && ev.rerankSweep.curve.length > 0,
+            JSON.stringify({ manifest: manifest.recommendedRerank, sweep: ev.rerankSweep?.recommendedRerank }));
+        await pack.close();
+    } finally {
+        fs.rmSync(pt, { recursive: true, force: true });
+    }
+}
+
 console.log('lineage: a compacted base translates citations through the reader');
 {
     const linTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-lineage-'));

@@ -195,7 +195,8 @@ tombstones from --remove (one id per flag), and replacements from
 ingested from that source path. --parent names the chain base-first, or
 just its head, whose ancestors are found by locator. --max-depth caps the
 chain depth. compact folds a
-chain into one fresh base. rebase moves a layer onto a different head, replaying only what
+chain into one fresh base, keeping the base's name, license and the tests
+that still pass, and re-measuring its rerank depth. rebase moves a layer onto a different head, replaying only what
 that layer itself did; its original parent is found by the layer's locator
 or named with --old-parent. Every chain-member flag (--parent, --head,
 --onto, --old-parent, --layer) takes '#<sha256>' to pin that member's

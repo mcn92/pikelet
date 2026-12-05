@@ -331,6 +331,7 @@ export async function openPikeletChain(members, options = {}) {
                     // The pack's name is the base's: layers add records, not a
                     // new name.
                     name: opened[0].info().name ?? null,
+                    license: opened[0].info().license ?? null,
                     layers: chainMembers.length,
                     searchTiers: searchTiers.length,
                     records: table.rowTotal,
@@ -675,6 +676,11 @@ export async function openPikeletChain(members, options = {}) {
                         return base.readSegmentBytes(seg);
                     },
                     corpusIngest: base.manifest.corpus?.ingest ?? null,
+                    // What compile recorded about the content (name, license,
+                    // source) and the questions it suggests: compact carries
+                    // both into the base it writes.
+                    corpusProvenance: base.manifest.corpus?.provenance ?? null,
+                    sampleQueries: Array.isArray(base.manifest.sampleQueries) ? base.manifest.sampleQueries : [],
                     // The chain's ingestion declaration as validated at mount
                     // ({canonical, asserted, source}); null for a lone base,
                     // whose declaration is corpusIngest alone. rebase (6.2)
