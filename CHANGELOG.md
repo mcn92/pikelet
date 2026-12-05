@@ -49,6 +49,20 @@ first.
   On by default for sources with a `preferredGapBytes` above 0 (the
   HTTP sources); `prefetchRecords` overrides it. The sketch reader's
   `search()` takes an `onCandidates` callback for this.
+- **Keyword lookups take one round trip, not two.** A lazily opened
+  keyword index finds a query term by interpolating its hash into the
+  sorted term table and reading a 512-entry window there. The hashes are
+  not spread evenly, so on the Wikipedia pack's 785k-term table the guess
+  was off by up to 1,442 entries, four terms in five missed their first
+  window, and 61 of 62 test questions paid a second window round before
+  their postings. The reader now reads 17 knots (the exact hash every
+  1/16 of the table) in the background after open and aims each lookup
+  between the two knots around it, with a window sized to that interval:
+  every term in the table lands in its first window, at about the same
+  bytes per query (193 against 202 KiB). Knots only change where a
+  lookup starts; one they leave unresolved reruns over the whole table,
+  so results are unchanged. In the Chromium playground over R2 (two
+  alternating runs), queries took 0.7-1.8 s against 0.8-2.0 s.
 
 ## pikelet-wasm 0.17.0 / pikelet 0.17.0 — 2026-12-02
 

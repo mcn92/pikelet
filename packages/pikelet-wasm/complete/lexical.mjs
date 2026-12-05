@@ -29,12 +29,13 @@ const tokenize = (text) => (String(text).toLowerCase().match(/[a-z0-9']+/g) || [
 // Lazy opener for wiki-scale lexical segments: only the 64-byte header and
 // the doclen array (4 bytes per record — 4 MiB at a million chunks) become
 // resident; term lookups and postings stay remote. Term lookup exploits the
-// format's own structure: fnv hashes are uniformly distributed and the term
-// table is sorted by them, so the table is an implicit interpolation index —
-// predict the entry position from the hash value, read a ~512-entry window
-// (12 KiB), and the term is almost always inside on the first read, with
-// bounded re-aims for the tail. A query term then costs ~1 window read plus
-// 1 postings read, issued in parallel across the query's terms.
+// format's own structure: the term table is sorted by fnv hash, so it is an
+// implicit interpolation index — predict the entry position from the hash
+// value and read a window around it, with bounded re-aims. The hashes are
+// not spread evenly enough for a uniform guess alone, so a few knots (exact
+// hashes at evenly spaced positions, read once after open) correct it; a
+// query term then costs one window read plus one postings read, issued in
+// parallel across the query's terms.
 //
 // Integrity stance is transitional, like format-1 sketch rows: the segment
 // is committed via the manifest digest but lazy reads are not individually
@@ -145,18 +146,67 @@ export async function openLexicalIndexLazy(read, segLength) {
     };
     const cmp = (aHi, aLo, bHi, bLo) => (aHi !== bHi ? (aHi < bHi ? -1 : 1) : aLo === bLo ? 0 : (aLo < bLo ? -1 : 1));
 
+    // Knots: the hashes at KNOTS+1 evenly spaced table positions, read once
+    // in the background after open. The uniform guess above is off by up to
+    // ~1,400 entries on a 785k-term table (fnv's high bits are not evenly
+    // spread), so a 512-entry window missed on four terms in five and most
+    // queries paid a second window round. Between two knots the error is a
+    // few hundred entries, and a window of KNOT_SIGMAS standard deviations
+    // of that interval held every entry of the Wikipedia pack's table on
+    // the first read. Knots only narrow where the search starts: a window's
+    // own entries still decide, and a lookup the knots leave unresolved
+    // (a stale or wrong knot) reruns from the whole table.
+    const KNOTS = 16;
+    const KNOT_SIGMAS = 4;
+    let knots = null;
+    if (termCount > KNOTS * WINDOW) {
+        const at = Array.from({ length: KNOTS + 1 }, (_, j) => Math.round(j * (termCount - 1) / KNOTS));
+        Promise.all(at.map((i) => read(termTableOffset + 24 * i, 8))).then((parts) => {
+            const k = parts.map((b, j) => {
+                const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+                return { idx: at[j], hashLo: v.getUint32(0, true), hashHi: v.getUint32(4, true) };
+            });
+            for (let j = 1; j < k.length; j++) {
+                if (cmp(k[j].hashHi, k[j].hashLo, k[j - 1].hashHi, k[j - 1].hashLo) < 0) return;
+            }
+            knots = k;
+        }, () => {});
+    }
+
     async function findTerm(hashLo, hashHi) {
         if (termCount === 0) return null;
-        let loIdx = 0;
-        let hiIdx = termCount - 1;
-        let loHash = 0;
-        let hiHash = 0xffffffff;
+        if (knots) {
+            // The knot interval holding the hash, ends included.
+            let a = 0;
+            let b = knots.length - 1;
+            if (cmp(hashHi, hashLo, knots[0].hashHi, knots[0].hashLo) >= 0
+                && cmp(hashHi, hashLo, knots[b].hashHi, knots[b].hashLo) <= 0) {
+                while (b - a > 1) {
+                    const m = (a + b) >> 1;
+                    if (cmp(hashHi, hashLo, knots[m].hashHi, knots[m].hashLo) >= 0) a = m;
+                    else b = m;
+                }
+                const n = knots[b].idx - knots[a].idx + 1;
+                const window = Math.max(WINDOW, 2 * Math.ceil(KNOT_SIGMAS * Math.sqrt(n / 4)));
+                const found = await searchRange(hashLo, hashHi, knots[a].idx, knots[b].idx, knots[a].hashHi, knots[b].hashHi, window);
+                if (found !== undefined) return found;
+            }
+        }
+        const found = await searchRange(hashLo, hashHi, 0, termCount - 1, 0, 0xffffffff, WINDOW);
+        return found === undefined ? null : found;
+    }
+
+    // Interpolation search over table entries [loIdx, hiIdx]: the entry,
+    // null when a window brackets the hash without it (definitive), or
+    // undefined when the range is exhausted or the re-aims run out.
+    async function searchRange(hashLo, hashHi, loIdx, hiIdx, loHash, hiHash, firstWindow) {
         for (let iter = 0; iter < 10 && loIdx <= hiIdx; iter++) {
             const span = hiHash > loHash ? hiHash - loHash : 1;
             let guess = loIdx + Math.floor((hiIdx - loIdx) * ((hashHi - loHash) / span));
             guess = Math.min(hiIdx, Math.max(loIdx, guess));
-            const start = Math.min(Math.max(loIdx, guess - (WINDOW >> 1)), Math.max(loIdx, hiIdx - WINDOW + 1));
-            const count = Math.min(WINDOW, hiIdx - start + 1);
+            const size = iter === 0 ? firstWindow : WINDOW;
+            const start = Math.min(Math.max(loIdx, guess - (size >> 1)), Math.max(loIdx, hiIdx - size + 1));
+            const count = Math.min(size, hiIdx - start + 1);
             const bytes = await readWindow(start, count);
             const first = entryAt(bytes, 0);
             const last = entryAt(bytes, count - 1);
@@ -182,7 +232,7 @@ export async function openLexicalIndexLazy(read, segLength) {
             }
             return null; // window brackets the hash; absence is definitive
         }
-        return null;
+        return undefined;
     }
 
     return {

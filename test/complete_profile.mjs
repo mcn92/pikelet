@@ -1430,6 +1430,60 @@ console.log('\nD. lexical segment and hybrid retrieval');
         await rejects(`lazy lexical: ${label} is refused before its postings are read`,
             () => lazyForged.search('record number 17', 8), /lexical postings out of bounds/);
     }
+
+    // Knots: a table large enough to load them (over 16 windows of terms).
+    // Once they are in, every term costs one window read, and the answers
+    // match the eager reader; wrong or unreadable knots only cost reads.
+    {
+        const texts = Array.from({ length: 1500 }, (_, d) => Array.from({ length: 12 }, (_, j) => `t${d}x${j} common${j % 3}`).join(' '));
+        const big = buildLexicalSegment(texts);
+        const eagerBig = openLexicalIndex(big.bytes);
+        const bv = new DataView(big.bytes.buffer, big.bytes.byteOffset, big.bytes.byteLength);
+        const bigTermTable = bv.getUint32(24, true);
+        const bigPostings = bv.getUint32(28, true);
+        check('the knot test table is large enough for knots', eagerBig.termCount > 16 * 512, String(eagerBig.termCount));
+        const queries = [];
+        for (let d = 0; d < 1500; d += 37) queries.push(`t${d}x${d % 12} common1`, `t${d}x5 t${d + 1}x7 zzabsent${d}`);
+        const open = async (patchRead) => {
+            const stats = { windowReads: 0, knotReads: 0 };
+            const idx = await openLexicalIndexLazy(async (off, len) => {
+                if (off >= bigTermTable && off < bigPostings && len > 8) stats.windowReads++;
+                if (off >= bigTermTable && off < bigPostings && len === 8) stats.knotReads++;
+                return patchRead ? patchRead(off, len) : big.bytes.subarray(off, off + len);
+            }, big.bytes.length);
+            await new Promise((r) => setTimeout(r, 0)); // let the knot reads land
+            return { idx, stats };
+        };
+        const agree = async (idx) => {
+            for (const q of queries) {
+                if (JSON.stringify(await idx.search(q, 8)) !== JSON.stringify(eagerBig.search(q, 8))) return q;
+            }
+            return null;
+        };
+        const plain = await open(null);
+        let worst = 0;
+        for (const q of queries) {
+            const before = plain.stats.windowReads;
+            const terms = new Set(q.toLowerCase().match(/[a-z0-9']+/g)).size;
+            await plain.idx.search(q, 8);
+            worst = Math.max(worst, (plain.stats.windowReads - before) / terms);
+        }
+        check('the lazy opener reads 17 knots in the background', plain.stats.knotReads === 17, String(plain.stats.knotReads));
+        check('with knots, each term costs at most one window read', worst <= 1, String(worst));
+        check('with knots, lazy search matches eager', (await agree((await open(null)).idx)) === null);
+        // Knots read 1,000 entries early: still sorted, so they are used, but
+        // they point at the wrong intervals; lookups fall back to the whole table.
+        const shifted = await open((off, len) => {
+            if (len === 8 && off >= bigTermTable && off < bigPostings) off = Math.max(bigTermTable, off - 24 * 1000);
+            return big.bytes.subarray(off, off + len);
+        });
+        check('wrong knots leave lazy search matching eager', (await agree(shifted.idx)) === null);
+        const failing = await open((off, len) => {
+            if (len === 8 && off >= bigTermTable && off < bigPostings) throw new Error('knot read failed');
+            return big.bytes.subarray(off, off + len);
+        });
+        check('unreadable knots leave lazy search matching eager', (await agree(failing.idx)) === null);
+    }
 }
 
 {
