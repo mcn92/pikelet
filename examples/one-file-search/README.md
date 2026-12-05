@@ -140,4 +140,4 @@ question. See [docs/veyra-ablation.md](../../docs/veyra-ablation.md) and
 
 The original docs-corpus spike (a student-encoder pack, its six-asset
 reader, and the first browser page) was retired in 0.17 and is in
-`archive/v0/examples/one-file-search/`.
+[`archive/v0/examples/one-file-search/` at the v0.17.0 tag](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0/examples/one-file-search).

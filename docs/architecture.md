@@ -3,7 +3,8 @@
 **Scope:** The Pikelet vector-search engine as built today — the C++ HNSW
 backends, the WASM C ABI, the JavaScript wrapper, and serialization. The N-API
 benchmarking addon and the Cloudflare Worker reference deployments this
-document used to cover were archived in 0.16 (`archive/v0/`).
+document used to cover were archived in 0.16 ([`archive/v0/` at the v0.17.0
+tag](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0)).
 **Last updated:** 2026-11-30 (0.16: native addon, Worker deployments and the range profile archived; 2026-11-03 for constructor limits, the compaction seed, the
 snapshot level checks; 2026-09-22 for symbol names, export inventory and
 compaction ordering; the ground-up read dates from 2026-07-19)
@@ -652,7 +653,7 @@ without AVX-512 falls back to AVX2. CI's engine ISA sweep compiles the headers
 under each define combination, AVX-512 included, so no path stops compiling
 unnoticed. Recall and graph structure match the WASM build; only runtime
 overhead differs. (An N-API addon, `native/`, did this until 0.16; it is
-archived in `archive/v0/`.)
+archived in [`archive/v0/` at the v0.17.0 tag](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0/packages/pikelet-wasm/native).)
 
 ---
 

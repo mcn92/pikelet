@@ -43,9 +43,9 @@ dist/cuad_data/
 .cnn-train-cache/
 .codex
 __pycache__/
-# archive/ holds local-only material; archive/v0/ is the tracked pre-v1 archive.
-archive/*
-!archive/v0/
+# archive/ holds local-only material. The pre-v1 archive (archive/v0/) was
+# tracked until 0.19; it is kept at the v0.17.0 tag.
+archive/
 Trace-*.json
 
 # Auto-generated Doxygen HTML (27MB) — build with `doxygen` if needed
@@ -63,14 +63,6 @@ sift10m_streaming_gt/
 sift10m_streaming_results/
 pancake_gt_snapshot_*.tar.gz
 pancake_gt_snapshot_*.tar.gz.sha256
-
-# Worker build output
-archive/v0/docs-site/.docusaurus/
-archive/v0/docs-site/build/
-archive/v0/examples/legacy/reference-worker/dist/
-archive/v0/examples/legacy/reference-worker/.dev.vars
-archive/v0/examples/legacy/03-edge-docs-search/.dev.vars
-archive/v0/examples/legacy/03-edge-docs-search/pages-ui/dist/
 
 # Local benchmark/analysis artifacts
 pareto/
@@ -103,7 +95,6 @@ test/fixtures/hello-pack/webanns_compare/
 
 # Generated binaries — regenerate with emb.py or demo scripts
 /vectors.bin
-archive/v0/examples/legacy/02-catalog-hydration/runtime_mappings.json
 
 # Experimental engine build variants (OUT_BASENAME=<name> builds). The shipped
 # artifacts are dist/engine.{js,wasm} and dist/engine.scalar.{js,wasm}; anything
@@ -126,12 +117,6 @@ dist/rag.html
 
 # Embedding model excluded from public release
 src/embedding_model.hpp
-archive/v0/examples/legacy/cli/embed_documents.js
-archive/v0/examples/legacy/cli/search_index.js
-archive/v0/examples/legacy/technical-demo/demo_hybrid_search.js
-archive/v0/examples/legacy/technical-demo/demo_recipe_search.js
-archive/v0/examples/legacy/technical-demo/demo_recipe_search_enhanced.js
-archive/v0/examples/legacy/range-artifact-demo/static/dist/
 
 # Local toolchains and vendored checkouts (multi-GB, never ship)
 /external/

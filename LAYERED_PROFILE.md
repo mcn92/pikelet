@@ -1498,12 +1498,14 @@ scale", not as a bound.
 1. **How the inherited fit degrades.** Retired in 0.17 with the fitted
    verdict it measured. (Measured 2026-09-26 on NFCorpus: no degradation
    to 40% drift. The harness is
-   `archive/v0/benchmarks/beir/measure-inherited-fit.mjs`.)
+   [`measure-inherited-fit.mjs`](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0/benchmarks/beir/measure-inherited-fit.mjs),
+   in the pre-v1 archive at the v0.17.0 tag.)
 2. **Bloom pollution in practice.** Retired in 0.17 with the layer blooms
    it measured. (Measured 2026-09-26: pollution raised `known_frac` on
    queries about deleted content but changed no verdict in the harmful
    direction in 225 probes. The harness is
-   `archive/v0/benchmarks/beir/measure-bloom-pollution.mjs`.)
+   [`measure-bloom-pollution.mjs`](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0/benchmarks/beir/measure-bloom-pollution.mjs),
+   in the pre-v1 archive at the v0.17.0 tag.)
 3. **`idf` over tombstoned records** (5.4). **Measured: negligible; the
    proposed correction table is not needed.** Two lexical segments were
    built with the shipped builder over the same live document set, one

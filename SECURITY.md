@@ -250,7 +250,8 @@ private.
 
 - The content of packs you choose to mount, including instructions
   embedded in their text (see above).
-- Code under `benchmarks/`, `examples/` and `archive/`, and test servers,
+- Code under `benchmarks/` and `examples/`, the pre-v1 archive (kept at the
+  v0.17.0 tag), and test servers,
   none of which ships in either package. Reports there are still welcome
   as ordinary issues.
 - Running the crawler as a service for untrusted callers.

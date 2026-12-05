@@ -79,7 +79,7 @@ const groundTruthLib = require('./lib/ground_truth');
 // --- Optional libraries (each is independently optional; missing => skipped) ---
 let native;
 try { native = require('../../packages/pikelet-wasm/native'); }
-catch (e) { console.warn('WARN: pikelet native binding not found (the N-API addon is archived in archive/v0) — skipping pikelet-native configs.'); }
+catch (e) { console.warn('WARN: pikelet native binding not found (the N-API addon was archived in 0.16; see archive/v0 at the v0.17.0 tag) — skipping pikelet-native configs.'); }
 
 let usearch;
 try { usearch = require('usearch'); }

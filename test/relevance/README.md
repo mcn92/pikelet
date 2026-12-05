@@ -20,8 +20,8 @@ committed beside each query set.
 
 Labeled question sets, written for the abstention harness that scored the
 `matchQuality` verdict per question class. The verdict and the harness were
-removed in 0.17 (the harness is in `archive/v0/scripts/` and does not run
-from there); the sets remain for the retrieval-side tools below. Each row is
+removed in 0.17 (the harness is in [`archive/v0/scripts/` at the v0.17.0
+tag](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0/scripts) and does not run from there); the sets remain for the retrieval-side tools below. Each row is
 answerable unless its class is unsupported/offdomain/unanswerable/nearmiss
 or its answer is null; answerable rows carry near-verbatim evidence quotes
 the harness checks the returned text against.

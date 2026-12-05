@@ -4,7 +4,7 @@
 `retrieval-abstention.mjs` scored queries with it. `compile` stopped fitting
 in 0.15 and Pikelet 0.17 removed the verdict from the library, the CLI and
 the MCP server (the next section says why); both files are kept in
-`archive/v0/` for reference. Packs calibrated by 0.14.0 and earlier still
+[the pre-v1 archive](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0) at the v0.17.0 tag for reference. Packs calibrated by 0.14.0 and earlier still
 carry their fit, and readers ignore it. This page holds the reasoning and
 measurements behind that design, including the approaches that were tried
 and dropped. Release-visible changes are recorded in the

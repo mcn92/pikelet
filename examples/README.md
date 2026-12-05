@@ -44,7 +44,7 @@ npx pikelet compile --source ./docs --out docs.pikelet
 The examples that predate the single-file `.pikelet`, which drive
 `pikelet-wasm`'s raw HNSW engine or a live server that manages its own
 vectors, are kept for reference in
-[`archive/v0/examples/`](../archive/v0/examples/). They are no longer
+[`archive/v0/examples/` at the v0.17.0 tag](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0/examples). They are no longer
 built, tested or maintained. The smallest of them, the bundled browser
 page for `pikelet-wasm/hnsw/web`, is now the `npm run test:browser` fixture in
 [`test/fixtures/hello-pack/`](../test/fixtures/hello-pack/).

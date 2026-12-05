@@ -424,7 +424,8 @@ profile (9.3) supersedes this profile for every measured regime: depth-1
 execution beat graph traversal ~5x end-to-end over real networks at roughly
 a third of the artifact size (measured on SIFT1M over the production R2
 bucket, 2026-08). `pikelet-wasm` 0.16 no longer builds or reads it; the
-earlier reader and builder are kept in `archive/v0/`, and releases
+earlier reader and builder are kept in [the pre-v1 archive](https://github.com/mcn92/pikelet/tree/v0.17.0/archive/v0) at the
+v0.17.0 tag, and releases
 before 0.16 still open existing files. The section below is kept as the record of the
 format.
 
