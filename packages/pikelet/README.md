@@ -88,6 +88,10 @@ pool sized to your cores: about one chunk a second per core (828 chunks
 took 110 seconds on 8 cores). Each worker holds its own kernel and weight copy, so the pool
 trades a few hundred MB of build-time memory for the near-linear speedup;
 `PIKELET_EMBED_WORKERS` overrides the pool size (0 forces sequential).
+Embeddings are saved as they finish to `<out>.embeddings-checkpoint`
+beside the output, so a compile that stops or fails after embedding can be
+rerun with the same command: it reuses every embedding whose chunk text is
+unchanged, writes the same pack, and removes the file when it succeeds.
 
 Every pack also carries a BM25 keyword index (a few hundred KiB at docs
 scale), and queries run hybrid: keyword matches join the vector rerank as
@@ -449,11 +453,12 @@ The work lives beside it:
 
 | module | responsibility |
 | --- | --- |
-| `src/common.mjs` | package paths and version, build defaults, `CliError`, loaders that resolve `pikelet-wasm` (engine, `/complete`, `/complete/builder`) from npm or the monorepo |
+| `src/common.mjs` | package paths and version, build defaults, `CliError`, loaders that resolve `pikelet-wasm` (`/complete`, `/complete/builder`) from npm or the monorepo |
 | `src/ingest.mjs` | folder walk and URL crawl, HTML/Markdown/MDX extraction, chunking, dedupe, Docusaurus route mapping, the public chunk shape |
 | `src/git-source.mjs`, `src/conversation-source.mjs` | `--git` history and `--conversations` export ingestion |
-| `src/build.mjs` | `buildAssets`: ingest → chunk → embed → index → `.pikelet` |
-| `src/embed.mjs` | build-time embeddings: the inline-transformer kernel on a worker pool, the deterministic stub, self-recall |
+| `src/build.mjs` | `buildAssets`: ingest → chunk → embed → quantize → `.pikelet` |
+| `src/embed.mjs` | build-time embeddings: the inline-transformer kernel on a worker pool, the deterministic stub, self-recall on the built index |
+| `src/embed-checkpoint.mjs` | embeddings saved as they finish, so a stopped compile resumes |
 | `src/embed-worker.mjs` | the worker thread `embed.mjs` fans passage embedding out to |
 | `src/complete-build.mjs` | pack assembly, the inline-encoder declaration, the pinned MiniLM download and `PINNED_ENCODERS` (BGE-small) |
 | `src/goldens.mjs` | golden queries: generated and author-written questions, each kept only when the assembled pack retrieves its source |

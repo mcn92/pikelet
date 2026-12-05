@@ -263,8 +263,7 @@ export async function appendLayer(flags, options = {}) {
     }
 
     // --- 7. Build this layer's segments (6.1 step 4) ------------------------
-    const { loadPikelet, loadArtifactContract } = await import('./common.mjs');
-    const Pikelet = await loadPikelet();
+    const { loadArtifactContract } = await import('./common.mjs');
     const artifactContract = await loadArtifactContract();
     const builder = await import('pikelet-wasm/complete/builder');
 
@@ -276,25 +275,16 @@ export async function appendLayer(flags, options = {}) {
       // The layer's own index over its own rows, with the base's geometry by
       // default (4.6 allows a layer its own; the default keeps a future
       // resident index over the union simple).
-      const index = await Pikelet.create({
-        dim: head.dim, metric: head.metric, quantized: true,
-        maxElements: Math.max(chunks.length, Math.ceil(chunks.length * 1.25)),
-      });
-      try {
-        // addBatch takes a plain array of vectors; ids are assigned by
-        // position, which is what the layer's local numbering already is.
-        index.addBatch(vectors);
-        const snapshot = index.export();
-        indexBytes = artifactContract.buildSketchArtifactBytes(snapshot, {
-          // recommendedRerank applies to THIS layer's index only (4.1); a
-          // small layer is cheapest to rerank exhaustively. Capped at the
-          // reader's default ceiling, which a larger declaration would not
-          // get anyway.
-          recommendedRerank: Math.min(chunks.length, artifactContract.MAX_RECOMMENDED_RERANK ?? chunks.length),
-        }).bytes;
-      } finally {
-        index.dispose();
-      }
+      // Ids are positional, which is what the layer's local numbering
+      // already is; rows are quantized as the engine would, with no graph.
+      const rows = artifactContract.quantizeRows(vectors, { dim: head.dim, metric: head.metric });
+      indexBytes = artifactContract.exportSketchArtifact(rows, null, {
+        // recommendedRerank applies to THIS layer's index only (4.1); a
+        // small layer is cheapest to rerank exhaustively. Capped at the
+        // reader's default ceiling, which a larger declaration would not
+        // get anyway.
+        recommendedRerank: Math.min(chunks.length, artifactContract.MAX_RECOMMENDED_RERANK ?? chunks.length),
+      }).bytes;
       const { publicChunk } = await import('./ingest.mjs');
       const built = builder.buildCorpusSegment(
         chunks.map((c) => Buffer.from(JSON.stringify(publicChunk(c)), 'utf8')),

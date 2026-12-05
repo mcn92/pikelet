@@ -7,14 +7,17 @@ import os from 'node:os';
 import { loadCompleteModules, CliError } from './common.mjs';
 import { tokenize } from './ingest.mjs';
 import { inlineEncoderDeclaration, resolveInlineEncoderInputs } from './complete-build.mjs';
+import { openEmbeddingCheckpoint } from './embed-checkpoint.mjs';
 
-async function embedChunks(chunks, config, log, projectDir) {
+// options.checkpointPath: where embeddings are saved as they finish, and
+// read back from on a rerun (embed-checkpoint.mjs).
+async function embedChunks(chunks, config, log, projectDir, options = {}) {
   const embeddingConfig = config.embedding;
   if (process.env.PIKELET_SEARCH_STUB_EMBEDDINGS === '1') {
     log('Embedding with deterministic local stub (PIKELET_SEARCH_STUB_EMBEDDINGS=1)');
     return chunks.map((chunk) => hashEmbedding(chunk.text, embeddingConfig.dims));
   }
-  return embedChunksWithInlineTransformer(chunks, config, log, projectDir);
+  return embedChunksWithInlineTransformer(chunks, config, log, projectDir, options);
 }
 
 // Passage embedding is CPU-bound single-threaded WASM (~1.4 s per 256-token
@@ -63,17 +66,17 @@ function embedProgress(total, log, {
   };
 }
 
-async function embedWithInlineWorkerPool(chunks, declaration, { vocabPath, weightsPath }, workerCount, log) {
+// Embeds texts (passage prefix already applied), handing each vector to
+// onVector(index, vector) as it finishes.
+async function embedWithInlineWorkerPool(texts, declaration, { vocabPath, weightsPath }, workerCount, log, onVector) {
   const { Worker } = await import('node:worker_threads');
   const workerUrl = new URL('./embed-worker.mjs', import.meta.url);
-  const prefix = declaration.prefixPolicy?.passage || '';
-  const vectors = new Array(chunks.length);
   let windowed = 0;
   let completed = 0;
   let next = 0;
   let maxSeq = null;
-  log(`Embedding ${chunks.length} chunks with ${workerCount} inline-transformer workers`);
-  const progress = embedProgress(chunks.length, log);
+  log(`Embedding ${texts.length} chunks with ${workerCount} inline-transformer workers`);
+  const progress = embedProgress(texts.length, log);
   const workers = [];
   try {
     await Promise.all(Array.from({ length: workerCount }, () => new Promise((resolve, reject) => {
@@ -82,16 +85,16 @@ async function embedWithInlineWorkerPool(chunks, declaration, { vocabPath, weigh
       const fail = (error) => reject(error instanceof Error ? error : new Error(String(error)));
       worker.on('error', fail);
       worker.on('exit', (code) => {
-        if (code !== 0 && completed < chunks.length) fail(new Error(`embed worker exited with code ${code}`));
+        if (code !== 0 && completed < texts.length) fail(new Error(`embed worker exited with code ${code}`));
       });
       const dispatch = () => {
-        if (next >= chunks.length) {
+        if (next >= texts.length) {
           worker.postMessage({ done: true });
           resolve();
           return;
         }
         const idx = next++;
-        worker.postMessage({ idx, text: `${prefix}${chunks[idx].text}` });
+        worker.postMessage({ idx, text: texts[idx] });
       };
       worker.on('message', (msg) => {
         if (msg.ready) {
@@ -103,7 +106,7 @@ async function embedWithInlineWorkerPool(chunks, declaration, { vocabPath, weigh
           fail(new Error(msg.error));
           return;
         }
-        vectors[msg.idx] = msg.vector;
+        onVector(msg.idx, msg.vector);
         if (msg.windows > 1) windowed++;
         completed++;
         progress(completed);
@@ -113,30 +116,89 @@ async function embedWithInlineWorkerPool(chunks, declaration, { vocabPath, weigh
   } finally {
     await Promise.all(workers.map((worker) => worker.terminate().catch(() => {})));
   }
-  if (vectors.some((v) => !v)) throw new Error('embed worker pool returned incomplete results');
+  if (completed !== texts.length) throw new Error('embed worker pool returned incomplete results');
   if (windowed > 0) {
     const outcome = declaration.pooling === 'cls'
       ? 'and only their first window was embedded (cls pooling has no multi-window average; tail content was not seen by the encoder)'
       : 'and were mean-pooled across windows';
-    log(`${windowed}/${chunks.length} chunks exceeded the ${maxSeq}-token encoder window ${outcome}`);
+    log(`${windowed}/${texts.length} chunks exceeded the ${maxSeq}-token encoder window ${outcome}`);
+  }
+}
+
+async function embedChunksWithInlineTransformer(chunks, config, log, projectDir, options = {}) {
+  const { encoder, vocabPath, weightsPath } = await resolveInlineEncoderInputs(config, projectDir);
+  return embedWithInlineKernel(chunks, inlineEncoderDeclaration(config, encoder), { vocabPath, weightsPath }, log, options);
+}
+
+// What a checkpoint's vectors depend on: the declaration (model, pooling,
+// window, prefixes), the weights and the vocabulary.
+async function encoderCheckpointKey(declaration, { vocabPath, weightsPath }) {
+  const fileDigest = async (file) => crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex');
+  const { testVectors: _vectors, ...shape } = declaration;
+  return crypto.createHash('sha256').update(JSON.stringify({
+    declaration: shape,
+    weights: await fileDigest(weightsPath),
+    vocab: await fileDigest(vocabPath),
+  })).digest('hex');
+}
+
+async function embedWithInlineKernel(chunks, declaration, { vocabPath, weightsPath }, log, { checkpointPath = null } = {}) {
+  const prefix = declaration.prefixPolicy?.passage || '';
+  const texts = chunks.map((chunk) => `${prefix}${chunk.text}`);
+  const vectors = new Array(texts.length);
+  const checkpoint = checkpointPath
+    ? openEmbeddingCheckpoint(checkpointPath, {
+      key: await encoderCheckpointKey(declaration, { vocabPath, weightsPath }),
+      dim: declaration.dim,
+      log,
+    })
+    : null;
+  try {
+    const todo = [];
+    for (let i = 0; i < texts.length; i++) {
+      const saved = checkpoint?.get(texts[i]);
+      if (saved) vectors[i] = saved;
+      else todo.push(i);
+    }
+    if (todo.length < texts.length) {
+      log(`Resuming: ${texts.length - todo.length} of ${texts.length} embeddings read from ${checkpoint.file}`);
+    }
+    if (todo.length) {
+      await embedTexts(todo.map((i) => texts[i]), declaration, { vocabPath, weightsPath }, log, (j, vector) => {
+        vectors[todo[j]] = vector;
+        checkpoint?.put(texts[todo[j]], vector);
+      });
+    }
+  } finally {
+    checkpoint?.close();
   }
   return vectors;
 }
 
-async function embedChunksWithInlineTransformer(chunks, config, log, projectDir) {
-  const { encoder, vocabPath, weightsPath } = await resolveInlineEncoderInputs(config, projectDir);
-  return embedWithInlineKernel(chunks, inlineEncoderDeclaration(config, encoder), { vocabPath, weightsPath }, log);
-}
-
-async function embedWithInlineKernel(chunks, declaration, { vocabPath, weightsPath }, log) {
-  const workerCount = inlineEmbedWorkerCount(chunks.length);
+async function embedTexts(texts, declaration, { vocabPath, weightsPath }, log, onVector) {
+  const workerCount = inlineEmbedWorkerCount(texts.length);
   if (workerCount > 1) {
+    // Vectors a failed pool already handed over stay delivered; the main
+    // thread embeds only what is left.
+    const delivered = new Set();
     try {
-      return await embedWithInlineWorkerPool(chunks, declaration, { vocabPath, weightsPath }, workerCount, log);
+      await embedWithInlineWorkerPool(texts, declaration, { vocabPath, weightsPath }, workerCount, log, (i, vector) => {
+        if (delivered.has(i)) return;
+        delivered.add(i);
+        onVector(i, vector);
+      });
+      return;
     } catch (error) {
       log(`Inline-transformer worker pool unavailable (${error.message}); embedding on the main thread`);
+      const rest = [];
+      for (let i = 0; i < texts.length; i++) if (!delivered.has(i)) rest.push(i);
+      return embedOnMainThread(rest.map((i) => texts[i]), declaration, { vocabPath, weightsPath }, log, (j, vector) => onVector(rest[j], vector));
     }
   }
+  return embedOnMainThread(texts, declaration, { vocabPath, weightsPath }, log, onVector);
+}
+
+async function embedOnMainThread(texts, declaration, { vocabPath, weightsPath }, log, onVector) {
   const { builder, reader } = await loadCompleteModules();
   // loadInlineEncoderKernel uses the web glue with an explicit wasmBinary,
   // not encoder.node.mjs, so this path does not depend on the node glue's
@@ -147,15 +209,13 @@ async function embedWithInlineKernel(chunks, declaration, { vocabPath, weightsPa
     blob: await fs.readFile(weightsPath),
     createEncoder: await builder.loadInlineEncoderKernel(),
   });
-  const vectors = [];
   let windowed = 0;
-  const progress = embedProgress(chunks.length, log);
+  const progress = embedProgress(texts.length, log);
   try {
-    for (let i = 0; i < chunks.length; i++) {
-      const text = `${declaration.prefixPolicy?.passage || ''}${chunks[i].text}`;
-      const embedded = await embedder.embed(text);
+    for (let i = 0; i < texts.length; i++) {
+      const embedded = await embedder.embed(texts[i]);
       if (embedded.windows > 1) windowed++;
-      vectors.push(embedded.vector);
+      onVector(i, embedded.vector);
       progress(i + 1);
     }
   } finally {
@@ -165,9 +225,8 @@ async function embedWithInlineKernel(chunks, declaration, { vocabPath, weightsPa
     const outcome = declaration.pooling === 'cls'
       ? 'and only their first window was embedded (cls pooling has no multi-window average; tail content was not seen by the encoder)'
       : 'and were mean-pooled across windows';
-    log(`${windowed}/${chunks.length} chunks exceeded the ${embedder.maxSeq}-token encoder window ${outcome}`);
+    log(`${windowed}/${texts.length} chunks exceeded the ${embedder.maxSeq}-token encoder window ${outcome}`);
   }
-  return vectors;
 }
 
 function hashEmbedding(text, dims) {
@@ -184,8 +243,26 @@ function hashEmbedding(text, dims) {
   for (let i = 0; i < dims; i++) v[i] /= norm;
   return v;
 }
-function validateSelfRecall(index, chunks, vectors, log) {
-  const sampleCount = Math.min(100, chunks.length);
+// Each sampled row's own vector, searched in the built sketch index at its
+// recommended rerank depth: the structure and settings a pack query uses.
+async function validateSelfRecall({ artifactContract, sketchBytes, rowTexts, vectors, log }) {
+  const bytes = sketchBytes instanceof Uint8Array ? sketchBytes : new Uint8Array(sketchBytes);
+  const sketch = await artifactContract.PikeletSketchArtifact.open({
+    size: bytes.length,
+    preferredParallelism: Infinity,
+    preferredGapBytes: 0,
+    async read(offset, length) { return bytes.subarray(offset, offset + length); },
+    async close() {},
+  });
+  try {
+    await checkSelfRecall((vector, k) => sketch.search(vector, k).then((out) => out.results), rowTexts, vectors, log);
+  } finally {
+    await sketch.close();
+  }
+}
+
+async function checkSelfRecall(search, rowTexts, vectors, log) {
+  const sampleCount = Math.min(100, rowTexts.length);
   // The check guards against a broken index (quantization or graph damage
   // returning garbage), so a near-duplicate chunk outranking the original is
   // not a failure — versioned doc trees and shared boilerplate put several
@@ -195,11 +272,11 @@ function validateSelfRecall(index, chunks, vectors, log) {
   let exact = 0;
   const degraded = [];
   for (let i = 0; i < sampleCount; i++) {
-    const idx = Math.floor(i * chunks.length / sampleCount);
-    const hits = index.search(vectors[idx], 5, { efSearch: Math.max(120, index.config.efSearch) });
-    if (hits[0] && chunks[hits[0].id]?.text === chunks[idx].text) {
+    const idx = Math.floor(i * rowTexts.length / sampleCount);
+    const hits = await search(vectors[idx], 5);
+    if (hits[0] && rowTexts[hits[0].id] === rowTexts[idx]) {
       exact++;
-    } else if (hits.some((hit) => chunks[hit.id]?.text === chunks[idx].text)) {
+    } else if (hits.some((hit) => rowTexts[hit.id] === rowTexts[idx])) {
       degraded.push(idx);
     } else {
       throw new CliError(`Self-recall validation failed at chunk ${idx} (not in top 5). Next: reduce quantization risk or inspect duplicated content.`, 2);

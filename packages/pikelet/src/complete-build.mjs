@@ -8,8 +8,9 @@ import { sha256, loadCompleteModules, CliError, packBuildTimestamp, loadArtifact
 import { publicChunk, ingestDeclaration, SENTENCE_WINDOWS_KIND } from './ingest.mjs';
 import { pickGoldenQueries, GOLDEN_K } from './goldens.mjs';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
+import { validateSelfRecall } from './embed.mjs';
 
-async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, snapshot, vectors, rowOffsets = null, windowSize = 0, log = () => {}, logDetail = log }) {
+async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, rowTexts, indexRows, vectors, rowOffsets = null, windowSize = 0, log = () => {}, logDetail = log }) {
   const artifactContract = await loadArtifactContract();
   const {
     assemblePikeletFile, buildCorpusSegment, buildInlineTransformerEncoderSegment, PROFILE_V2,
@@ -55,14 +56,13 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
     vocabBytes: Buffer.from(vocabText, 'utf8'),
     weightBytes,
   });
-  const provisionalSketch = artifactContract.buildSketchArtifactBytes(snapshot, {
+  const provisionalSketch = artifactContract.exportSketchArtifact(indexRows, null, {
     sketchDims: runtime.sketchDims,
     sketchBits: runtime.sketchBits,
   });
   const rerankSweep = await measureRecommendedRerank({
     sketchBytes: provisionalSketch.bytes,
     queryVectors: vectors,
-    snapshotBytes: snapshot,
   });
   logDetail(`Measured rerank operating point: C=${rerankSweep.recommendedRerank} `
     + `(recall@${rerankSweep.k} ${rerankSweep.recall} over ${rerankSweep.queries} ${rerankSweep.querySource} queries)`);
@@ -71,11 +71,13 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, sn
       + `rerank ceiling C=${rerankSweep.rerankCeiling}; queries are served at recall ${rerankSweep.recall} `
       + 'unless a caller passes a deeper rerank');
   }
-  const sketch = artifactContract.buildSketchArtifactBytes(snapshot, {
+  const sketch = artifactContract.exportSketchArtifact(indexRows, null, {
     sketchDims: runtime.sketchDims,
     sketchBits: runtime.sketchBits,
     recommendedRerank: rerankSweep.recommendedRerank,
   });
+  // Self-recall runs on the index the file ships, at its own rerank depth.
+  await validateSelfRecall({ artifactContract, sketchBytes: sketch.bytes, rowTexts, vectors, log });
   const records = chunks.map((chunk) => Buffer.from(JSON.stringify(publicChunk(chunk)), 'utf8'));
   // Absent unless SOURCE_DATE_EPOCH pins it, so the same inputs give the
   // same identity by default; pinned, the bytes are as they always were.

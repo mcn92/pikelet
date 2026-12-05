@@ -59,6 +59,39 @@ const again = await embedChunks(items.slice(0, 3).map(({ text }) => ({ text })),
 check('re-embedding is bit-identical', again.every((v, i) => Buffer.from(v.buffer).equals(Buffer.from(vectors[i].buffer))));
 console.log(`  worst cosine ${worst.toFixed(5)}`);
 
+console.log('embedding checkpoint');
+{
+    // compile saves embeddings as they finish and reuses them on a rerun
+    // (embed-checkpoint.mjs), keyed by text digest under an encoder key.
+    const cdir = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-checkpoint-'));
+    const ck = path.join(cdir, 'pack.pikelet.embeddings-checkpoint');
+    const all = items.map(({ text }) => ({ text }));
+    const record = 32 + bge.dims * 4;
+    const headerBytes = () => fs.readFileSync(ck).indexOf(0x0a) + 1;
+    try {
+        await embedChunksWithInlineTransformer(all.slice(0, 3), configFor(weightsPath), () => {}, process.cwd(), { checkpointPath: ck });
+        check('the checkpoint holds one record per embedded chunk', fs.statSync(ck).size === headerBytes() + 3 * record);
+        // A crash mid-write leaves a torn last record.
+        fs.appendFileSync(ck, Buffer.alloc(100, 7));
+        const msgs = [];
+        const resumed = await embedChunksWithInlineTransformer(all, configFor(weightsPath), (m) => msgs.push(m), process.cwd(), { checkpointPath: ck });
+        check('a rerun reads the saved embeddings and embeds only the rest',
+            msgs.some((m) => m === `Resuming: 3 of ${all.length} embeddings read from ${ck}`), msgs.join(' | '));
+        check('resumed and fresh vectors are bit-identical to a run without a checkpoint',
+            resumed.every((v, i) => Buffer.from(v.buffer, v.byteOffset, v.byteLength).equals(Buffer.from(vectors[i].buffer))));
+        check('the torn record is dropped and the new ones appended', fs.statSync(ck).size === headerBytes() + all.length * record);
+        const other = configFor(weightsPath);
+        other.embedding.prefixPolicy = { passage: 'passage: ', query: '' };
+        const otherMsgs = [];
+        await embedChunksWithInlineTransformer(all.slice(0, 1), other, (m) => otherMsgs.push(m), process.cwd(), { checkpointPath: ck });
+        check('a checkpoint written under another encoder setting is ignored and replaced',
+            otherMsgs.some((m) => /different encoder/.test(m)) && !otherMsgs.some((m) => /Resuming/.test(m))
+            && fs.statSync(ck).size === headerBytes() + record, otherMsgs.join(' | '));
+    } finally {
+        fs.rmSync(cdir, { recursive: true, force: true });
+    }
+}
+
 console.log('pinned download and cache');
 const cacheDir = process.env.PIKELET_MODEL_CACHE
     || path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'pikelet', 'models');
@@ -136,6 +169,29 @@ console.log('compile with the built-in BGE encoder');
         await compileArtifact({ source: docs, out: path.join(dir, 'bge.pikelet'), 'encoder-model': bge.model });
         await compileArtifact({ source: docs, out: path.join(dir, 'bge-np.pikelet'), 'encoder-model': bge.model, 'encoder-query-prefix': '' });
     } finally { console.log = quiet; }
+    check('a finished compile leaves no embedding checkpoint behind',
+        !fs.existsSync(path.join(dir, 'bge.pikelet.embeddings-checkpoint')) && !fs.existsSync(path.join(dir, 'bge-np.pikelet.embeddings-checkpoint')));
+    // A failure after embedding (here the output path is a directory, so the
+    // final copy fails) keeps the checkpoint and says how to resume; the
+    // rerun reuses every embedding and writes the same pack.
+    const blocked = path.join(dir, 'blocked.pikelet');
+    fs.mkdirSync(blocked);
+    let failure = '';
+    try {
+        console.log = () => {};
+        await compileArtifact({ source: docs, out: blocked, 'encoder-model': bge.model, force: true });
+    } catch (err) { failure = String(err?.message); } finally { console.log = quiet; }
+    check('a compile that fails after embedding keeps its checkpoint and says how to resume',
+        fs.existsSync(`${blocked}.embeddings-checkpoint`) && /saved in .*blocked\.pikelet\.embeddings-checkpoint; run the same command again/.test(failure), failure);
+    fs.rmdirSync(blocked);
+    const resumeLog = [];
+    try {
+        console.log = (m) => resumeLog.push(String(m));
+        await compileArtifact({ source: docs, out: blocked, 'encoder-model': bge.model });
+    } finally { console.log = quiet; }
+    check('the rerun reuses every saved embedding', resumeLog.some((m) => /^Resuming: (\d+) of \1 embeddings/.test(m)), resumeLog.filter((m) => /Resum|Embedd/.test(m)).join(' | '));
+    check('and writes the same pack as an uninterrupted compile, then removes the checkpoint',
+        fs.readFileSync(blocked).equals(fs.readFileSync(path.join(dir, 'bge.pikelet'))) && !fs.existsSync(`${blocked}.embeddings-checkpoint`));
     const pack = await openPikeletFile(path.join(dir, 'bge.pikelet'));
     // The encoder loads on the first query; until then info() summarizes it.
     const { results } = await pack.query('why does dough get bigger when baking', { k: 1 });

@@ -3,12 +3,12 @@
 
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { CliError, loadPikelet } from './common.mjs';
+import { CliError, loadCompleteModules } from './common.mjs';
 import { ingestFolder, ingestUrl, chunkDocs, describeDroppedDocs, MIN_CHUNK_TOKENS, dedupeChunks, applySourceRoutes, sentenceWindows } from './ingest.mjs';
 import { ingestGit } from './git-source.mjs';
 import { ingestConversations } from './conversation-source.mjs';
 import { buildCompleteArtifact } from './complete-build.mjs';
-import { embedChunks, validateSelfRecall } from './embed.mjs';
+import { embedChunks } from './embed.mjs';
 import { printLine } from './terminal-text.mjs';
 
 // Builds the .pikelet into <projectDir>/assets/<config.runtime.fileName> and
@@ -67,20 +67,12 @@ async function buildAssets(projectDir, config, options = {}) {
     }
     log(`Sentence windows: ${rows.length - chunks.length} windows of ${windowSize} sentences over ${chunks.length} chunks (${rows.length} index rows)`);
   }
-  const vectors = await embedChunks(rows, config, log, projectDir);
-  const Pikelet = await loadPikelet();
-  const maxElements = Math.max(rows.length, Math.ceil(rows.length * 1.25));
-  // sentenceWindows is a build policy, not an engine option.
-  const { sentenceWindows: _windowPolicy, ...engineIndex } = config.index;
-  const index = await Pikelet.create({ ...engineIndex, dim: config.embedding.dims, maxElements });
-  let snapshot;
-  try {
-    index.addBatch(vectors);
-    validateSelfRecall(index, rows, vectors, log);
-    snapshot = index.export();
-  } finally {
-    index.dispose();
-  }
+  const vectors = await embedChunks(rows, config, log, projectDir, { checkpointPath: options.checkpointPath });
+  // The pack stores quantized rows and their sketches, never a graph, so the
+  // rows are quantized directly (as the engine would, byte for byte) rather
+  // than by building an HNSW index only to read its rows back.
+  const { builder } = await loadCompleteModules();
+  const indexRows = builder.quantizeRows(vectors, { dim: config.embedding.dims, metric: config.index.metric });
 
   const assetsDir = options.assetsDir
     ? path.resolve(options.assetsDir)
@@ -91,7 +83,8 @@ async function buildAssets(projectDir, config, options = {}) {
     assetsDir,
     config,
     chunks,
-    snapshot,
+    rowTexts: rows.map((row) => row.text),
+    indexRows,
     vectors,
     ...(rowOffsets ? { rowOffsets, windowSize } : {}),
     log,

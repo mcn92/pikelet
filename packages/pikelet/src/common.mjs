@@ -250,7 +250,9 @@ const CLI_VERSION = OWN_PACKAGE.version;
 // Build defaults compile and append share: chunking and the HNSW index.
 const DEFAULT_CONFIG = Object.freeze({
   chunking: { targetTokens: 256, overlapPercent: 15 },
-  index: { metric: 'cosine', quantized: true, M: 16, efConstruction: 200, efSearch: 120 },
+  // The pack stores quantized rows and sketches; no graph is built, so the
+  // metric is the only index setting.
+  index: { metric: 'cosine' },
   validation: { minRecallAt10: 0.98 },
 });
 class CliError extends Error {
@@ -287,11 +289,8 @@ async function loadArtifactContract() {
   } catch (error) {
     throw new CliError(`could not resolve pikelet-wasm/complete/builder; install pikelet-wasm alongside pikelet. ${error.message.split('\n')[0]}`, 2);
   }
-  if (typeof mod.buildSketchArtifactBytes === 'function') return mod;
-  throw new CliError('pikelet-wasm/complete/builder does not expose buildSketchArtifactBytes; install a pikelet-wasm that matches this pikelet.', 2);
-}
-async function loadPikelet() {
-  return (await import('pikelet-wasm')).default;
+  if (typeof mod.quantizeRows === 'function' && typeof mod.PikeletSketchArtifact?.open === 'function') return mod;
+  throw new CliError('pikelet-wasm/complete/builder does not expose quantizeRows; install the pikelet-wasm that matches this pikelet.', 2);
 }
 
 export {
@@ -311,7 +310,6 @@ export {
   buildTimestamp,
   packBuildTimestamp,
   loadArtifactContract,
-  loadPikelet,
 };
 
 // Where downloaded encoder weights are cached: create's build-time encoder

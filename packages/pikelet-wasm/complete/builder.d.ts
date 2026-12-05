@@ -20,6 +20,18 @@ export declare function exportSketchArtifact(
 ): SketchArtifactBuildManifest | { bytes: Uint8Array; manifest: SketchArtifactBuildManifest };
 /** Ceiling on a sketch header's recommendedRerank (readers' default rerank depth). */
 export declare const MAX_RECOMMENDED_RERANK: number;
+/**
+ * Quantize float vectors to per-row u8 (scale, offset) rows exactly as the
+ * engine's insert path does (cosine rows normalized first), for
+ * exportSketchArtifact. Throws on a vector of the wrong length, a
+ * non-finite component, or (cosine) a zero norm.
+ */
+export declare function quantizeRows(
+  vectors: ArrayLike<ArrayLike<number>>,
+  options: { dim: number; metric: 'cosine' | 'l2' }
+): { dim: number; count: number; metric: 0 | 1; qdata: Uint8Array; scales: Float32Array; offsets: Float32Array };
+/** The sketch reader, for searching an index built in memory. */
+export { PikeletSketchArtifact } from '../src/artifact/pikelet-artifact.js';
 
 export declare const MAGIC: number;
 export declare const HEADER_BYTES: number;

@@ -2033,6 +2033,55 @@ console.log('inline encoder: the declared weight format is one the kernel runs')
 }
 
 // ---------------------------------------------------------------------------
+// quantizeRows: compile's rows without an HNSW build, byte for byte
+// ---------------------------------------------------------------------------
+console.log('quantizeRows: the rows an engine snapshot would hold, with no graph');
+{
+    // compile and append quantize directly instead of inserting into the
+    // engine and exporting a snapshot only to read its rows back. Packs keep
+    // their bytes only if the two agree exactly, including the arithmetic
+    // -ffast-math chose for the engine.
+    const { quantizeRows } = await import('../packages/pikelet-wasm/complete/builder.mjs');
+    const { default: Engine } = await import('../packages/pikelet-wasm/src/pikelet.node.mjs');
+    const { parseUint8Snapshot } = await import('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');
+    let seed = 2026;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+    const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+    const kinds = {
+        gauss, uniform: () => rnd() * 2 - 1, tiny: () => gauss() * 1e-6, huge: () => gauss() * 1e4,
+        spiky: () => (rnd() < 0.05 ? gauss() * 50 : gauss() * 0.01), constant: () => 0.25,
+    };
+    const same = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength));
+    for (const dim of [384, 7]) {
+        for (const metric of ['cosine', 'l2']) {
+            const diffs = [];
+            for (const [name, gen] of Object.entries(kinds)) {
+                const vectors = Array.from({ length: 1500 }, () => Float32Array.from({ length: dim }, gen));
+                const index = await Engine.create({ metric, quantized: true, dim, maxElements: vectors.length, M: 8, efConstruction: 16 });
+                let engine;
+                try {
+                    index.addBatch(vectors);
+                    engine = parseUint8Snapshot(index.export());
+                } finally {
+                    index.dispose();
+                }
+                const rows = quantizeRows(vectors, { dim, metric });
+                if (!(rows.metric === engine.metric && same(rows.qdata, engine.qdata) && same(rows.scales, engine.scales) && same(rows.offsets, engine.offsets))) diffs.push(name);
+            }
+            check(`dim ${dim} ${metric}: bytes, scales and offsets equal the engine's across six value distributions`, diffs.length === 0, diffs.join(', '));
+        }
+    }
+    for (const [label, vectors, options, pattern] of [
+        ['a vector of the wrong length', [new Float32Array(3)], { dim: 4, metric: 'l2' }, /has 3 dims, expected 4/],
+        ['a NaN component (l2)', [Float32Array.of(1, NaN)], { dim: 2, metric: 'l2' }, /non-finite/],
+        ['a zero vector (cosine)', [new Float32Array(2)], { dim: 2, metric: 'cosine' }, /no finite nonzero norm/],
+        ['an unknown metric', [new Float32Array(2)], { dim: 2, metric: 'dot' }, /cosine or l2/],
+    ]) {
+        await rejects(`quantizeRows refuses ${label}`, async () => quantizeRows(vectors, options), pattern);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Verification vectors are pack-supplied text: their cost is bounded
 // ---------------------------------------------------------------------------
 console.log('inline encoder: verification vectors are bounded before any forward pass');

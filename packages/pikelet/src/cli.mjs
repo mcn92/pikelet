@@ -655,11 +655,25 @@ export async function compileArtifact(flags, { summary = true } = {}) {
     validation: { ...DEFAULT_CONFIG.validation },
   };
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pikelet-compile-'));
+  // Embeddings are saved beside the output as they finish, so a build that
+  // fails after embedding (or is stopped) resumes from them; removed once
+  // the pack is written.
+  const { checkpointPathFor } = await import('./embed-checkpoint.mjs');
+  const checkpointPath = checkpointPathFor(outPath);
+  await fs.mkdir(path.dirname(outPath), { recursive: true });
   try {
-    const manifest = await buildAssets(tmpDir, config, { verbose: !!flags.verbose });
-    await fs.mkdir(path.dirname(outPath), { recursive: true });
-    // copyFile, not rename: os.tmpdir() and the output may be different mounts.
-    await fs.copyFile(path.join(tmpDir, 'assets', config.runtime.fileName), outPath);
+    let manifest;
+    try {
+      manifest = await buildAssets(tmpDir, config, { verbose: !!flags.verbose, checkpointPath });
+      // copyFile, not rename: os.tmpdir() and the output may be different mounts.
+      await fs.copyFile(path.join(tmpDir, 'assets', config.runtime.fileName), outPath);
+    } catch (error) {
+      if (fssync.existsSync(checkpointPath) && error && typeof error.message === 'string') {
+        error.message += `\nEmbeddings computed so far are saved in ${displayPath(checkpointPath)}; run the same command again to reuse them.`;
+      }
+      throw error;
+    }
+    await fs.rm(checkpointPath, { force: true });
     if (!summary) return;
     // The pack is named as the user would type it from here.
     const shown = displayPath(outPath);

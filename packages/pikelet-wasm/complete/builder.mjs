@@ -10,7 +10,63 @@ export { MAGIC, HEADER_BYTES, TABLE_ENTRY_BYTES, KINDS, KIND_NAMES };
 // engine snapshot or from quantized rows. The artifact module has no export
 // subpath of its own; builders reach it here.
 import artifactContract from '../src/artifact/pikelet-artifact.js';
-export const { buildSketchArtifactBytes, exportSketchArtifact, MAX_RECOMMENDED_RERANK } = artifactContract;
+export const { buildSketchArtifactBytes, exportSketchArtifact, MAX_RECOMMENDED_RERANK, PikeletSketchArtifact } = artifactContract;
+
+// Per-row u8 quantization, bit-identical to the engine's insert path
+// (engine/uint8_float_hnsw.hpp), so a pack built from these rows has the
+// bytes an engine snapshot would have given it without building a graph
+// the file never stores. The arithmetic follows the compiled engine, not
+// its source: under -ffast-math, range / 255 became range * (1/255) and
+// (x - vmin) * (255 / range) became ((x - vmin) * 255) * (1 / range), all
+// in float32. Cosine rows are normalized in double first, as the engine
+// does. Measured equal to the engine (SIMD and scalar builds) on 400,000
+// rows across five value distributions and both metrics.
+const f32 = Math.fround;
+const INV_255 = f32(1 / 255);
+export function quantizeRows(vectors, { dim, metric }) {
+  if (!Number.isInteger(dim) || dim < 1) throw new Error('quantizeRows: dim must be a positive integer');
+  if (metric !== 'cosine' && metric !== 'l2') throw new Error(`quantizeRows: metric must be cosine or l2, got ${metric}`);
+  const count = vectors.length;
+  const qdata = new Uint8Array(count * dim);
+  const scales = new Float32Array(count);
+  const offsets = new Float32Array(count);
+  const src = new Float32Array(dim);
+  for (let r = 0; r < count; r++) {
+    const v = vectors[r];
+    if (!v || v.length !== dim) throw new Error(`quantizeRows: vector ${r} has ${v?.length} dims, expected ${dim}`);
+    if (metric === 'cosine') {
+      let sq = 0;
+      for (let d = 0; d < dim; d++) sq += v[d] * v[d];
+      const inv = 1 / Math.sqrt(sq);
+      if (!(sq > 0) || !Number.isFinite(sq) || !Number.isFinite(inv)) throw new Error(`quantizeRows: vector ${r} has no finite nonzero norm`);
+      for (let d = 0; d < dim; d++) src[d] = v[d] * inv;
+    } else {
+      for (let d = 0; d < dim; d++) {
+        if (!Number.isFinite(v[d])) throw new Error(`quantizeRows: vector ${r} has a non-finite component`);
+        src[d] = v[d];
+      }
+    }
+    let lo = src[0];
+    let hi = src[0];
+    for (let d = 1; d < dim; d++) {
+      if (src[d] < lo) lo = src[d];
+      if (src[d] > hi) hi = src[d];
+    }
+    let range = f32(hi - lo);
+    if (range < 1e-30) range = 1;
+    const invRange = f32(1 / range);
+    const row = r * dim;
+    for (let d = 0; d < dim; d++) {
+      let q = f32(f32(f32(f32(src[d] - lo) * 255) * invRange) + 0.5);
+      if (q < 0) q = 0;
+      if (q > 255) q = 255;
+      qdata[row + d] = q; // Uint8Array truncates, as i32.trunc_sat_f32_u does
+    }
+    scales[r] = f32(range * INV_255);
+    offsets[r] = lo;
+  }
+  return { dim, count, metric: metric === 'cosine' ? 1 : 0, qdata, scales, offsets };
+}
 
 // The inline-transformer kernel via the web glue with an explicitly read
 // wasm binary — the form that works under both native ESM and jiti's CJS

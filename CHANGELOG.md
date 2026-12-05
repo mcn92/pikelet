@@ -12,6 +12,28 @@ first.
 
 ### Changed
 
+- **`compile` and `append` no longer build an HNSW graph.** A pack stores
+  quantized rows and their sketches, never a graph, yet both commands
+  inserted every vector into the engine and exported a snapshot only to
+  read the rows back. The engine's index and its insert buffer share a
+  2 GiB WebAssembly heap, so at 384 dimensions a compile failed between
+  800,000 and 900,000 rows, after all the embedding was done. The rows are
+  now quantized directly by `quantizeRows` (new in
+  `pikelet-wasm/complete/builder`), which reproduces the engine's
+  arithmetic exactly: packs are byte-identical to 0.18's (checked on the
+  repository's docs, with and without `--sentence-windows 2`). Self-recall
+  now runs on the index the pack ships, at its own rerank depth, rather
+  than on the discarded graph. With 1,000,000 rows of 384 dimensions, the
+  index stage (quantize, sketch, self-recall) finished in 114 s where the
+  engine route failed at once with `WASM malloc failed for bulk insert`.
+  The rerank sweep is unchanged and is now the slow step at that size
+  (it scans every row for each of 256 queries per rung: about 13 minutes
+  at 200,000 rows).
+- **A stopped compile resumes.** Embeddings are saved as they finish to
+  `<out>.embeddings-checkpoint`; rerunning the same command reuses every
+  embedding whose chunk text is unchanged, writes the same pack, and
+  removes the file. A failed compile's error names the file.
+  `pikelet-wasm/complete/builder` also exports `PikeletSketchArtifact`.
 - **A pack's verification vectors are bounded.** The reader embeds an
   encoder's verification vectors before a pack's first query, and nothing
   bounded them: a pack with 64 KiB of vector text took 20.9 s to answer
