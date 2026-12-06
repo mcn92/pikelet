@@ -58,11 +58,12 @@ jobs:
   # test process, config in .c8rc.json), then the scanner, which reads
   # sonar-project.properties and coverage/lcov.info. One runtime is enough
   # for coverage; Node 24 is the middle of the supported range. Fork pull
-  # requests get no secrets, so the job is
-  # skipped for them rather than failing on a missing token.
+  # requests get no secrets, and neither do Dependabot's (GitHub gives its
+  # runs only Dependabot secrets), so the job is skipped for both rather
+  # than failing on a missing token. main is scanned once they merge.
   sonar:
     name: Coverage and SonarQube Cloud scan
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -145,18 +146,42 @@ jobs:
       # this single Node 22 job rather than the version matrix).
       - run: npm run test:worker-web
 
+  # The playwright version package-lock.json resolves, for the browser job's
+  # container tag below, so a Dependabot bump of playwright also moves the
+  # image instead of failing against the old browsers.
+  playwright-version:
+    name: Playwright version from the lockfile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: package-lock.json
+          sparse-checkout-cone-mode: false
+      - id: read
+        run: |
+          v=$(jq -r '.packages["node_modules/playwright"].version' package-lock.json)
+          if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::no playwright version in package-lock.json (got '$v')"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
   test-browser-entry:
     name: Bundled browser consumer (Vite + Playwright)
+    needs: playwright-version
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Playwright's image ships the three browsers and their system libraries.
     # Installing them on the runner (playwright install --with-deps) spent
     # 1 to 20 minutes in apt, depending on the Ubuntu mirror. The tag must
     # match the playwright version in package-lock.json, or the browsers it
-    # holds are not the ones that version drives. --user 1001 as Playwright's
-    # CI docs give it: Firefox misbehaves when run as root.
+    # holds are not the ones that version drives, so it is read from there
+    # (playwright-version above). --user 1001 as Playwright's CI docs give
+    # it: Firefox misbehaves when run as root.
     container:
-      image: mcr.microsoft.com/playwright:v1.60.0-noble
+      image: mcr.microsoft.com/playwright:v${{ needs.playwright-version.outputs.version }}-noble
       options: --user 1001
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

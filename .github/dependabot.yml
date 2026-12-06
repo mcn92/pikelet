@@ -1,6 +1,8 @@
 # Weekly update pull requests for the actions the workflows pin by commit,
 # and for the npm dev dependencies (neither package has third-party runtime
-# dependencies). Updates arrive as pull requests and run CI like any other.
+# dependencies), including the two folders with lockfiles of their own: the
+# Vite fixture test:browser builds, and the wiki pack pipeline. Updates
+# arrive as pull requests and run CI like any other.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,3 +20,16 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
+  # Minor and patch updates in one pull request per folder; a major version
+  # arrives on its own, since a major @huggingface/transformers can change the
+  # query vectors the wiki pipeline's evaluation scripts measure with.
+  - package-ecosystem: npm
+    directories:
+      - /test/fixtures/hello-pack
+      - /examples/static-wiki-pack
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
