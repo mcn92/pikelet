@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import createModule from './encoder.node.mjs';
+import createModule from '../../../packages/pikelet-wasm/complete/encoder-kernels/encoder.node.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 // The exporter's output directory: real/ by default, or the first argument.

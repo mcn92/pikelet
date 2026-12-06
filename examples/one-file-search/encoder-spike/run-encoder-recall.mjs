@@ -7,7 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import createModule from './encoder.node.mjs';
+import createModule from '../../../packages/pikelet-wasm/complete/encoder-kernels/encoder.node.mjs';
 import { createWordPiece } from './wordpiece.mjs';
 import { openPikeletFile } from '../pikelet-file-reader.mjs';
 

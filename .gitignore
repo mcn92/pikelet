@@ -158,3 +158,10 @@ benchmarks/beir/arctic-xs/
 
 # c8 coverage output (npm run test:coverage)
 coverage/
+
+# build-encoder.sh's outputs; the tracked copies are in
+# packages/pikelet-wasm/complete/encoder-kernels/, where it also writes them.
+examples/one-file-search/encoder-spike/encoder.mjs
+examples/one-file-search/encoder-spike/encoder.wasm
+examples/one-file-search/encoder-spike/encoder.node.mjs
+examples/one-file-search/encoder-spike/encoder.node.wasm
