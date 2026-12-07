@@ -15,6 +15,7 @@
 
 import { openPikeletFile } from '../../pikelet-file-reader.mjs';
 import { httpRangeSource } from '../../sources.mjs';
+import { groundQuery } from '../../../../packages/pikelet-wasm/complete/grounding.mjs';
 
 const DEFAULT_PACK_URL =
   'https://pub-6da2384a3bca4a44b2b2fa29a94cc811.r2.dev/wikipedia.pikelet';
@@ -72,6 +73,28 @@ function groundingHtml(out, results = out.results) {
     const best = results.find((r) => r.id === g.recordId);
     const which = best && best !== results[0] ? ` (best match: ${escapeHtml(best.title || `record ${best.id}`)})` : '';
     return `the best-matching passage lacks ${words}${which}`;
+}
+
+// For a panel that shows one passage (the top result). The query's grounding
+// describes the passage with the most question words, which can be a lower
+// result: with the Tovash location removed, the top result is "Tovash
+// Supervision" (it has tovash, not chamber or housed) and grounding's passage
+// is "Corvane Location" (it lacks only tovash). Then both are described, the
+// shown passage graded by the reader's own groundQuery, so the badge never
+// says a word is missing from the text on screen while it is there.
+function panelGroundingHtml(question, out) {
+    const g = out.grounding;
+    const top = out.results[0];
+    if (!g || !top || g.recordId === top.id) return groundingHtml(out);
+    const lacks = (words) => words.map((w) => `<span class="badge lacks">${escapeHtml(w)}</span>`).join(' ');
+    const own = groundQuery(question, [top.text || '']);
+    const shown = own && own.uncovered.length
+        ? `this passage lacks ${lacks(own.uncovered)}`
+        : 'this passage contains every word of the question';
+    const best = out.results.find((r) => r.id === g.recordId);
+    const bestName = escapeHtml(best?.title || `record ${g.recordId}`);
+    const bestSays = g.uncovered.length ? `lacks ${lacks(g.uncovered)}` : 'contains every word of the question';
+    return `${shown}; the passage with the most question words (${bestName}) ${bestSays}`;
 }
 
 function formatBytes(n) {
@@ -690,7 +713,7 @@ async function runAblationPanel(url, question, badgeEl, answerEl, recordEl) {
         // agent would receive it; grounding is what says it does not
         // answer. k: 5 so the best-matching passage can be named.
         const out = await packSearch.query(question, { k: 5 });
-        badgeEl.innerHTML = groundingHtml(out);
+        badgeEl.innerHTML = panelGroundingHtml(question, out);
         if (out.results.length === 0) {
             answerEl.textContent = 'No results.';
             recordEl.innerHTML = '';
@@ -723,7 +746,7 @@ async function runFullPanel(question) {
     ablationEls.fullRecord.innerHTML = '';
     try {
         const out = await fullPackAnswerCache.get(question);
-        ablationEls.fullBadge.innerHTML = groundingHtml(out);
+        ablationEls.fullBadge.innerHTML = panelGroundingHtml(question, out);
         const top = out.results[0];
         ablationEls.fullAnswer.textContent = top ? (top.preview || top.text || '') : 'No results.';
         ablationEls.fullRecord.innerHTML = top ? `record ${escapeHtml(String(top.id))} — ${escapeHtml(top.title || '')}` : '';
