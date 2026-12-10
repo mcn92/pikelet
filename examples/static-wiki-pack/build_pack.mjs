@@ -7,22 +7,20 @@
 //     -> data/corpus.bin           (corpus chunks, one JSON row per line, as bytes)
 //     -> data/corpus-offsets.u32   (chunk id -> [byteStart, byteEnd) into corpus.bin)
 //
-// The offsets file is what makes result hydration a range read: the demo
-// fetches corpus.bin slices for the top-k ids only, never the whole corpus.
+// examples/one-file-search/compile-wiki.mjs assembles these, with
+// eval_queries.py's eval set, into the Wikipedia .pikelet.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Pikelet from 'pikelet-wasm/hnsw';
-import { stampPackVersion } from './stamp_pack_version.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(here, process.argv[2] || 'data');
 const DIM = 384;
-// From this corpus's own recall sweep (eval_recall.mjs, 2026-08-03):
-// C=200 gives 95.65% recall@10 vs exact float truth (100% on hand-written
-// natural questions) at ~66 requests / ~390 KiB per browser query; C=300
-// adds 1.3 points for ~35% more requests. The abstention calibration is
-// fitted at this depth and must move with it.
+// From this corpus's recall sweep (2026-08-03): C=200 gives 95.65%
+// recall@10 vs exact float truth (100% on hand-written natural questions)
+// at ~66 requests / ~390 KiB per browser query; C=300 adds 1.3 points for
+// ~35% more requests.
 const RECOMMENDED_RERANK = 200;
 
 const manifest = JSON.parse(fs.readFileSync(path.join(dataDir, 'corpus-manifest.json'), 'utf8'));
@@ -99,5 +97,4 @@ const packManifest = {
     recommendedRerank: sketchManifest.recommendedRerank,
 };
 fs.writeFileSync(path.join(dataDir, 'pack-manifest.json'), JSON.stringify(packManifest, null, 2) + '\n');
-const { packVersion } = stampPackVersion(dataDir);
-console.log(`pack manifest written (packVersion ${packVersion})`);
+console.log('pack manifest written');

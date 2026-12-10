@@ -20,13 +20,11 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
-  # Minor and patch updates in one pull request per folder; a major version
-  # arrives on its own, since a major @huggingface/transformers can change the
-  # query vectors the wiki pipeline's evaluation scripts measure with.
+  # Minor and patch updates in one pull request; a major version arrives on
+  # its own.
   - package-ecosystem: npm
     directories:
       - /test/fixtures/hello-pack
-      - /examples/static-wiki-pack
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

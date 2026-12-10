@@ -18,11 +18,11 @@ queries from it in Node and in the browser over HTTP range requests, with
 no backend. This is what `mcp-knowledge-pack` mounts over MCP and what
 `pikelet compile` builds.
 
-### [`static-wiki-pack/`](static-wiki-pack/) — the same idea at wiki scale
+### [`static-wiki-pack/`](static-wiki-pack/) — data prep for the Wikipedia pack
 
-The offline pipeline that builds a 456k-passage Wikipedia pack: embed,
-compile, host on static/R2 storage, query entirely client-side. Also the
-data-prep step `one-file-search`'s wiki-scale scripts consume directly.
+The offline pipeline behind the 456k-passage Simple English Wikipedia shelf
+pack: chunk, embed on a GPU, cluster-order the rows, and build the inputs
+that `one-file-search/compile-wiki.mjs` assembles into the `.pikelet`.
 
 If you have 15 seconds instead, search a published pack where it sits:
 

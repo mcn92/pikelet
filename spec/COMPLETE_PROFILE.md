@@ -582,7 +582,7 @@ independently verifiable) was every released artifact through 0.4.0; since
    of the browser bundle. The CLI has no model-runtime dependency
    (`@xenova/transformers` was removed in 0.12.0), and a real browser
    build already ships and runs the full encoder path, WASM engine
-   included (`examples/static-wiki-pack/web/dist/`).
+   included (`examples/one-file-search/web/playground-dist/`).
 3. Signatures over the identity (contract section 10, question 7).
 4. A `filters` or metadata-index segment — out of contract today
    (section 8), revisit only with a concrete host need.

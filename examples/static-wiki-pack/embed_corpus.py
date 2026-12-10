@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build a static knowledge-pack corpus: read documents from local JSONL or
 stream Simple English Wikipedia, chunk them, embed with MiniLM-L6-v2 (mean
-pooling, L2-normalized — the exact recipe transformers.js reproduces
-client-side), and write:
+pooling, L2-normalized — the recipe the pack's own encoder uses at query
+time), and write:
 
   corpus.jsonl   one row per chunk: {id, title, url, text}
   vectors.f32    row-major float32 embeddings, dim 384, same order
