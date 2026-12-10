@@ -34,11 +34,11 @@
   },
   "devDependencies": {
     "c8": "^12.0.0",
-    "miniflare": "^4.20260409.0",
-    "playwright": "^1.60.0",
+    "miniflare": "^4.20260730.0",
+    "playwright": "^1.65.2",
     "typescript": "^7.0.2",
-    "vite": "^8.0.16",
-    "wrangler": "^4.81.1"
+    "vite": "^8.4.1",
+    "wrangler": "^4.171.1"
   },
   "overrides": {
     "esbuild": "^0.28.1"
