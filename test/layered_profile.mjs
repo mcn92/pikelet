@@ -3439,6 +3439,53 @@ console.log('mcp: verify_pack on a chain runs the base\'s tests and says so');
         && !/older build/.test(bare.note || ''), String(bare.note).slice(0, 160));
 }
 
+console.log('mcp: verify_pack does not embed an over-long golden query');
+{
+    const { callVerifyPack } = await import('../packages/pikelet/src/mcp.mjs');
+    let queried = 0;
+    const packs = new Map([['docs', {
+        identity: 'c'.repeat(64),
+        search: {
+            evaluation: async () => ({ goldenQueries: [{ text: 'x'.repeat(4001), expectId: 1 }, { text: 'short', expectId: 1 }] }),
+            query: async () => { queried++; return { results: [{ id: 1 }] }; },
+            info: () => ({ encoderVerified: true, corpusIntegrity: 'per-record-sha256', indexRowIntegrity: 'per-row-sha256' }),
+        },
+    }]]);
+    const out = await callVerifyPack(packs, {});
+    check('a golden over the query cap fails without being run; the rest run',
+        queried === 1 && out.verdict !== 'pass' && out.goldenQueries.total === 2 && out.goldenQueries.passed === 1
+        && /4001 characters/.test(out.goldenQueries.results[0].reason) && out.goldenQueries.results[0].text.length < 300,
+        JSON.stringify({ queried, verdict: out.verdict, results: out.goldenQueries.results.map((r) => ({ ...r, text: r.text.length })) }));
+}
+
+console.log('mcp: a remote shelf names remote packs only');
+{
+    const http = await import('node:http');
+    const { loadShelf } = await import('../packages/pikelet/src/mcp.mjs');
+    const shelves = {
+        '/dotdot.json': { packs: [{ url: 'x:a/../../../etc/hosts' }] },
+        '/file.json': { packs: [{ url: 'file:///etc/hosts' }] },
+        '/lineage.json': { packs: [{ url: 'h.pikelet', identity: 'a'.repeat(64), lineage: [{ path: 'file:///etc/hosts', identity: 'b'.repeat(64) }] }] },
+        '/good.json': { packs: [{ url: 'sub/p.pikelet' }] },
+    };
+    const server = http.createServer((req, res) => {
+        res.writeHead(shelves[req.url] ? 200 : 404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(shelves[req.url] ?? {}));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+        for (const name of ['dotdot', 'file', 'lineage']) {
+            const refused = await loadShelf(`${origin}/${name}.json`).then(() => '', (error) => error.message);
+            check(`a remote shelf entry that is not http(s) is refused (${name})`, /does not resolve to an http\(s\) URL/.test(refused), refused);
+        }
+        const good = await loadShelf(`${origin}/good.json`);
+        check('a relative entry on a remote shelf resolves against the shelf URL', JSON.stringify(good).includes(`${origin}/sub/p.pikelet`), JSON.stringify(good));
+    } finally {
+        server.close();
+    }
+}
+
 console.log('mcp: a mounted chain embeds queries with the query prefix');
 {
     // A real kind-3 base from the packaged inline MiniLM, compiled with an

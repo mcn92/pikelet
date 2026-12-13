@@ -387,6 +387,15 @@ export async function callVerifyPack(packs, args) {
   const skipped = [];
   for (const golden of goldens) {
     if (typeof golden?.text !== 'string') continue;
+    // A golden is pack-supplied text, embedded like a query, so it gets the
+    // search tool's length cap. One over it is a broken test: failed, not run.
+    if (golden.text.length > MAX_QUERY_CHARS) {
+      goldenResults.push({
+        text: `${golden.text.slice(0, 200)}…`, pass: false,
+        reason: `golden query is ${golden.text.length} characters; at most ${MAX_QUERY_CHARS} are run`,
+      });
+      continue;
+    }
     if (baseScoped && Number.isSafeInteger(golden.expectId)) {
       const expected = await mounted.search.record(golden.expectId).catch(() => null);
       if (expected?.tombstoned) {
@@ -955,7 +964,17 @@ export async function loadShelf(location) {
   const resolveTarget = (target, i, what) => {
     if (typeof target !== 'string' || !target) throw new Error(`shelf ${location} entry ${i} needs a ${what}`);
     if (/^https?:\/\//i.test(target)) return target;
-    if (isUrl) return new URL(target, location).href;
+    if (isUrl) {
+      // A remote shelf names remote packs only. Anything that does not
+      // resolve to http(s), such as x:a/../../etc/hosts or file:///etc/hosts,
+      // would otherwise reach the mount as a local path on this machine.
+      let href;
+      try { href = new URL(target, location).href; } catch { href = ''; }
+      if (!/^https?:\/\//i.test(href)) {
+        throw new Error(`shelf ${location} entry ${i}: ${what} ${JSON.stringify(target)} does not resolve to an http(s) URL; a remote shelf cannot name local files`);
+      }
+      return href;
+    }
     return path.resolve(path.dirname(path.resolve(location)), target);
   };
   const requireIdentity = (value, i, what) => {
@@ -1086,7 +1105,11 @@ export async function runMcpServer({ packPaths, journal = null, openPack, server
         // reports no sampleQueries (or whose info() throws) must not fail
         // the mount.
         try {
-          const probe = entry.search.info().sampleQueries?.[0] || 'what is this about';
+          // The sample query is pack-supplied text: past the search tool's
+          // length cap it is not embedded.
+          const sample = entry.search.info().sampleQueries?.[0];
+          const probe = typeof sample === 'string' && sample && sample.length <= MAX_QUERY_CHARS
+            ? sample : 'what is this about';
           entry.warmup = entry.search.query(probe, { k: 1 }).catch(() => {});
         } catch { /* see above */ }
       }
