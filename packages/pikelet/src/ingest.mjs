@@ -326,13 +326,40 @@ export function parseRobots(text, token = ROBOTS_TOKEN) {
   };
 }
 
+// A rule is matched by a two-pointer glob walk that only ever backtracks to
+// the most recent '*', so the cost is at most path length x pattern length.
+// A '.*'-per-wildcard RegExp backtracks exponentially: a rule with a dozen
+// '*'s took seconds on a 30-character path, and robots.txt is supplied by
+// the site being crawled. An unanchored rule matches a prefix, which is a
+// trailing '*'.
 function robotsPattern(value) {
   const anchored = value.endsWith('$');
-  const body = (anchored ? value.slice(0, -1) : value)
-    .split('*')
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*');
-  return new RegExp(`^${body}${anchored ? '$' : ''}`);
+  let glob = anchored ? value.slice(0, -1) : value;
+  if (!anchored) glob += '*';
+  glob = glob.replace(/\*+/g, '*');
+  return { test: (target) => robotsGlobMatch(glob, target) };
+}
+
+function robotsGlobMatch(glob, text) {
+  let g = 0;
+  let t = 0;
+  let star = -1;
+  let resume = 0;
+  while (t < text.length) {
+    if (g < glob.length && glob[g] !== '*' && glob[g] === text[t]) {
+      g++; t++;
+    } else if (g < glob.length && glob[g] === '*') {
+      star = g++;
+      resume = t;
+    } else if (star !== -1) {
+      g = star + 1;
+      t = ++resume;
+    } else {
+      return false;
+    }
+  }
+  while (g < glob.length && glob[g] === '*') g++;
+  return g === glob.length;
 }
 
 const ALLOW_ALL = { crawlDelayMs: null, allows: () => true };
@@ -465,7 +492,14 @@ async function ingestUrl(source, log, { delayMs = DEFAULT_CRAWL_DELAY_MS } = {})
       log(`warn: skipped ${href}: ${error.message}`);
       continue;
     }
-    const extracted = extractHtml(html);
+    // A page the extractor cannot read costs that page, not the crawl.
+    let extracted;
+    try {
+      extracted = extractHtml(html);
+    } catch (error) {
+      log(`warn: skipped ${href}: ${error.message}`);
+      continue;
+    }
     // A contentless meta-refresh page is a redirect wearing a 200: skip it
     // as a document (it would waste page budget as an empty doc) and follow
     // its target through the normal frontier filters. Pages with real
@@ -687,10 +721,7 @@ function extractMarkdown(text) {
     slug = frontmatterValue(frontmatter[1], 'slug');
     title = frontmatterValue(frontmatter[1], 'title');
   }
-  body = body
-    .replace(/^import\s[^\n]*$/gm, ' ')
-    .replace(/^export\s[^\n]*$/gm, ' ')
-    .replace(/<\/?[A-Z][A-Za-z0-9.]*(?:\s[^>]*?)?\/?>/g, ' ');
+  body = stripMdxSyntax(body);
   const rawSections = markdownSections(body);
   // Title fallback: the first level-1 heading, whichever syntax wrote it
   // (ATX or setext) — the section parser already normalized both.
@@ -700,6 +731,37 @@ function extractMarkdown(text) {
   const sections = sectionize(rawSections, title,
     (s) => stripMarkdown(s.heading ? `${s.heading}\n${s.body}` : s.body).trim());
   return { title, slug, text: stripMarkdown(body), sections };
+}
+
+// MDX statements (import/export lines) and JSX component tags are page
+// machinery, not content. They are removed only outside fenced blocks and
+// inline code spans, where `import os` and `Vec<T>` are content. An ESM
+// line must look like a statement, so prose such as "export controls
+// apply" stays. A component tag must not follow a word character, so
+// generics such as Vec<T> in prose stay too.
+const MDX_IMPORT_RE = /^import\s+(?:['"]|[\w$*{][^\n]*\sfrom\s*['"])[^\n]*$/;
+const MDX_EXPORT_RE = /^export\s+(?:default\b|const\b|let\b|var\b|function\b|async\s+function\b|class\b|\{|\*)[^\n]*$/;
+const JSX_TAG_RE = /(?<![\w<])<\/?[A-Z][A-Za-z0-9.]*(?:\s[^>]*?)?\/?>/g;
+
+function stripMdxSyntax(body) {
+  const out = [];
+  let fence = null;
+  for (const line of body.split('\n')) {
+    // The same fence rule markdownSections applies.
+    const f = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (f) {
+      if (!fence) fence = f[1];
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      out.push(line);
+      continue;
+    }
+    if (fence) { out.push(line); continue; }
+    if (MDX_IMPORT_RE.test(line) || MDX_EXPORT_RE.test(line)) { out.push(' '); continue; }
+    // Inline code spans are kept verbatim; only the text between them loses
+    // component tags.
+    out.push(line.split(/(`+[^`]*?`+)/).map((part, i) => (i % 2 ? part : part.replace(JSX_TAG_RE, ' '))).join(''));
+  }
+  return out.join('\n');
 }
 
 function extractHtml(html) {
@@ -898,11 +960,19 @@ const NAMED_ENTITIES = {
 };
 const NAMED_ENTITY_RE = new RegExp(`&(${Object.keys(NAMED_ENTITIES).join('|')});`, 'g');
 
+// A numeric reference to NUL, a surrogate or a value past U+10FFFF decodes
+// to U+FFFD, as the HTML parsing rules say. String.fromCodePoint would throw,
+// and one bad reference on one crawled page would stop the whole compile.
+function codePointText(cp) {
+  if (!Number.isSafeInteger(cp) || cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '�';
+  return String.fromCodePoint(cp);
+}
+
 function decodeEntities(text) {
   return String(text || '')
     .replace(NAMED_ENTITY_RE, (_, name) => NAMED_ENTITIES[name])
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => codePointText(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => codePointText(Number(dec)))
     .replace(/&amp;/g, '&');
 }
 

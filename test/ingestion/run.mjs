@@ -14,6 +14,7 @@ await import('./git.mjs');
 await import('./conversations.mjs');
 await import('./short-docs.mjs');
 await import('./linear.mjs');
+await import('./hostile-input.mjs');
 
 const { passed, failed } = counts();
 console.log(`\nIngestion conformance: ${passed} passed, ${failed} failed`);
