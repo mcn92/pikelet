@@ -1,9 +1,16 @@
 // Inputs a crawled site or a source tree can contain that must neither drop
 // content nor stop or stall a compile: code inside MDX, prose that starts
 // like an ESM statement, invalid numeric character references, and robots.txt
-// rules built to backtrack.
+// rules built to backtrack. Also the passage tokenizer's handling of format
+// characters inside a word.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { check, section } from './harness.mjs';
 import { extractMarkdown, extractHtml, parseRobots } from '../../packages/pikelet/src/ingest.mjs';
+import { createWordPiece } from '../../packages/pikelet-wasm/complete/wordpiece.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 section('markdown: MDX machinery is stripped only outside code, and only when it is machinery');
 {
@@ -70,3 +77,17 @@ section('robots.txt: wildcard rules match in bounded time');
     robots.allows('https://site.test/a/b.pdf') === false && robots.allows('https://site.test/a/b.pdf?x=1') === true);
 }
 
+section('tokenizer: format characters inside a word are removed, as BERT\'s clean_text does');
+{
+  const wp = createWordPiece(fs.readFileSync(path.join(ROOT, 'packages/pikelet/src/inline-encoder/vocab.txt'), 'utf8'));
+  const plain = JSON.stringify(wp.encode('information'));
+  check('a soft hyphen inside a word does not make it [UNK]', JSON.stringify(wp.encode('infor­mation')) === plain);
+  check('a zero-width space inside a word does not make it [UNK]', JSON.stringify(wp.encode('infor​mation')) === plain);
+  check('tab and newline still separate words', JSON.stringify(wp.encode('a\tb\nc')) === JSON.stringify(wp.encode('a b c')));
+  // HF BertNormalizer keeps unassigned code points (the word becomes [UNK])
+  // and does not know format characters newer than its tables; the clean set
+  // is fixed, so neither depends on the runtime's Unicode version.
+  const UNK = 100;
+  check('an unassigned code point is kept, as HF keeps it', wp.encode('a͸b').includes(UNK));
+  check('a format character newer than HF\'s tables (U+0890) is kept', wp.encode('a࢐b').includes(UNK));
+}

@@ -23,9 +23,22 @@ export function createWordPiece(vocabText) {
       || (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0x20000 && cp <= 0x2a6df);
   };
 
+  // BERT's clean_text as HF tokenizers' BertNormalizer does it: U+FFFD and
+  // every control, format and private-use character except tab, LF and CR
+  // are removed. That includes the soft hyphen and zero-width space, which
+  // would otherwise sit inside a word and make the whole word [UNK].
+  // The set is HF's own, enumerated from BertNormalizer (tokenizers 0.23.3)
+  // over every code point, and written out rather than as \p{Cc}\p{Cf}\p{Co}:
+  // a property class follows the runtime's Unicode version, so Node and
+  // browser releases would disagree on newer format characters and the same
+  // text would tokenize, and a pack hash, differently. Unassigned code points
+  // are kept, as HF keeps them. A lone surrogate cannot reach HF (a lossy
+  // UTF-8 decode makes it U+FFFD first), so it is removed here too.
+  const CLEAN_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uE000-\uF8FF\uFEFF\uFFF9-\uFFFB\uFFFD\u{110bd}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0001}\u{e0020}-\u{e007f}\u{f0000}-\u{ffffd}\u{100000}-\u{10fffd}\uD800-\uDFFF]/gu;
+
   function basicTokenize(text) {
     const cleaned = text.normalize('NFD').replace(/\p{Mn}/gu, '').toLowerCase()
-      .replace(/[\u0000\uFFFD\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+      .replace(CLEAN_RE, '');
     const out = [];
     let current = '';
     const flush = () => { if (current) { out.push(current); current = ''; } };
