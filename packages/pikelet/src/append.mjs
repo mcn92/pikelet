@@ -291,8 +291,12 @@ export async function appendLayer(flags, options = {}) {
       );
       corpusBytes = built.bytes;
       corpusMeta = built.corpus;
-      // The base's tokenizer, via the same builder the base used.
-      lexicalBytes = builder.buildLexicalSegment(chunks.map((c) => c.text || '')).bytes;
+      // The base's tokenizer, via the same builder the base used. A layer
+      // carries lexical exactly when the base does (4.3): the reader refuses
+      // a chain whose layer adds it to a base built without it.
+      if (head.baseHasLexical !== false) {
+        lexicalBytes = builder.buildLexicalSegment(chunks.map((c) => c.text || '')).bytes;
+      }
     }
 
     const { buildLayerSegments } = await import('pikelet-wasm/complete/layer-append.mjs');

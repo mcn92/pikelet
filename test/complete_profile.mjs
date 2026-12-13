@@ -2450,6 +2450,32 @@ console.log('compile: a pack with golden queries that reproduce');
     } catch (error) { changed = String(error.stderr); }
     check('a later append may not change the asserted declaration', /may not change it/.test(changed), changed.slice(0, 200));
 
+    // A layer carries lexical exactly when its base does (LAYERED_PROFILE
+    // 4.3). compile always writes one, so the base here is the compiled pack
+    // reassembled without it; append and compact must keep it that way, or
+    // the reader refuses the chain.
+    console.log('append and compact: a base without lexical stays without');
+    {
+        const bytes = fs.readFileSync(out);
+        const { manifest, segments } = layoutOf(bytes);
+        const kept = manifest.segments.filter((s) => s.kind !== 'lexical').map((s) => ({
+            kind: s.kind, bytes: bytes.subarray(segments[s.kind].offset, segments[s.kind].offset + segments[s.kind].length),
+        }));
+        const { segments: _s, lexical: _l, ...fields } = manifest;
+        const noLexBase = path.join(tmp, 'nolex.pikelet');
+        assemblePikeletFile(fields, kept, noLexBase);
+        const noLexLayer = path.join(tmp, 'nolex.0001.pikelet');
+        cli(['append', '--parent', noLexBase, '--source', more, '--out', noLexLayer]);
+        check('append onto a base without lexical writes no lexical segment',
+            !layoutOf(fs.readFileSync(noLexLayer)).manifest.segments.some((s) => s.kind === 'lexical'));
+        const answer = cli(['query', noLexLayer, 'why does a comet grow a tail']);
+        check('the reader serves that chain, layer included', /Comets/.test(answer), answer.slice(0, 200));
+        const noLexCompacted = path.join(tmp, 'nolex.compacted.pikelet');
+        cli(['compact', '--head', noLexBase, '--head', noLexLayer, '--out', noLexCompacted]);
+        check('compact of that chain writes no lexical segment',
+            !layoutOf(fs.readFileSync(noLexCompacted)).manifest.segments.some((s) => s.kind === 'lexical'));
+    }
+
     // Help is answered before a command runs, per command, and a bare
     // `pikelet` prints the overview.
     console.log('help: an overview, and one page per command');

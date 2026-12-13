@@ -557,6 +557,9 @@ export async function openPikeletChain(members, options = {}) {
                     records: last.records,
                     bitset: headBitset,
                     baseIdentity: base.identity,
+                    // Every layer with records carries lexical exactly when
+                    // the base does (4.3), so a producer must know which.
+                    baseHasLexical: base.segments.has('lexical'),
                     // The base sketch's numeric metric code, which
                     // exportSketchArtifact writes verbatim. manifest.metric is
                     // the string form and is not interchangeable with it.

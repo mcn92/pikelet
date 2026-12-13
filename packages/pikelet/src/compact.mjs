@@ -166,9 +166,13 @@ export async function compactChain(flags, options = {}) {
 
     // --- 3. Corpus and lexical over live records; statistics now exact ------
     const corpus = builder.buildCorpusSegment(records);
-    const lexical = builder.buildLexicalSegment(texts);
-    log(`Rebuilt lexical index: ${lexical.meta.terms.toLocaleString()} terms over `
-      + `${lexical.meta.docCount.toLocaleString()} live record(s) — statistics are now exact`);
+    // Lexical only if the base had it: compaction keeps the chain's
+    // retrieval as it was, and a base built without lexical stays without.
+    const lexical = head.baseHasLexical !== false ? builder.buildLexicalSegment(texts) : null;
+    if (lexical) {
+      log(`Rebuilt lexical index: ${lexical.meta.terms.toLocaleString()} terms over `
+        + `${lexical.meta.docCount.toLocaleString()} live record(s) — statistics are now exact`);
+    }
 
     // --- 5. The lineage segment (kind 7), REQUIRED ---------------------------
     const heads = chainMembers.map((m, i) => ({
@@ -232,7 +236,7 @@ export async function compactChain(flags, options = {}) {
         ...(head.corpusProvenance ? { provenance: head.corpusProvenance } : {}),
       },
       recommendedRerank: rerankSweep.recommendedRerank,
-      lexical: lexical.meta,
+      ...(lexical ? { lexical: lexical.meta } : {}),
       sampleQueries: head.sampleQueries ?? [],
       index: {},
       compactedFrom: {
@@ -246,7 +250,7 @@ export async function compactChain(flags, options = {}) {
       { kind: 'corpus', bytes: corpus.bytes },
       { kind: 'query-interp', bytes: builder.buildQueryInterpSegment(qiKindRead, encoderBytes) },
       { kind: 'evaluation', bytes: evaluationBytes(goldenQueries) },
-      { kind: 'lexical', bytes: lexical.bytes },
+      ...(lexical ? [{ kind: 'lexical', bytes: lexical.bytes }] : []),
       { kind: 'lineage', bytes: lineage },
     ], target);
 
