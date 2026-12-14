@@ -1,9 +1,12 @@
 // Pikelet answers: search the Wikipedia pack in the browser, then have
-// SmolLM2 answer from the top three passages in a worker (llm/worker.mjs,
-// the decoder spike's Llama kernel). The prompt and the name check are the
-// ones the spike scored (decoder-spike/rag_ref.py, rag_score.mjs gate
-// "names"): 54/70 answerable questions right with 360M u8 from the top
-// three passages, and every question about something fictional declined.
+// SmolLM2 or Qwen3 answer from the top three passages in a worker
+// (llm/worker.mjs, the decoder spike's Llama kernel). The prompt and the name
+// check are the ones the spike scored (decoder-spike/rag_ref.py,
+// rag_score.mjs gate "names"): 54/70 answerable questions right with 360M u8
+// from the top three passages, and every question about something fictional
+// declined. Qwen3-1.7B scored 66/70 answerable right and declined 29/30
+// unanswerable with no gate; the name check cost it 2 correct answers and
+// caught nothing, so it is not applied to Qwen3.
 
 import { openPikeletFile } from '../../pikelet-file-reader.mjs';
 import { httpRangeSource } from '../../sources.mjs';
@@ -177,7 +180,7 @@ async function ask(question, { skipCheck = false } = {}) {
             texts = top.map((r) => r.text || r.preview || '');
         }
         pending = null;
-        const missing = skipCheck ? [] : missingNames(question, texts);
+        const missing = skipCheck || /^qwen/i.test(modelInfo.name) ? [] : missingNames(question, texts);
         if (missing.length) {
             pending = { question, texts, searchMs };
             els.answer.className = 'answer-box declined';

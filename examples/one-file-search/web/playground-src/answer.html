@@ -54,6 +54,8 @@
         <span><strong>SmolLM2-360M-Instruct</strong> <span class="dim">· 407&nbsp;MB download, once · about 0.5&nbsp;GB of memory · fast on most computers</span></span></label>
       <label><input type="radio" name="model" value="smollm2-1.7b">
         <span><strong>SmolLM2-1.7B-Instruct</strong> <span class="dim">· 1.93&nbsp;GB download, once · about 2.4&nbsp;GB of memory · desktop browsers only, slower</span></span></label>
+      <label><input type="radio" name="model" value="qwen3-1.7b">
+        <span><strong>Qwen3-1.7B</strong> <span class="dim">· 1.94&nbsp;GB download, once · about 2.3&nbsp;GB of memory · desktop browsers only, slower · the most accurate here</span></span></label>
     </div>
     <div class="load-row">
       <button type="button" id="load-btn">Load model</button>
@@ -65,9 +67,10 @@
   <section class="panel">
     <div class="panel-label">Ask it something</div>
     <p class="lede small">
-      Ask about something Wikipedia covers. If a name or number in your question appears in none of
-      the passages found, the page says so instead of answering: a small model given passages that
-      don't mention what you asked tends to answer anyway.
+      Ask about something Wikipedia covers. With the SmolLM2 models, if a name or number in your
+      question appears in none of the passages found, the page says so instead of answering: a small
+      model given passages that don't mention what you asked tends to answer anyway. Qwen3 declines
+      such questions on its own, so it is asked every question.
     </p>
     <div class="suggested-queries" id="suggested-queries">
       <button type="button" class="chip" data-q="What is the capital of Australia?">What is the capital of Australia?</button>
@@ -99,14 +102,16 @@
     <ul>
       <li><strong>Search:</strong> pikelet's browser reader embeds your question with the encoder inside
         the file and range-reads the nearest passages, as on the search page.</li>
-      <li><strong>Model:</strong> SmolLM2 (Hugging Face, Apache-2.0), quantized to 8 bits, on a dependency-free
+      <li><strong>Model:</strong> SmolLM2 (Hugging Face) or Qwen3 (Alibaba Qwen, with its thinking mode off), both
+        Apache-2.0, quantized to 8 bits, on a dependency-free
         WebAssembly kernel from pikelet's decoder spike. It uses several threads when the browser allows
         it, and gives the same answer, token for token, at any thread count.</li>
       <li><strong>Prompt:</strong> the three passages and your question, with an instruction to answer only from
         them, or to say the passages don't contain the answer.</li>
       <li><strong>Limits:</strong> these are small models. In testing on 70 questions written from this pack's
-        passages, the 360M model answered 54 correctly from the top three passages, against 2 with no passages.
-        It can still misread a passage or answer when it shouldn't, so check the passages below the answer.</li>
+        passages, the 360M model answered 54 correctly from the top three passages, against 2 with no passages;
+        Qwen3-1.7B answered 66, and declined 29 of 30 questions the passages could not answer.
+        Any of them can still misread a passage or answer when it shouldn't, so check the passages below the answer.</li>
     </ul>
     <p class="back-link"><a href="./">← Back to the search playground</a> ·
       <a href="https://github.com/mcn92/pikelet/tree/main/examples/one-file-search/decoder-spike">the decoder spike</a></p>

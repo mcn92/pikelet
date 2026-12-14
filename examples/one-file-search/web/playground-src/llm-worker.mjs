@@ -1,5 +1,5 @@
-// The answer page's model worker: loads a SmolLM2 blob into the decoder
-// spike's Llama kernel and streams replies. Served unbundled from llm/ next
+// The answer page's model worker: loads a SmolLM2 or Qwen3 blob into the
+// decoder spike's Llama kernel and streams replies. Served unbundled from llm/ next
 // to the kernel builds, which start their own threads from their own URL.
 //
 // Threads need a cross-origin-isolated page (SharedArrayBuffer); without one
@@ -12,7 +12,7 @@
 //
 // Nothing from the weights host is trusted. models.json, served beside this
 // worker from the page's own origin, gives each model's size and the SHA-256
-// of every chunkSize piece, and the tokenizer's SHA-256. Every piece is
+// of every chunkSize piece, and its tokenizer's SHA-256. Every piece is
 // checked as it arrives, and again when read back from the saved copy, before
 // the kernel sees it; a mismatch stops the load. Saved copies are named by
 // the model's SHA-256, so a copy saved before this check existed is never
@@ -30,10 +30,11 @@
 import { createBpeFromJson } from './bpe.mjs';
 
 // Three passages and a question ran to 919 tokens at most in the spike's
-// test; 1,280 positions keep 1.7B's KV cache (393 KB a position) near 0.5 GB.
+// test; 1,280 positions keep SmolLM2-1.7B's KV cache (393 KB a position) near
+// 0.5 GB, and Qwen3-1.7B's (229 KB) near 0.3 GB.
 const MAXCTX = 1280;
 const CHUNK = 256;  // prompt tokens per forward call
-let mod, blob, bpe, stop, V, idsPtr, lg;
+let mod, blob, bpe, stop, V, idsPtr, lg, qwen;
 
 const post = (msg) => self.postMessage(msg);
 
@@ -184,15 +185,18 @@ async function load({ name, base, threads }) {
   const { chunkSize } = manifest;
   const size = entry.size;
   const { default: create } = await import(isolated ? './llama-mt.web.mjs' : './llama.web.mjs');
-  const tokRes = await fetch(base + manifest.tokenizer.file);
-  if (!tokRes.ok) throw new Error(`${manifest.tokenizer.file}: HTTP ${tokRes.status}`);
+  const tokenizer = entry.tokenizer;
+  const tokRes = await fetch(base + tokenizer.file);
+  if (!tokRes.ok) throw new Error(`${tokenizer.file}: HTTP ${tokRes.status}`);
   const tokBytes = await tokRes.arrayBuffer();
-  if (hex(await crypto.subtle.digest('SHA-256', tokBytes)) !== manifest.tokenizer.sha256) {
-    throw new Error(`${manifest.tokenizer.file} does not match the published SHA-256; refusing to use it`);
+  if (hex(await crypto.subtle.digest('SHA-256', tokBytes)) !== tokenizer.sha256) {
+    throw new Error(`${tokenizer.file} does not match the published SHA-256; refusing to use it`);
   }
   const tokJson = JSON.parse(new TextDecoder().decode(tokBytes));
   bpe = createBpeFromJson(tokJson);
-  stop = new Set([tokJson.eos, tokJson.specials['<|im_end|>']].filter((x) => x !== undefined));
+  stop = new Set([tokJson.eos, tokJson.specials['<|im_end|>'], tokJson.specials['<|endoftext|>']]
+    .filter((x) => x !== undefined));
+  qwen = /^qwen/i.test(name);
   mod = await create();
   const n = isolated ? mod._llama_set_threads(threads) : 1;
   // Pointers can pass 2 GB: read them unsigned and index the heap with >>>.
@@ -234,11 +238,14 @@ function argmax(row) {
   return b;
 }
 
-// SmolLM2's chat template, with the passages numbered as rag_ref.py has them.
+// The ChatML template both families use, with the passages numbered as
+// rag_ref.py has them. Qwen3's opens the reply with an empty think block:
+// its template with enable_thinking=False, as the spike scored it.
 function promptIds(system, passages, question) {
   const body = passages.map((p, i) => `[${i + 1}] ${p}`).join('\n\n');
   return bpe.encode(`<|im_start|>system\n${system}<|im_end|>\n`
-    + `<|im_start|>user\nPassages:\n${body}\n\nQuestion: ${question}<|im_end|>\n<|im_start|>assistant\n`);
+    + `<|im_start|>user\nPassages:\n${body}\n\nQuestion: ${question}<|im_end|>\n<|im_start|>assistant\n`
+    + (qwen ? '<think>\n\n</think>\n\n' : ''));
 }
 
 // Greedy reply from an empty cache. Passages are dropped from the end until
