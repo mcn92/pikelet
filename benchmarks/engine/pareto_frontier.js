@@ -14,12 +14,17 @@
  * Configs:
  *   pikelet-wasm   u8 / fp32   (Pikelet.create, setEfSearch per ef)
  *   pikelet-native u8 / fp32   (native.pikelet_*, native.pikelet_set_ef per ef)
- *   usearch-native i8 / f16 / f32 (build-once-save-view per ef —
- *                                  expansion_search is fixed at construction)
+ *   usearch-native i8 / f16 / f32 (build once and save; each ef loads the
+ *                                  saved index into memory, since
+ *                                  expansion_search is fixed at construction;
+ *                                  --usearch-native-mode view memory-maps it
+ *                                  instead, as runs before 2026-12-09 did)
  *   usearch-wasm   i8 / f32      (C ABI directly against the WASM artifact;
  *                                  f16 is opt-in via --configs — software
  *                                  fp16 makes it ~10x slower, see below)
  *   hnswlib        f32           (HierarchicalNSW.setEf per ef)
+ *   edgevec        f32           (EdgeVec 0.9.0, Rust compiled to WASM;
+ *                                  rebuilt per ef — see buildEdgevec)
  *
  * All libraries use the same M and ef_construction, and every config is swept
  * across the configured ef_search range.
@@ -95,6 +100,15 @@ let HierarchicalNSW;
 try { HierarchicalNSW = require('hnswlib-node').HierarchicalNSW; }
 catch (e) { console.warn('WARN: hnswlib-node not installed — skipping hnswlib config.'); }
 
+let edgevec;
+try {
+  edgevec = require('edgevec/edgevec.js');
+  edgevec.initSync({ module: fs.readFileSync(require.resolve('edgevec/edgevec_bg.wasm')) });
+} catch (e) {
+  edgevec = null;
+  console.warn('WARN: edgevec not installed — skipping edgevec config.');
+}
+
 // --- Args / config ---
 const parsedArgs = parseBenchmarkArgs();
 const rawArgs = process.argv.slice(2);
@@ -117,6 +131,16 @@ function getCsvArg(name) {
   return raw.split(',').map(v => v.trim()).filter(Boolean);
 }
 const REGENERATE_GT = rawArgs.includes('--regenerate-gt');
+// How the native USearch configs search their saved index. 'load' reads it
+// into memory, as every other library here searches a resident index.
+// 'view' memory-maps the file (the harness's behaviour until 2026-12-09):
+// kept only to measure what that cost, since page faults and the file's
+// filesystem then enter the timed loop for USearch alone.
+const USEARCH_NATIVE_MODE = getStrArg('usearch-native-mode', 'load');
+if (!['load', 'view'].includes(USEARCH_NATIVE_MODE)) {
+  console.error(`Unsupported --usearch-native-mode ${USEARCH_NATIVE_MODE}. Use load or view.`);
+  process.exit(1);
+}
 const USEARCH_WASM_OVERRIDE_PATH = hasArg('usearch-wasm') ? path.resolve(getStrArg('usearch-wasm', '')) : null;
 function getUsearchWasmPath(dtype) {
   return USEARCH_WASM_OVERRIDE_PATH || path.resolve(DEFAULT_USEARCH_WASM_PATHS[dtype]);
@@ -277,9 +301,9 @@ if (native) {
   CONFIGS.push({ label: 'pikelet-native-fp32', library: 'pikelet', runtime: 'native', dtype: 'f32', sweep: true });
 }
 if (usearch) {
-  CONFIGS.push({ label: 'usearch-native-int8', library: 'usearch', runtime: 'native', dtype: 'i8',  sweep: true, aliases: ['usearch-int8'] });
-  CONFIGS.push({ label: 'usearch-native-f16',  library: 'usearch', runtime: 'native', dtype: 'f16', sweep: true, aliases: ['usearch-f16'] });
-  CONFIGS.push({ label: 'usearch-native-fp32', library: 'usearch', runtime: 'native', dtype: 'f32', sweep: true, aliases: ['usearch-fp32'] });
+  CONFIGS.push({ label: 'usearch-native-int8', library: 'usearch', runtime: 'native', dtype: 'i8',  sweep: true, searchMode: USEARCH_NATIVE_MODE, aliases: ['usearch-int8'] });
+  CONFIGS.push({ label: 'usearch-native-f16',  library: 'usearch', runtime: 'native', dtype: 'f16', sweep: true, searchMode: USEARCH_NATIVE_MODE, aliases: ['usearch-f16'] });
+  CONFIGS.push({ label: 'usearch-native-fp32', library: 'usearch', runtime: 'native', dtype: 'f32', sweep: true, searchMode: USEARCH_NATIVE_MODE, aliases: ['usearch-fp32'] });
 }
 for (const config of [
   { label: 'usearch-wasm-int8', dtype: 'i8' },
@@ -300,6 +324,9 @@ for (const config of [
   } else {
     console.warn(`WARN: usearch WASM artifact not found at ${wasmPath} — skipping ${config.label}.`);
   }
+}
+if (edgevec) {
+  CONFIGS.push({ label: 'edgevec-wasm-fp32', library: 'edgevec', runtime: 'wasm', dtype: 'f32', sweep: true });
 }
 if (HierarchicalNSW) {
   CONFIGS.push({ label: 'hnswlib-fp32', library: 'hnswlib', dtype: 'f32', sweep: true });
@@ -731,15 +758,16 @@ function buildUsearch({ train, dim, dtype }) {
   log(`  [usearch-${dtype}] build: ${(buildMs / 1000).toFixed(1)}s, serialized index: ${formatMB(fileBytes)} (rss +${formatMB(rssDelta)}, saved to ${savePath})`);
   return { buildMs, memBytes: fileBytes, memorySource: 'serialized_index', rssDeltaBytes: rssDelta, savePath, quantization, dim, metric };
 }
-function makeUsearchSearcher(built, ef) {
-  const view = new usearch.Index({
+function makeUsearchSearcher(built, ef, mode) {
+  const index = new usearch.Index({
     metric: built.metric, connectivity: M, dimensions: built.dim,
     quantization: built.quantization, expansion_search: ef,
   });
-  view.view(built.savePath);
+  if (mode === 'view') index.view(built.savePath);
+  else index.load(built.savePath);
   return {
     prepare: (q) => q,
-    run: (q) => view.search(q, K, 1), // single-threaded, as in buildUsearch
+    run: (q) => index.search(q, K, 1), // single-threaded, as in buildUsearch
     ids: (raw) => Array.from(raw.keys, Number),
     close() {},
   };
@@ -1106,6 +1134,82 @@ function makeHnswlibSearcher(built, ef) {
   };
 }
 
+// --- EdgeVec ---
+// EdgeVec 0.9.0 fixes ef_search in its config when the index is created:
+// its float search takes no ef, and nothing changes it afterwards. Its
+// snapshot restore (EdgeVec.load) also fails in 0.9.0 ("Deserialization
+// failed"), so a built graph cannot be reloaded under a new config either.
+// Each ef therefore gets a fresh build over the same vectors in the same
+// order. Construction does not read ef_search and was checked to be
+// deterministic (500/500 identical result lists across two builds of
+// 20,000 SIFT vectors), so every ef searches the same graph. The build
+// time reported is the first build's. The npm package's WASM has no SIMD
+// instructions (getSimdBackend() reports "scalar"); it is measured as
+// shipped.
+//
+// EdgeVec 0.9.0's "cosine" (and "dot") metric ranks by raw dot product
+// without normalizing and returns the LEAST similar rows first, whether
+// set by string or by MetricType (checked on a controlled 8-d case: its
+// top result had true cosine -0.72). Cosine datasets therefore give it
+// unit-normalized rows and queries under its L2 metric, which ranks
+// exactly as cosine does. The query is normalized inside the timed call,
+// as hnswlib and Pikelet normalize inside theirs.
+function unitCopy(v) {
+  let s = 0;
+  for (let i = 0; i < v.length; i++) s += v[i] * v[i];
+  if (s === 0) return Float32Array.from(v);
+  const inv = 1 / Math.sqrt(s);
+  const out = new Float32Array(v.length);
+  for (let i = 0; i < v.length; i++) out[i] = v[i] * inv;
+  return out;
+}
+function edgevecIndex(dim, ef) {
+  const config = new edgevec.EdgeVecConfig(dim);
+  config.metric = 'l2'; // see above: cosine goes through L2 on unit vectors
+  config.m = M;
+  config.m0 = 2 * M;
+  config.ef_construction = EF_CONSTRUCTION;
+  config.ef_search = ef;
+  return new edgevec.EdgeVec(config);
+}
+function buildEdgevecAt(train, dim, ef) {
+  const index = edgevecIndex(dim, ef);
+  for (let i = 0; i < train.length; i++) {
+    // EdgeVec assigns ids from 1; the adapter maps them back to row numbers.
+    const id = index.insert(METRIC === 'cosine' ? unitCopy(train[i]) : train[i]);
+    if (id !== i + 1) throw new Error(`edgevec assigned id ${id} to row ${i}; expected ${i + 1}`);
+  }
+  return index;
+}
+function buildEdgevec({ train, dim }) {
+  log(`  [edgevec-f32] build (m=${M}, m0=${2 * M}, ef_construction=${EF_CONSTRUCTION}, metric=${METRIC}, simd=${edgevec.getSimdBackend()})...`);
+  const rssBefore = measureRssBytes();
+  const t0 = performance.now();
+  const index = buildEdgevecAt(train, dim, EF_SEARCH_VALUES[0]);
+  const buildMs = performance.now() - t0;
+  const rssDelta = rssDeltaBytes(rssBefore, measureRssBytes());
+  const memBytes = index.memoryUsage();
+  log(`  [edgevec-f32] build: ${(buildMs / 1000).toFixed(1)}s, reported memory: ${formatMB(memBytes)} (rss +${formatMB(rssDelta)}); rebuilt for each further ef`);
+  return { index, ef: EF_SEARCH_VALUES[0], train, dim, buildMs, memBytes, memorySource: 'reported', rssDeltaBytes: rssDelta };
+}
+function makeEdgevecSearcher(built, ef) {
+  if (built.ef !== ef) {
+    built.index.free();
+    built.index = null;
+    const t0 = performance.now();
+    built.index = buildEdgevecAt(built.train, built.dim, ef);
+    built.ef = ef;
+    log(`    [edgevec-f32] rebuilt for ef=${ef} in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+  }
+  const index = built.index;
+  return {
+    prepare: (q) => q,
+    run: METRIC === 'cosine' ? (q) => index.search(unitCopy(q), K) : (q) => index.search(q, K),
+    ids: (raw) => raw.map(r => r.id - 1),
+    close() {},
+  };
+}
+
 // --- Dispatch ---
 async function build(config, dataset) {
   const { train, dim } = dataset;
@@ -1117,15 +1221,17 @@ async function build(config, dataset) {
     case 'usearch': return buildUsearch({ train, dim, dtype: config.dtype });
     case 'usearch-wasm': return await buildUsearchWasm({ train, dim, dtype: config.dtype, wasmPath: config.wasmPath });
     case 'hnswlib': return buildHnswlib({ train, dim });
+    case 'edgevec': return buildEdgevec({ train, dim });
   }
 }
 function makeSearcher(config, built, ef) {
   switch (config.library) {
     case 'pikelet':
       return config.runtime === 'wasm' ? makePikeletWasmSearcher(built, ef) : makePikeletNativeSearcher(built, ef);
-    case 'usearch': return makeUsearchSearcher(built, ef);
+    case 'usearch': return makeUsearchSearcher(built, ef, config.searchMode);
     case 'usearch-wasm': return makeUsearchWasmSearcher(built, ef);
     case 'hnswlib': return makeHnswlibSearcher(built, ef);
+    case 'edgevec': return makeEdgevecSearcher(built, ef);
   }
   throw new Error(`no searcher for ${config.library}`);
 }
@@ -1140,6 +1246,7 @@ function cleanup(config, built) {
       built.runtime.stackRestore(sp);
     }
   }
+  else if (config.library === 'edgevec' && built.index) { built.index.free(); built.index = null; }
   else if (built.index && typeof built.index.dispose === 'function') built.index.dispose();
   if (built.savePath && !built.keepSavePath && fs.existsSync(built.savePath)) fs.unlinkSync(built.savePath);
 }
@@ -1184,6 +1291,8 @@ function engineFingerprint(config) {
     fp = `usearch@${packageVersion('usearch')} ${process.platform}-${process.arch}`;
   } else if (config.library === 'usearch-wasm') {
     fp = `usearch-wasm ${sha256File(config.wasmPath)}`;
+  } else if (config.library === 'edgevec') {
+    fp = `edgevec@${packageVersion('edgevec')} ${sha256File(require.resolve('edgevec/edgevec_bg.wasm'))}`;
   } else if (config.library === 'hnswlib' && typeof HierarchicalNSW.prototype.writeIndexSync === 'function') {
     fp = `hnswlib-node@${packageVersion('hnswlib-node')} ${process.platform}-${process.arch}`;
   }
@@ -1282,9 +1391,13 @@ function machineIdentity() {
   const cpus = os.cpus() || [];
   return { hostname: os.hostname(), cpu: cpus[0]?.model || 'unknown', logicalCpus: cpus.length, node: process.version };
 }
-function pointKey(graphKey, ef, dataset) {
+function pointKey(graphKey, ef, dataset, config) {
   return crypto.createHash('sha256').update(JSON.stringify({
-    protocol: PROTOCOL_VERSION, graphKey, ef, k: K, queryDigest: dataset.queryDigest, gtKey: dataset.gtKey,
+    protocol: PROTOCOL_VERSION, graphKey, ef, k: K,
+    // A point measured with the index memory-mapped is not the same
+    // measurement as one searched from memory. Older checkpoints carry no
+    // mode and match 'view', which is what they measured.
+    ...(config.searchMode && config.searchMode !== 'view' ? { searchMode: config.searchMode } : {}), queryDigest: dataset.queryDigest, gtKey: dataset.gtKey,
     warmup: WARMUP_QUERIES, minSeconds: THROUGHPUT_MIN_SECONDS, minReps: MIN_REPS, maxReps: MAX_REPS,
     targetCv: TARGET_CV, machine: machineIdentity(),
   })).digest('hex');
@@ -1381,11 +1494,16 @@ async function sweepOne(config, dataset, checkpoints) {
   log(`\n${'='.repeat(70)}`);
   log(`Config: ${config.label}`);
   log('='.repeat(70));
-  const note = dataset.notes[config.label] || null;
+  const modeNote = config.searchMode === 'view' ? 'searched memory-mapped (view)'
+    : config.searchMode === 'load' ? 'searched loaded into memory'
+    : config.library === 'edgevec' ? 'rebuilt per ef (ef_search is fixed at construction in 0.9.0); npm WASM build, no SIMD'
+      + (METRIC === 'cosine' ? '; cosine via L2 on unit vectors (its cosine metric returns least-similar rows first in 0.9.0)' : '')
+    : null;
+  const note = [dataset.notes[config.label], modeNote].filter(Boolean).join('; ') || null;
   if (note) log(`  NOTE: ${note}`);
 
   const graphKey = graphIdentity(config, dataset);
-  const keys = EF_SEARCH_VALUES.map(ef => pointKey(graphKey, ef, dataset));
+  const keys = EF_SEARCH_VALUES.map(ef => pointKey(graphKey, ef, dataset, config));
   const resumed = keys.map(key => (RESUME ? checkpoints.get(key) : undefined));
   let graph = null;
   let graphMeta = resumed.find(Boolean)?.graph || null;
@@ -1824,6 +1942,7 @@ async function main() {
       MAX_REPS,
       TARGET_CV,
       DETERMINISM_SAMPLE,
+      USEARCH_NATIVE_MODE,
       recall: 'one validated pass per ef over every query; tie-aware (distance <= k-th true distance); id_recall is plain id overlap',
       CONFIGS: CONFIGS.map(c => c.label),
     },
