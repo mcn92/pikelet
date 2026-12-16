@@ -1,14 +1,20 @@
 // pikelet_py.cpp — pybind11 wrapper around the header-only Pikelet HNSW engine.
 //
-// This exposes the SAME C++ engine used by the WASM and N-API builds
-// (src/uint8_float_hnsw.hpp / src/float_hnsw.hpp) to Python, so neutral runners
-// such as ANN-Benchmarks and VIBE can benchmark the native engine without
-// passing through Node or WebAssembly.
+// This exposes the same C++ engine the WASM package compiles
+// (packages/pikelet-wasm/engine/uint8_float_hnsw.hpp and float_hnsw.hpp) to
+// Python, so neutral runners such as VIBE and ANN-Benchmarks can benchmark it
+// natively, without Node or WebAssembly. Built with AVX2 as below, a uint8
+// search over a given graph returns the same ids and distance bits as the
+// WASM build. Graphs built here differ from WASM-built ones (the row-to-row
+// build distances sum in another order); recall matches within noise.
 //
-// Build (out of the pikelet repo root, with the headers on the include path):
-//   c++ -O3 -std=c++17 -shared -fPIC -DPIKELET_ENABLE_AVX2_SIMD -mavx2 \
-//       $(python3 -m pybind11 --includes) \
-//       -Isrc pikelet_py.cpp -o pikelet_py$(python3-config --extension-suffix)
+// Build from the pikelet repo root. -ffast-math matches the shipped WASM
+// engine's numeric settings:
+//   c++ -O3 -DNDEBUG -std=c++17 -shared -fPIC -ffast-math \
+//       -DPIKELET_ENABLE_AVX2_SIMD -mavx2 -mfma \
+//       $(python3 -m pybind11 --includes) -Ipackages/pikelet-wasm/engine \
+//       benchmarks/engine/vibe/pikelet_py.cpp \
+//       -o pikelet_py$(python3-config --extension-suffix)
 //
 // Notes:
 //  * We accept float32 vectors and let the engine do its OWN asymmetric

@@ -68,6 +68,66 @@
 namespace pikelet {
 namespace wasm {
 
+// The x86 query kernels reproduce the WASM build's arithmetic step for step:
+// the traversal distances (query_cosine, query_l2, with query_dot_bytes and
+// kernel_order_sum) and the exact distances that re-score every result list
+// (asymmetric_cosine, asymmetric_l2). A search over the same graph therefore
+// returns the same ids and distance bits in native and WASM builds. AVX-512
+// builds use these 256-bit kernels too. The row-to-row distances that build
+// the graph do not mirror the WASM build, so a graph built natively differs.
+//
+// The order to match is the one in the compiled WASM, not the one in its
+// source: under -ffast-math clang regroups the accumulator reduction
+// (differently per kernel) and vectorises the scalar tail 4 wide.
+// Each kernel below notes the order it mirrors; after a change of compiler
+// or flags on either side, compare native results with the WASM build again.
+//
+// The same freedom would let the native compiler regroup these kernels or
+// fuse a multiply into the add after it (-mfma). u8_pin() hides a value from
+// the optimiser without emitting an instruction, which rules out both at the
+// points where it is applied.
+#if defined(UINT8_HNSW_AVX2_SIMD) || defined(UINT8_HNSW_AVX512_SIMD)
+  #define UINT8_HNSW_X86_QUERY_KERNELS 1
+  #if defined(__GNUC__)
+    static inline __m256 u8_pin(__m256 v) { __asm__("" : "+x"(v)); return v; }
+    static inline __m128 u8_pin(__m128 v) { __asm__("" : "+x"(v)); return v; }
+    static inline float u8_pin(float v) { __asm__("" : "+x"(v)); return v; }
+    static inline double u8_pin(double v) { __asm__("" : "+x"(v)); return v; }
+  #else
+    static inline __m256 u8_pin(__m256 v) { return v; }
+    static inline __m128 u8_pin(__m128 v) { return v; }
+    static inline float u8_pin(float v) { return v; }
+    static inline double u8_pin(double v) { return v; }
+  #endif
+
+  // A WASM kernel keeps four 4-lane accumulators acc0..acc3 over each
+  // 16-dimension block. The x86 kernels hold them as two 8-lane registers,
+  // acc0|acc1 (dimensions 0-7 of the block) and acc2|acc3 (8-15).
+  static inline __m128 u8_low4(__m256 v) { return _mm256_castps256_ps128(v); }
+  static inline __m128 u8_high4(__m256 v) { return _mm256_extractf128_ps(v, 1); }
+  static inline __m128 u8_add4(__m128 a, __m128 b) { return u8_pin(_mm_add_ps(a, b)); }
+
+  // ((l0 + l1) + l2) + l3: the WASM extract-lane sum.
+  static inline float u8_lane_sum(__m128 v) {
+      alignas(16) float l[4];
+      _mm_store_ps(l, v);
+      float s = u8_pin(l[0] + l[1]);
+      s = u8_pin(s + l[2]);
+      return u8_pin(s + l[3]);
+  }
+
+  // (l0 + l1) + (l2 + l3): clang's reduction of the vectorised tail.
+  static inline float u8_pair_sum(__m128 v) {
+      alignas(16) float l[4];
+      _mm_store_ps(l, v);
+      float a = u8_pin(l[0] + l[1]);
+      float b = u8_pin(l[2] + l[3]);
+      return u8_pin(a + b);
+  }
+#else
+  static inline float u8_pin(float v) { return v; }
+#endif
+
 #if defined(PIKELET_UINT8_HNSW_BUILD_PROFILE)
 struct BuildProfile {
     uint64_t inserts = 0;
@@ -1307,6 +1367,45 @@ private:
             q_sum_ = kernel_order_sum(cached_query_);
             return;
         }
+#if defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        // The WASM build vectorises both loops two wide: even and odd
+        // dimensions in separate sums, added at the end, then the last
+        // dimension if dims is odd. Same order here. It also folds the
+        // float round trip of q~ away, so its sums are of the unrounded
+        // q - mu; centered_query_ still holds the rounded floats.
+        const float* q = cached_query_;
+        const size_t pairs_end = dims_ & ~static_cast<size_t>(1);
+        double sum_even = 0.0, sum_odd = 0.0;
+        for (size_t d = 0; d < pairs_end; d += 2) {
+            sum_even = u8_pin(sum_even + static_cast<double>(q[d]));
+            sum_odd = u8_pin(sum_odd + static_cast<double>(q[d + 1]));
+        }
+        double sum = u8_pin(sum_even + sum_odd);
+        if (pairs_end < dims_) sum = u8_pin(sum + static_cast<double>(q[pairs_end]));
+        q_mean_ = u8_pin(sum / static_cast<double>(dims_));
+        centered_query_.resize(dims_);
+        double cs_even = 0.0, cs_odd = 0.0, cn_even = 0.0, cn_odd = 0.0;
+        for (size_t d = 0; d < pairs_end; d += 2) {
+            const double c0 = u8_pin(static_cast<double>(q[d]) - q_mean_);
+            const double c1 = u8_pin(static_cast<double>(q[d + 1]) - q_mean_);
+            centered_query_[d] = static_cast<float>(c0);
+            centered_query_[d + 1] = static_cast<float>(c1);
+            cs_even = u8_pin(cs_even + c0);
+            cs_odd = u8_pin(cs_odd + c1);
+            cn_even = u8_pin(u8_pin(c0 * c0) + cn_even);
+            cn_odd = u8_pin(u8_pin(c1 * c1) + cn_odd);
+        }
+        double csum = u8_pin(cs_even + cs_odd);
+        double cnorm2 = u8_pin(cn_even + cn_odd);
+        if (pairs_end < dims_) {
+            const double c = u8_pin(static_cast<double>(q[pairs_end]) - q_mean_);
+            centered_query_[pairs_end] = static_cast<float>(c);
+            csum = u8_pin(csum + c);
+            cnorm2 = u8_pin(u8_pin(c * c) + cnorm2);
+        }
+        q_centered_sum_ = csum;
+        q_centered_norm2_ = cnorm2;
+#else
         double sum = 0.0;
         for (size_t d = 0; d < dims_; d++) sum += cached_query_[d];
         q_mean_ = sum / static_cast<double>(dims_);
@@ -1320,6 +1419,7 @@ private:
         }
         q_centered_sum_ = csum;
         q_centered_norm2_ = cnorm2;
+#endif
         // Error bound for query_dot_bytes(): a float32 dot product whose
         // longest rounding chain has n steps is within gamma_n * sum|q~_d * x_d|
         // of the exact value (gamma_n = n*u / (1 - n*u), u = 2^-24), and
@@ -1327,8 +1427,8 @@ private:
         // SIMD each lane accumulates dims/16 terms, then 2 vector adds, 3
         // lane adds and the scalar tail; without it the chain is every
         // dimension. One more step covers the rounded product when the
-        // multiply-add is not fused.
-#ifdef UINT8_HNSW_WASM_SIMD
+        // multiply-add is not fused. The x86 kernel uses the same lanes.
+#if defined(UINT8_HNSW_WASM_SIMD) || defined(UINT8_HNSW_X86_QUERY_KERNELS)
         const double chain = static_cast<double>(dims_ / 16 + 5 + dims_ % 16 + 1);
 #else
         const double chain = static_cast<double>(dims_ + 1);
@@ -1359,8 +1459,22 @@ private:
                                      wasm_f32x4_add(qacc2, qacc3));
         qsum = wasm_f32x4_extract_lane(qacc, 0) + wasm_f32x4_extract_lane(qacc, 1) +
                wasm_f32x4_extract_lane(qacc, 2) + wasm_f32x4_extract_lane(qacc, 3);
+#elif defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        __m256 a01 = _mm256_setzero_ps(), a23 = a01;
+        for (; d + 16 <= dims_; d += 16) {
+            a01 = u8_pin(_mm256_add_ps(a01, _mm256_loadu_ps(query + d)));
+            a23 = u8_pin(_mm256_add_ps(a23, _mm256_loadu_ps(query + d + 8)));
+        }
+        // WASM reduces this one as ((acc0 + acc1) + acc2) + acc3.
+        __m128 acc = u8_add4(u8_add4(u8_add4(u8_low4(a01), u8_high4(a01)), u8_low4(a23)), u8_high4(a23));
+        qsum = u8_lane_sum(acc);
+        if (dims_ - d >= 4) {
+            __m128 v = _mm_set_ps(0.0f, 0.0f, 0.0f, qsum);
+            for (; d + 4 <= dims_; d += 4) v = u8_add4(v, _mm_loadu_ps(query + d));
+            qsum = u8_pair_sum(v);
+        }
 #endif
-        for (; d < dims_; d++) qsum += query[d];
+        for (; d < dims_; d++) qsum = u8_pin(qsum + query[d]);
         return qsum;
     }
 
@@ -1382,8 +1496,34 @@ private:
         v128_t acc = wasm_f32x4_add(wasm_f32x4_add(acc0, acc1), wasm_f32x4_add(acc2, acc3));
         raw = wasm_f32x4_extract_lane(acc, 0) + wasm_f32x4_extract_lane(acc, 1) +
               wasm_f32x4_extract_lane(acc, 2) + wasm_f32x4_extract_lane(acc, 3);
+#elif defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        // Multiply, then add, unfused: the default WASM build has no fused
+        // multiply-add.
+        __m256 a01 = _mm256_setzero_ps(), a23 = a01;
+        for (; d + 16 <= dims_; d += 16) {
+            __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(bytes + d));
+            __m256 x01 = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(v));
+            __m256 x23 = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_unpackhi_epi64(v, v)));
+            __m256 p01 = u8_pin(_mm256_mul_ps(_mm256_loadu_ps(query + d), x01));
+            __m256 p23 = u8_pin(_mm256_mul_ps(_mm256_loadu_ps(query + d + 8), x23));
+            a01 = u8_pin(_mm256_add_ps(a01, p01));
+            a23 = u8_pin(_mm256_add_ps(a23, p23));
+        }
+        // WASM reduces this one as ((acc2 + acc3) + acc1) + acc0.
+        __m128 acc = u8_add4(u8_add4(u8_add4(u8_low4(a23), u8_high4(a23)), u8_high4(a01)), u8_low4(a01));
+        raw = u8_lane_sum(acc);
+        if (dims_ - d >= 4) {
+            __m128 v = _mm_set_ps(0.0f, 0.0f, 0.0f, raw);
+            for (; d + 4 <= dims_; d += 4) {
+                int32_t four;
+                memcpy(&four, bytes + d, 4);
+                __m128 x = _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(four)));
+                v = u8_add4(v, u8_pin(_mm_mul_ps(_mm_loadu_ps(query + d), x)));
+            }
+            raw = u8_pair_sum(v);
+        }
 #endif
-        for (; d < dims_; d++) raw += query[d] * static_cast<float>(bytes[d]);
+        for (; d < dims_; d++) raw = u8_pin(raw + u8_pin(query[d] * static_cast<float>(bytes[d])));
         return raw;
     }
 
@@ -1406,6 +1546,27 @@ private:
         memcpy(&sum_x, rec + 8, 4);
         memcpy(&sum_x2, rec + 12, 4);
         const float dot = query_dot_bytes(centered_query_.data(), rec + ROW_HEADER);
+#if defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        // The formula below, grouped as the WASM build computes it.
+        {
+            const double sd = s;
+            const double oc = u8_pin(static_cast<double>(o) - q_mean_);
+            const double magnitude = u8_pin(
+                u8_pin(q_centered_norm2_ + u8_pin(u8_pin(sd * sd) * static_cast<double>(sum_x2)))
+                + u8_pin(u8_pin(oc * oc) * static_cast<double>(dims_)));
+            const double cross = u8_pin(u8_pin(oc * 2.0)
+                * u8_pin(u8_pin(static_cast<double>(sum_x) * sd) - q_centered_sum_));
+            const double dist = u8_pin(
+                u8_pin(magnitude + u8_pin(u8_pin(sd * -2.0) * static_cast<double>(dot))) + cross);
+            const double slack = u8_pin(magnitude * 0x1p-50);
+            if (dist <= u8_pin(u8_pin(u8_pin(magnitude * dot_gamma_) + slack) * 64.0)) {
+                const double err = u8_pin(u8_pin(u8_pin(std::sqrt(static_cast<double>(sum_x2)) * sd)
+                    * dot_error_scale_) + slack);
+                if (dist <= u8_pin(err * 64.0)) return asymmetric_l2(cached_query_, id);
+            }
+            return static_cast<float>(dist);
+        }
+#endif
         const double sd = s;
         const double oc = static_cast<double>(o) - q_mean_;
         const double magnitude = q_centered_norm2_ + static_cast<double>(dims_) * oc * oc
@@ -1428,7 +1589,11 @@ private:
         float s, o;
         memcpy(&s, rec, 4);
         memcpy(&o, rec + 4, 4);
+#if defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        float dot = u8_pin(u8_pin(s * query_dot_bytes(cached_query_, rec + ROW_HEADER)) + u8_pin(o * q_sum_));
+#else
         float dot = o * q_sum_ + s * query_dot_bytes(cached_query_, rec + ROW_HEADER);
+#endif
         if (dot > 1.0f) dot = 1.0f;
         else if (dot < -1.0f) dot = -1.0f;
         return 1.0f - dot;
@@ -1507,100 +1672,41 @@ private:
                                      wasm_f32x4_add(qacc2, qacc3));
         qsum = wasm_f32x4_extract_lane(qacc, 0) + wasm_f32x4_extract_lane(qacc, 1) +
                wasm_f32x4_extract_lane(qacc, 2) + wasm_f32x4_extract_lane(qacc, 3);
-#elif defined(UINT8_HNSW_AVX512_SIMD)
-        __m512 acc0 = _mm512_setzero_ps();
-        __m512 acc1 = _mm512_setzero_ps();
-        __m512 acc2 = _mm512_setzero_ps();
-        __m512 acc3 = _mm512_setzero_ps();
-        __m512 qacc0 = _mm512_setzero_ps();
-        __m512 qacc1 = _mm512_setzero_ps();
-        __m512 qacc2 = _mm512_setzero_ps();
-        __m512 qacc3 = _mm512_setzero_ps();
-
-        for (; d + 64 <= dims_; d += 64) {
-            __m512 ff0 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d))));
-            __m512 y0 = _mm512_loadu_ps(query + d);
-            acc0 = _mm512_fmadd_ps(y0, ff0, acc0);
-            qacc0 = _mm512_add_ps(qacc0, y0);
-
-            __m512 ff1 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 16))));
-            __m512 y1 = _mm512_loadu_ps(query + d + 16);
-            acc1 = _mm512_fmadd_ps(y1, ff1, acc1);
-            qacc1 = _mm512_add_ps(qacc1, y1);
-
-            __m512 ff2 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 32))));
-            __m512 y2 = _mm512_loadu_ps(query + d + 32);
-            acc2 = _mm512_fmadd_ps(y2, ff2, acc2);
-            qacc2 = _mm512_add_ps(qacc2, y2);
-
-            __m512 ff3 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 48))));
-            __m512 y3 = _mm512_loadu_ps(query + d + 48);
-            acc3 = _mm512_fmadd_ps(y3, ff3, acc3);
-            qacc3 = _mm512_add_ps(qacc3, y3);
+#elif defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        // The WASM build's order: the dot as query_dot_bytes() computes it
+        // and sum(q) as kernel_order_sum() does, in one pass, unfused.
+        __m256 a01 = _mm256_setzero_ps(), a23 = a01, q01 = a01, q23 = a01;
+        for (; d + 16 <= dims_; d += 16) {
+            __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d));
+            __m256 x01 = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(v));
+            __m256 x23 = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_unpackhi_epi64(v, v)));
+            __m256 y01 = _mm256_loadu_ps(query + d);
+            __m256 y23 = _mm256_loadu_ps(query + d + 8);
+            a01 = u8_pin(_mm256_add_ps(a01, u8_pin(_mm256_mul_ps(y01, x01))));
+            a23 = u8_pin(_mm256_add_ps(a23, u8_pin(_mm256_mul_ps(y23, x23))));
+            q01 = u8_pin(_mm256_add_ps(q01, y01));
+            q23 = u8_pin(_mm256_add_ps(q23, y23));
         }
-
-        __m512 acc = _mm512_add_ps(_mm512_add_ps(acc0, acc1), _mm512_add_ps(acc2, acc3));
-        alignas(64) float tmp[16];
-        _mm512_store_ps(tmp, acc);
-        for (int i = 0; i < 16; ++i) raw += tmp[i];
-        __m512 qacc = _mm512_add_ps(_mm512_add_ps(qacc0, qacc1), _mm512_add_ps(qacc2, qacc3));
-        alignas(64) float qtmp[16];
-        _mm512_store_ps(qtmp, qacc);
-        for (int i = 0; i < 16; ++i) qsum += qtmp[i];
-#elif defined(UINT8_HNSW_AVX2_SIMD)
-        __m256 acc0 = _mm256_setzero_ps();
-        __m256 acc1 = _mm256_setzero_ps();
-        __m256 acc2 = _mm256_setzero_ps();
-        __m256 acc3 = _mm256_setzero_ps();
-        __m256 qacc0 = _mm256_setzero_ps();
-        __m256 qacc1 = _mm256_setzero_ps();
-        __m256 qacc2 = _mm256_setzero_ps();
-        __m256 qacc3 = _mm256_setzero_ps();
-
-        for (; d + 32 <= dims_; d += 32) {
-            __m128i bytes0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d));
-            __m256i u16_0 = _mm256_cvtepu8_epi16(bytes0);
-            __m256i i32_0 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(u16_0));
-            __m256i i32_1 = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(u16_0, 1));
-
-            __m256 ff0 = _mm256_cvtepi32_ps(i32_0);
-            __m256 y0 = _mm256_loadu_ps(query + d);
-            acc0 = _mm256_add_ps(acc0, _mm256_mul_ps(y0, ff0));
-            qacc0 = _mm256_add_ps(qacc0, y0);
-
-            __m256 ff1 = _mm256_cvtepi32_ps(i32_1);
-            __m256 y1 = _mm256_loadu_ps(query + d + 8);
-            acc1 = _mm256_add_ps(acc1, _mm256_mul_ps(y1, ff1));
-            qacc1 = _mm256_add_ps(qacc1, y1);
-
-            __m128i bytes1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 16));
-            __m256i u16_1 = _mm256_cvtepu8_epi16(bytes1);
-            __m256i i32_2 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(u16_1));
-            __m256i i32_3 = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(u16_1, 1));
-
-            __m256 ff2 = _mm256_cvtepi32_ps(i32_2);
-            __m256 y2 = _mm256_loadu_ps(query + d + 16);
-            acc2 = _mm256_add_ps(acc2, _mm256_mul_ps(y2, ff2));
-            qacc2 = _mm256_add_ps(qacc2, y2);
-
-            __m256 ff3 = _mm256_cvtepi32_ps(i32_3);
-            __m256 y3 = _mm256_loadu_ps(query + d + 24);
-            acc3 = _mm256_add_ps(acc3, _mm256_mul_ps(y3, ff3));
-            qacc3 = _mm256_add_ps(qacc3, y3);
+        raw = u8_lane_sum(u8_add4(u8_add4(u8_add4(u8_low4(a23), u8_high4(a23)), u8_high4(a01)), u8_low4(a01)));
+        qsum = u8_lane_sum(u8_add4(u8_add4(u8_add4(u8_low4(q01), u8_high4(q01)), u8_low4(q23)), u8_high4(q23)));
+        if (dims_ - d >= 4) {
+            __m128 w = _mm_set_ps(0.0f, 0.0f, 0.0f, raw);
+            __m128 v = _mm_set_ps(0.0f, 0.0f, 0.0f, qsum);
+            for (; d + 4 <= dims_; d += 4) {
+                int32_t four;
+                memcpy(&four, data + d, 4);
+                __m128 x = _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(four)));
+                __m128 y = _mm_loadu_ps(query + d);
+                w = u8_add4(w, u8_pin(_mm_mul_ps(y, x)));
+                v = u8_add4(v, y);
+            }
+            raw = u8_pair_sum(w);
+            qsum = u8_pair_sum(v);
         }
-
-        __m256 acc = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
-        alignas(32) float tmp[8];
-        _mm256_store_ps(tmp, acc);
-        raw = tmp[0] + tmp[1] + tmp[2] + tmp[3] + tmp[4] + tmp[5] + tmp[6] + tmp[7];
-        __m256 qacc = _mm256_add_ps(_mm256_add_ps(qacc0, qacc1), _mm256_add_ps(qacc2, qacc3));
-        alignas(32) float qtmp[8];
-        _mm256_store_ps(qtmp, qacc);
-        qsum = qtmp[0] + qtmp[1] + qtmp[2] + qtmp[3] + qtmp[4] + qtmp[5] + qtmp[6] + qtmp[7];
+        for (; d < dims_; d++) {
+            raw = u8_pin(raw + u8_pin(query[d] * static_cast<float>(data[d])));
+            qsum = u8_pin(qsum + query[d]);
+        }
 #elif defined(UINT8_HNSW_SSE2_SIMD)
         __m128 acc0 = _mm_setzero_ps();
         __m128 acc1 = _mm_setzero_ps();
@@ -1643,7 +1749,11 @@ private:
             raw += query[d] * static_cast<float>(data[d]);
             qsum += query[d];
         }
+#if defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        float dot = u8_pin(u8_pin(raw * s) + u8_pin(qsum * o));
+#else
         float dot = o * qsum + s * raw;
+#endif
         if (dot > 1.0f) dot = 1.0f;
         else if (dot < -1.0f) dot = -1.0f;
         return 1.0f - dot;
@@ -1694,88 +1804,40 @@ private:
                                     wasm_f32x4_add(acc2, acc3));
         sum = wasm_f32x4_extract_lane(acc, 0) + wasm_f32x4_extract_lane(acc, 1) +
               wasm_f32x4_extract_lane(acc, 2) + wasm_f32x4_extract_lane(acc, 3);
-#elif defined(UINT8_HNSW_AVX512_SIMD)
-        __m512 acc0 = _mm512_setzero_ps();
-        __m512 acc1 = _mm512_setzero_ps();
-        __m512 acc2 = _mm512_setzero_ps();
-        __m512 acc3 = _mm512_setzero_ps();
-        __m512 v_scale = _mm512_set1_ps(s);
-        __m512 v_offset = _mm512_set1_ps(o);
-
-        for (; d + 64 <= dims_; d += 64) {
-            __m512 ff0 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d))));
-            __m512 val0 = _mm512_add_ps(v_offset, _mm512_mul_ps(ff0, v_scale));
-            __m512 diff0 = _mm512_sub_ps(_mm512_loadu_ps(query + d), val0);
-            acc0 = _mm512_add_ps(acc0, _mm512_mul_ps(diff0, diff0));
-
-            __m512 ff1 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 16))));
-            __m512 val1 = _mm512_add_ps(v_offset, _mm512_mul_ps(ff1, v_scale));
-            __m512 diff1 = _mm512_sub_ps(_mm512_loadu_ps(query + d + 16), val1);
-            acc1 = _mm512_add_ps(acc1, _mm512_mul_ps(diff1, diff1));
-
-            __m512 ff2 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 32))));
-            __m512 val2 = _mm512_add_ps(v_offset, _mm512_mul_ps(ff2, v_scale));
-            __m512 diff2 = _mm512_sub_ps(_mm512_loadu_ps(query + d + 32), val2);
-            acc2 = _mm512_add_ps(acc2, _mm512_mul_ps(diff2, diff2));
-
-            __m512 ff3 = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(
-                _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 48))));
-            __m512 val3 = _mm512_add_ps(v_offset, _mm512_mul_ps(ff3, v_scale));
-            __m512 diff3 = _mm512_sub_ps(_mm512_loadu_ps(query + d + 48), val3);
-            acc3 = _mm512_add_ps(acc3, _mm512_mul_ps(diff3, diff3));
+#elif defined(UINT8_HNSW_X86_QUERY_KERNELS)
+        // The WASM build's order. Its 16-wide loop computes the difference
+        // as (q - offset) - scale*x; the tails keep q - (offset + scale*x).
+        // All unfused.
+        const __m256 v_scale = _mm256_set1_ps(s), v_offset = _mm256_set1_ps(o);
+        __m256 a01 = _mm256_setzero_ps(), a23 = a01;
+        for (; d + 16 <= dims_; d += 16) {
+            __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d));
+            __m256 x01 = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(v));
+            __m256 x23 = _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_unpackhi_epi64(v, v)));
+            __m256 d01 = u8_pin(_mm256_sub_ps(u8_pin(_mm256_sub_ps(_mm256_loadu_ps(query + d), v_offset)),
+                                              u8_pin(_mm256_mul_ps(v_scale, x01))));
+            __m256 d23 = u8_pin(_mm256_sub_ps(u8_pin(_mm256_sub_ps(_mm256_loadu_ps(query + d + 8), v_offset)),
+                                              u8_pin(_mm256_mul_ps(v_scale, x23))));
+            a01 = u8_pin(_mm256_add_ps(a01, u8_pin(_mm256_mul_ps(d01, d01))));
+            a23 = u8_pin(_mm256_add_ps(a23, u8_pin(_mm256_mul_ps(d23, d23))));
         }
-
-        __m512 acc = _mm512_add_ps(_mm512_add_ps(acc0, acc1), _mm512_add_ps(acc2, acc3));
-        alignas(64) float tmp[16];
-        _mm512_store_ps(tmp, acc);
-        for (int i = 0; i < 16; ++i) sum += tmp[i];
-#elif defined(UINT8_HNSW_AVX2_SIMD)
-        __m256 acc0 = _mm256_setzero_ps();
-        __m256 acc1 = _mm256_setzero_ps();
-        __m256 acc2 = _mm256_setzero_ps();
-        __m256 acc3 = _mm256_setzero_ps();
-        __m256 v_scale = _mm256_set1_ps(s);
-        __m256 v_offset = _mm256_set1_ps(o);
-
-        for (; d + 32 <= dims_; d += 32) {
-            __m128i bytes0 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d));
-            __m256i u16_0 = _mm256_cvtepu8_epi16(bytes0);
-            __m256i i32_0 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(u16_0));
-            __m256i i32_1 = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(u16_0, 1));
-
-            __m256 ff0 = _mm256_cvtepi32_ps(i32_0);
-            __m256 val0 = _mm256_add_ps(v_offset, _mm256_mul_ps(ff0, v_scale));
-            __m256 diff0 = _mm256_sub_ps(_mm256_loadu_ps(query + d), val0);
-            acc0 = _mm256_add_ps(acc0, _mm256_mul_ps(diff0, diff0));
-
-            __m256 ff1 = _mm256_cvtepi32_ps(i32_1);
-            __m256 val1 = _mm256_add_ps(v_offset, _mm256_mul_ps(ff1, v_scale));
-            __m256 diff1 = _mm256_sub_ps(_mm256_loadu_ps(query + d + 8), val1);
-            acc1 = _mm256_add_ps(acc1, _mm256_mul_ps(diff1, diff1));
-
-            __m128i bytes1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(data + d + 16));
-            __m256i u16_1 = _mm256_cvtepu8_epi16(bytes1);
-            __m256i i32_2 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(u16_1));
-            __m256i i32_3 = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(u16_1, 1));
-
-            __m256 ff2 = _mm256_cvtepi32_ps(i32_2);
-            __m256 val2 = _mm256_add_ps(v_offset, _mm256_mul_ps(ff2, v_scale));
-            __m256 diff2 = _mm256_sub_ps(_mm256_loadu_ps(query + d + 16), val2);
-            acc2 = _mm256_add_ps(acc2, _mm256_mul_ps(diff2, diff2));
-
-            __m256 ff3 = _mm256_cvtepi32_ps(i32_3);
-            __m256 val3 = _mm256_add_ps(v_offset, _mm256_mul_ps(ff3, v_scale));
-            __m256 diff3 = _mm256_sub_ps(_mm256_loadu_ps(query + d + 24), val3);
-            acc3 = _mm256_add_ps(acc3, _mm256_mul_ps(diff3, diff3));
+        sum = u8_lane_sum(u8_add4(u8_add4(u8_add4(u8_low4(a23), u8_high4(a23)), u8_high4(a01)), u8_low4(a01)));
+        if (dims_ - d >= 4) {
+            const __m128 s4 = _mm_set1_ps(s), o4 = _mm_set1_ps(o);
+            __m128 v = _mm_set_ps(0.0f, 0.0f, 0.0f, sum);
+            for (; d + 4 <= dims_; d += 4) {
+                int32_t four;
+                memcpy(&four, data + d, 4);
+                __m128 x = _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128(four)));
+                __m128 diff = u8_pin(_mm_sub_ps(_mm_loadu_ps(query + d), u8_pin(_mm_add_ps(o4, u8_pin(_mm_mul_ps(s4, x))))));
+                v = u8_add4(v, u8_pin(_mm_mul_ps(diff, diff)));
+            }
+            sum = u8_pair_sum(v);
         }
-
-        __m256 acc = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
-        alignas(32) float tmp[8];
-        _mm256_store_ps(tmp, acc);
-        sum = tmp[0] + tmp[1] + tmp[2] + tmp[3] + tmp[4] + tmp[5] + tmp[6] + tmp[7];
+        for (; d < dims_; d++) {
+            const float diff = u8_pin(query[d] - u8_pin(o + u8_pin(s * static_cast<float>(data[d]))));
+            sum = u8_pin(sum + u8_pin(diff * diff));
+        }
 #elif defined(UINT8_HNSW_SSE2_SIMD)
         __m128 acc0 = _mm_setzero_ps();
         __m128 acc1 = _mm_setzero_ps();
