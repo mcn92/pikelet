@@ -91,3 +91,22 @@ section('tokenizer: format characters inside a word are removed, as BERT\'s clea
   check('an unassigned code point is kept, as HF keeps it', wp.encode('a͸b').includes(UNK));
   check('a format character newer than HF\'s tables (U+0890) is kept', wp.encode('a࢐b').includes(UNK));
 }
+
+section('tokenizer: character classes are pinned to Unicode 14.0, not the runtime\'s version');
+{
+  const wp = createWordPiece(fs.readFileSync(path.join(ROOT, 'packages/pikelet/src/inline-encoder/vocab.txt'), 'utf8'));
+  const same = (a, b) => JSON.stringify(wp.encode(a)) === JSON.stringify(wp.encode(b));
+  const UNK = 100;
+  // U+1171E was a nonspacing mark in 14.0 and is a spacing mark from
+  // Unicode 16, so a runtime's own \p{Mn} keeps it on Node 22 and later.
+  check('a mark that is Mn in 14.0 (U+1171E) is stripped on every runtime', same('a\u{1171E}b', 'ab'));
+  // U+1ACF, a combining mark added in Unicode 17, is unassigned in 14.0:
+  // it stays in the word, as an unknown character would.
+  check('a mark added after 14.0 (U+1ACF) is not stripped', same('a᫏b', 'a͸b') && wp.encode('a᫏b').includes(UNK));
+  // U+2E55, a bracket added in 14.0, is punctuation and splits the word.
+  check('punctuation assigned in 14.0 (U+2E55) splits a word', wp.encode('a⹕b').length === 5);
+  check('a capital sigma lowercases to σ, never to the final form ς, as HF does', same('ΟΔΟΣ', 'οδοσ') && !same('ΟΔΟΣ', 'οδος'));
+  check('CJK Extension C ideographs are split one per token, as HF does',
+    JSON.stringify(wp.encode('a\u{2A700}\u{2A700}b')) === JSON.stringify([101, 1037, UNK, UNK, 1038, 102]));
+  check('accents are still stripped', same('café naïve résumé', 'cafe naive resume'));
+}

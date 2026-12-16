@@ -290,6 +290,19 @@ The vocabulary is bert-base-uncased's (Apache-2.0, Google), unmodified.
 A pack therefore redistributes both under Apache-2.0; the repository's
 NOTICE file credits them.
 
+**Tokenization** is BERT's uncased WordPiece, as Hugging Face's
+`BertNormalizer` and `BertPreTokenizer` do it: control, format and
+private-use characters removed; CJK ideographs split one per token;
+NFD with nonspacing marks removed; lowercased one character at a time (a
+capital sigma always becomes σ); split at whitespace and punctuation;
+greedy longest-match pieces. Character classes are pinned to
+**Unicode 14.0**, so a reader produces the same token ids on every
+runtime, whatever Unicode version that runtime's own tables carry. A
+character unassigned in 14.0 is treated as unknown: kept in its word,
+not decomposed, stripped, lowercased or split on. Hugging Face's
+tokenizer uses older tables, so ids differ from it for about 490 marks
+and punctuation characters added or reclassified since roughly Unicode 8.
+
 The declaration carries **test vectors**: query texts with the embeddings
 the build produced. When the reader loads the encoder it embeds each one
 and refuses to serve if any component differs beyond the declared
