@@ -3,7 +3,11 @@
 Copyright 2026 Matthew Noonan. This specification is part of the Pikelet
 project and is licensed under the Apache License 2.0 (see `LICENSE`).
 
-**Status:** Not frozen
+**Status:** Frozen. Format version 2 of this profile is the vector index of
+`.pikelet` format 2 ([FORMAT.md](../FORMAT.md#format-2-is-frozen)): every
+future reader opens it, and the meaning of its bytes will not change.
+Sections 2, 3 and 8 are normative; sections 4, 6 and 7 are guidance and
+design record.
 **Profile of:** the Search Artifact Contract (`SEARCH_ARTIFACT_CONTRACT.md`)
 **File extension:** `.pikelet-sketch`
 **Magic:** `PSA1` (`0x31415350`, little-endian u32)
@@ -40,7 +44,8 @@ All integers are little-endian. All offsets are absolute byte positions.
 [..., offsetsEnd)               offsets   count x f32
 [..., sketchesEnd)              sketches  count x sketchDims x sketchBits/8 bytes
 [..., vectorsOffset)            padding to 16-byte alignment (zero bytes)
-[vectorsOffset, end)            vectors   count x dim bytes (u8 rows)
+[vectorsOffset, end)            vectors   u8 rows, count x dim bytes, in blocks
+                                          each led by a digest page (section 2.4)
 ```
 
 Everything before `vectorsOffset` is the **resident prefix**. A reader
@@ -53,14 +58,14 @@ eagerly.
 | Offset | Type | Field | Notes |
 | ---: | --- | --- | --- |
 | 0 | u32 | magic | `0x31415350` (`PSA1`) |
-| 4 | u32 | formatVersion | `1`, or `2` with per-row integrity (section 2.4); readers MUST reject other values |
+| 4 | u32 | formatVersion | `2` (per-row integrity, section 2.4); readers MUST reject other values, including `1` (no per-row digests; refused since 0.17) |
 | 8 | u32 | kind | `1` = u8 affine rows (the only defined kind) |
 | 12 | u32 | metric | `0` = L2, `1` = cosine |
 | 16 | u32 | dim | full vector dimensionality |
 | 20 | u32 | count | number of vectors; row id range is `[0, count)` |
 | 24 | u32 | sketchDims | pooled dimensionality; MUST divide `dim` |
 | 28 | u32 | sketchBits | `4` or `8` |
-| 32 | u32 | scalesOffset | always `256` in v1 |
+| 32 | u32 | scalesOffset | always `256` |
 | 36 | u32 | offsetsOffset | |
 | 40 | u32 | sketchesOffset | |
 | 44 | u32 | vectorsOffset | 16-byte aligned |
@@ -69,10 +74,53 @@ eagerly.
 | 88 | 32 bytes | vectorsSha256 | SHA-256 of the vectors segment |
 | 120 | u32 | recommendedRerank | producer's suggested top-C (see 4.3); `0` = unset |
 | 124..168 | — | staged residency extension | micro-tier fields and stage-1 hash (section 8); all zero when the extension is absent |
-| 168 | u32 | rowsPerBlock | v2 only (section 2.4); rows per digest block, `[1, 4096]` |
-| 172 | u32 | rowDigestBytes | v2 only; truncated per-row digest size, `[8, 32]` (readers accept the full range for backward compatibility; conforming builders MUST NOT emit below 16 — see 2.4) |
-| 176 | u32 | pageTableOffset | v2 only; start of the page-hash table, exactly at the end of the sketch tiers |
-| 180..256 | — | reserved | MUST be zero; readers MUST ignore |
+| 168 | u32 | rowsPerBlock | section 2.4; rows per digest block, `[1, 4096]` |
+| 172 | u32 | rowDigestBytes | truncated per-row digest size, `[8, 32]` (readers accept the full range for backward compatibility; conforming builders MUST NOT emit below 16 — see 2.4) |
+| 176 | u32 | pageTableOffset | start of the page-hash table, exactly at the end of the sketch tiers |
+| 180..256 | — | reserved | producers MUST write zero; readers MUST ignore (section 2.5) |
+
+### 2.2 Row encoding
+
+Vectors are stored as row-wise affine u8, identical to the engine's
+quantized backend: the real value of dimension `d` of row `i` is
+
+```
+value(i, d) = offsets[i] + scales[i] * row_i[d]
+```
+
+where `row_i` is row `i`'s `dim` bytes in the vectors region (section 2.4
+gives where they sit). `scales` and `offsets` are IEEE-754 binary32. How a producer chooses them
+is not part of the format. Only rows are quantized: a query stays in
+float and is compared with the dequantized row (asymmetric distance,
+section 3).
+
+For `metric = cosine`, the producer MUST normalize each vector to unit L2
+norm **before** quantization, and readers normalize queries before use.
+
+### 2.3 Sketch encoding
+
+The sketch of row `i` is produced by mean-pooling adjacent groups of
+`pool = dim / sketchDims` quantized bytes:
+
+```
+pooled(i, sd) = round( mean( row_i[sd*pool .. (sd+1)*pool - 1] ) )
+```
+
+Pooling commutes with the affine dequantization — the mean of
+`offset + scale*b` over a group equals `offset + scale*mean(b)` — so the
+sketch reuses each row's `scales[i]` / `offsets[i]` unchanged. No
+codebooks, no training step.
+
+- `sketchBits = 8`: store `pooled` directly, one byte per sketch dimension.
+- `sketchBits = 4`: store `q = min(15, round(pooled / 17))` in a nibble;
+  reconstruct as `q * 17`. Two sketch dimensions per byte, **low nibble
+  first** (dimension `2k` in bits 0–3, `2k+1` in bits 4–7). Rows are
+  nibble-aligned: `sketchDims` MUST be even when `sketchBits = 4`.
+
+Producers SHOULD choose `sketchDims` so that pooling preserves ranking
+quality on their data; 2:1 pooling is the measured reference point for
+SIFT-class vectors (4:1 measurably degrades recall, per project
+measurement notes kept internally).
 
 ### 2.4 Per-row integrity (format version 2)
 
@@ -106,8 +154,7 @@ reported as unverified. Defaults (16 rows, 16-byte digests) were chosen by
 the 2026-08-25 access-pattern measurement
 (`docs/measurements/row-commitments/ROW_COMMITMENT_MEASUREMENT.md`):
 digests ride inside existing coalesced runs at ~0% latency overhead and
-+4.2% file size. Version-1 files remain valid; readers report which
-stance a file carries.
++4.2% file size.
 
 Integrity stance: the two whole-segment hashes let a reader verify the
 resident prefix after loading it and the vectors segment after a full
@@ -115,9 +162,8 @@ download. The reference reader verifies `residentSha256` at open (default
 on, fail-closed when verification is requested but no crypto backend
 exists) and exposes `verifyVectors()` to check the vectors segment on
 demand, streamed in bounded chunks where the runtime provides a streaming
-hash. On **format 1** the hashes did not make individual range reads
-verifiable — the transitional stance shared with the snapshot and range
-profiles; readers refuse format 1 since 0.17. **Format 2** (section 2.4) closes that per-read: every fetched
+hash. Those whole-segment hashes do not make an individual range read
+verifiable; the per-row digests above do: every fetched
 row is verified against its digest page, and the page against the
 resident page-hash table, before it can influence a result. A bare v2
 file's chain still terminates in its own header, so an attacker who can
@@ -126,42 +172,14 @@ defeats it; anchoring the header externally — the complete profile's
 `index.headerSha256` manifest commitment — extends the chain to a
 content-addressed identity.
 
-### 2.2 Row encoding
+### 2.5 Reserved bytes and unknown values
 
-Vectors are stored as row-wise affine u8, identical to the engine's
-quantized backend: the real value of dimension `d` of row `i` is
-
-```
-value(i, d) = offsets[i] + scales[i] * vectors[i*dim + d]
-```
-
-For `metric = cosine`, the producer MUST normalize each vector to unit L2
-norm **before** quantization, and readers normalize queries before use.
-
-### 2.3 Sketch encoding
-
-The sketch of row `i` is produced by mean-pooling adjacent groups of
-`pool = dim / sketchDims` quantized bytes:
-
-```
-pooled(i, sd) = round( mean( vectors[i*dim + sd*pool .. i*dim + (sd+1)*pool - 1] ) )
-```
-
-Pooling commutes with the affine dequantization — the mean of
-`offset + scale*b` over a group equals `offset + scale*mean(b)` — so the
-sketch reuses each row's `scales[i]` / `offsets[i]` unchanged. No
-codebooks, no training step.
-
-- `sketchBits = 8`: store `pooled` directly, one byte per sketch dimension.
-- `sketchBits = 4`: store `q = min(15, round(pooled / 17))` in a nibble;
-  reconstruct as `q * 17`. Two sketch dimensions per byte, **low nibble
-  first** (dimension `2k` in bits 0–3, `2k+1` in bits 4–7). Rows are
-  nibble-aligned: `sketchDims` MUST be even when `sketchBits = 4`.
-
-Producers SHOULD choose `sketchDims` so that pooling preserves ranking
-quality on their data; 2:1 pooling is the measured reference point for
-SIFT-class vectors (4:1 measurably degrades recall, per project
-measurement notes kept internally).
+The format has no flag fields. Reserved bytes are written as zero and
+ignored on read, so a reader that ignores them is always correct; an
+addition may give them a meaning only on those terms. Any other field
+outside its defined values (an unknown `formatVersion`, `kind`, `metric`
+or `sketchBits`, or a geometry that does not add up) makes the file
+unreadable, and the reader MUST refuse it.
 
 ## 3. Execution semantics
 
@@ -175,19 +193,21 @@ A conforming reader executes `search(query, k, C)` as:
    L2 = sum of squared differences against `qpool`; cosine = `1 - dot`,
    with the dot clamped to `[-1, 1]`. Select the `C` rows with the
    smallest sketch distance. Ties MAY break arbitrarily.
-3. **One fetch round.** Fetch the byte ranges
-   `[vectorsOffset + i*dim, vectorsOffset + (i+1)*dim)` for the selected
-   rows. Readers SHOULD coalesce adjacent/near ranges and issue the
+3. **One fetch round.** Fetch the selected rows, each with its block's
+   digest page (section 2.4 gives a row's position and what a read must
+   span). Readers SHOULD coalesce adjacent/near ranges and issue the
    resulting requests concurrently; there is no ordering dependency
-   between any of them. Coalescing gaps SHOULD be small (0–4096 bytes):
-   candidates are scattered, and large gaps fetch filler without reducing
-   round count (measured: gap 65536 costs ~17x the bytes of gap 0 at
-   C=300 on SIFT1M).
-4. **Exact rerank.** Compute the full asymmetric distance for each fetched
-   row using the resident `scales`/`offsets`. Return the top `k` ascending
-   by distance. Reported distances follow the engine contract: L2 readers
-   report Euclidean distance (or squared, if declared); cosine readers
-   report `1 - cos`.
+   between any of them. The coalescing gap is the reader's choice and
+   trades bytes for requests: candidates are scattered, so a large gap
+   fetches filler (measured: gap 65536 costs ~17x the bytes of gap 0 at
+   C=300 on SIFT1M) but can save requests on a high-latency host.
+4. **Exact rerank.** For each fetched row `i`, with `x[d] = offsets[i] +
+   scales[i] * row_i[d]` (section 2.2; not renormalized) and the prepared
+   query `q`: L2 distance is `sqrt(sum((q[d] - x[d])^2))`; cosine distance
+   is `1 - clamp(sum(q[d] * x[d]), -1, 1)`. Return the top `k` ascending
+   by distance; the reference reader breaks ties by ascending id and
+   computes in binary64. The [conformance set](../conformance/) gives the
+   tolerance a reader's distances must meet.
 
 Recall is governed by `C` (and by the sketch geometry the producer chose);
 round depth is 1 by construction. `k` MUST be `<= C`; a reader MAY satisfy
@@ -241,21 +261,24 @@ Mapping to the Search Artifact Contract's layers:
   segment; the vectors segment is the declared lazy segment. Result
   hydration is out of scope for v1 (corpus is an adjacent asset, as in the
   other transitional profiles).
-- **Identity (4.1):** format 1 was transitional — whole-segment hashes
-  only, as described in 2.1 — and is refused since 0.17. Format 2 adds per-row commitments (2.4), so
-  every lazily fetched row is verified on its own read.
+- **Identity (4.1):** per-row commitments (2.4): every lazily fetched row
+  is verified on its own read. Format 1, with whole-segment hashes only,
+  is refused since 0.17.
 - **Evaluation (4.6):** producers SHOULD ship recall-vs-C measurements as
   an adjacent asset and set `recommendedRerank`; this becomes a mandatory
   segment in the complete profile.
 
 Conformance fixtures (contract 5.4): committed in
 `test/fixtures/sketch_golden.js` and checked by `test/sketch_profile.js`
-(part of `npm test`). Each of the four cases (l2/cosine × 4-bit/8-bit)
+(part of `npm test`); the [format-2 conformance set](../conformance/)
+covers the sketch as it sits inside a `.pikelet`. Each of the four cases (l2/cosine × 4-bit/8-bit)
 carries the base64 `.pikelet-sketch` bytes, fixed queries, and the reference
 reader's exact ids and distances at `(k, C)` of `(5, 32)` and `(10, 64)`. A
 conforming reader must reproduce those results from the committed bytes; the
-WASM-scanner path is held to the same ids. Regenerate with
-`node scripts/make-sketch-fixture.mjs`. The suite additionally checks
+WASM-scanner path is held to the same ids. The fixtures are permanent:
+`scripts/make-sketch-fixture.mjs` records how they were made, and a
+reader change that alters their results is a format break, not a
+fixture update. The suite additionally checks
 C=count exactness against the restored engine and recall floors against
 float brute force.
 
@@ -276,20 +299,20 @@ All three are produced from the same quantized index build; the sketch
 artifact is derivable from a snapshot (or from a range artifact) without
 re-embedding or re-training anything.
 
-## 7. Open questions for v2
+## 7. Open questions (not normative)
 
 1. ~~Per-chunk integrity commitments~~ — resolved in format version 2
    (section 2.4): interleaved per-row digest blocks anchored by a resident
    page-hash table, geometry chosen by the 2026-08-25 access-pattern
    measurement.
-2. An optional in-file evaluation segment (recall-vs-C table) ahead of the
-   complete profile.
+2. ~~An optional in-file evaluation segment (recall-vs-C table).~~ The
+   complete profile carries one (`COMPLETE_PROFILE.md` 3.7).
 3. Sub-4-bit or trained (PQ) sketch encodings, which would introduce
    codebook segments.
 4. An optional resident index over the sketch tier for very large counts.
 
 
-## 8. Staged residency extension (optional, v1-compatible)
+## 8. Staged residency extension (optional)
 
 A producer MAY append a **micro tier**: a coarser pooling of the same
 quantized rows, written after the full sketches and before `vectorsOffset`.
@@ -301,7 +324,7 @@ scales+offsets segment and the micro segment, in that order.
 
 Constraints: `microDims` divides `sketchDims`, `microDims < sketchDims`,
 `microOffset == sketchesOffset + count*sketchRowBytes`, and the micro segment
-ends at or before `vectorsOffset`. v1 readers that ignore these fields remain
+ends at or before `vectorsOffset`. Readers that ignore these fields remain
 correct: the micro segment is resident-tail bytes already covered by the
 resident hash, and all existing layout checks pass.
 

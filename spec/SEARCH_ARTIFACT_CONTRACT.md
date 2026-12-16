@@ -3,7 +3,11 @@
 Copyright 2026 Matthew Noonan. This specification is part of the Pikelet
 project and is licensed under the Apache License 2.0 (see `LICENSE`).
 
-**Status:** Not frozen  
+**Status:** Frozen for `.pikelet` format 2, whose profiles
+(`COMPLETE_PROFILE.md`, `SKETCH_PROFILE.md`, `LAYERED_PROFILE.md`)
+implement it as written, with the one exception section 7 states.
+Sections 9 and 10 describe profiles and record decisions; they are not
+normative.  
 **Scope:** Behavioral contract for Pikelet Search Artifacts. This document is
 not a byte-layout specification.
 
@@ -332,6 +336,11 @@ lists the gate that actually executes it:
   (`test/fixtures/search_oracles.js`; the brute-force computation itself
   lives in `run_tests.js` — the fixture freezes its outputs; run by
   `npm test`)
+- the format-2 conformance set (`conformance/`): committed `.pikelet`
+  packs and a release-asset kind-3 pack, never rebuilt, with the
+  identities, record digests and vector-search results every reader must
+  reproduce (`test/conformance.mjs`; run by `npm test`, and with the
+  release asset by `npm run test:conformance`)
 - sketch profile golden fixtures: committed artifact bytes with exact
   reference-reader results (`test/fixtures/sketch_golden.js`, checked by
   `test/sketch_profile.js`; run by `npm test`)
@@ -375,7 +384,10 @@ At minimum, a reader MUST:
 - avoid executing code from artifact metadata
 - verify referenced segment hashes before use
 - verify lazily fetched byte ranges against the manifest's chunk commitments,
-  not only whole segments
+  not only whole segments. Format 2 has one exception: a keyword index
+  over 8 MiB is read lazily without per-read commitments, and a reader
+  MUST report that state and SHOULD offer a full verification pass
+  (`COMPLETE_PROFILE.md` sections 3.8 and 6)
 
 URLs inside corpus metadata are not executable authority. User interfaces that
 render artifact metadata MUST sanitize URLs and text before display.
@@ -462,12 +474,12 @@ Its execution model is a resident scan followed by a single parallel fetch
 round for exact rerank — sequential fetch depth 1 by construction.
 
 Byte layout and execution semantics are specified in `SKETCH_PROFILE.md`.
-Format 1 is transitional on identity (whole-segment hashes only). Format 2,
-the default since pikelet-wasm 0.5.0, adds per-row commitments: every
-fetched row is verified against a digest page anchored in the resident
-prefix (`SKETCH_PROFILE.md` 2.4). Both formats carry corpus, encoder,
-evaluation, and calibration as adjacent assets; the complete profile (9.4)
-carries them inside.
+Its format 2, the default since pikelet-wasm 0.5.0 and the only one read
+since 0.17, has per-row commitments: every fetched row is verified
+against a digest page anchored in the resident prefix
+(`SKETCH_PROFILE.md` 2.4). A standalone sketch carries corpus, encoder
+and evaluation as adjacent assets; the complete profile (9.4) carries
+them inside, with the sketch as its index segment.
 
 ### 9.4 Complete Search Artifact Profile
 
@@ -483,27 +495,43 @@ an artifact compiler and reader.
 
 ## 10. Open Decisions
 
-These decisions must be resolved before freezing a byte-layout specification:
+These decisions had to be settled before freezing a byte-layout
+specification. All are settled for format 2 except 7, which an addition
+can answer later.
 
-1. Which corpus fields are mandatory, and which are host/application metadata?
+1. ~~Which corpus fields are mandatory, and which are host/application
+   metadata?~~ Resolved: `title`, `text` and `sourcePath`; everything else
+   is optional (`COMPLETE_PROFILE.md` 3.5).
 2. ~~Are inline encoders mandatory for the complete profile, or can a pinned
    external teacher be complete?~~ Resolved: neither is mandatory.
    `COMPLETE_PROFILE.md` 3.6 defines a pinned external encoder verified
    against embedded vectors (kind 2) and the inline transformer (kind 3);
    inline students (kind 1) were retired in 0.17.
-3. What is the minimum evaluation segment for small artifacts?
-4. How should abstention be represented when a host does not implement it?
-5. What compatibility promise is attached to each major format version?
-6. Which range-read diagnostics are required versus optional?
+3. ~~What is the minimum evaluation segment for small artifacts?~~
+   Resolved: a JSON object whose golden-query list may be empty
+   (`COMPLETE_PROFILE.md` 3.7).
+4. ~~How should abstention be represented when a host does not implement
+   it?~~ Resolved: by declaring none (4.7); since 0.17 no Pikelet profile
+   declares abstention.
+5. ~~What compatibility promise is attached to each major format
+   version?~~ Resolved for format 2: every future reader opens every
+   format-2 file (`COMPLETE_PROFILE.md` 9, `FORMAT.md`).
+6. ~~Which range-read diagnostics are required versus optional?~~
+   Resolved: all optional (4.8).
 7. How are signatures and provenance layered on top of content identity?
+   Open. Format 2 has no signatures; they can be added without changing
+   any existing byte (`COMPLETE_PROFILE.md` 9).
 8. ~~What chunk sizes balance range-verification overhead against the real
    range-read shapes of each segment type?~~ Resolved by measurement for
    index rows and corpus records (`COMPLETE_PROFILE.md` 8, question 6):
    per-row digests in 16-row blocks, per-record digests behind a page
-   table. A lazily opened lexical segment is still covered only by its
-   whole-segment digest.
-9. What numeric distance-error bounds apply per metric and quantization scheme
-   for independent-reader conformance?
+   table. A lazily opened lexical segment is covered only by its
+   whole-segment digest (section 7).
+9. ~~What numeric distance-error bounds apply per metric and quantization
+   scheme for independent-reader conformance?~~ Resolved for format 2:
+   the conformance set's `distanceTolerance` (`conformance/expected.json`)
+   for the u8 sketch rows, and each encoder's declared test-vector
+   tolerance for query embeddings.
 
 Resolved: artifact identity is the hash of a canonical manifest
 with range-verifiable segment commitments (4.1); rank-exactness is scoped to a

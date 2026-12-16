@@ -80,7 +80,7 @@ All integers are little-endian and all offsets are absolute.
 | Offset | Type | Field | Meaning |
 | ---: | --- | --- | --- |
 | 0 | u32 | magic | `0x31465350`, the bytes `PSF1` |
-| 4 | u32 | formatVersion | `1` or `2`; `pikelet compile` writes `2` |
+| 4 | u32 | formatVersion | `2`; format `1` is refused |
 | 8 | u32 | manifestBytes | length of the manifest; at most 16 MiB |
 | 12 | u32 | segmentCount | 1 to 64 |
 | 16 | u64 | fileBytes | total file size; must equal the actual size |
@@ -273,7 +273,7 @@ regions:
 
 ```
 u32 declBytes, u32 vocabBytes, u32 blobBytes
-declaration     JSON: model and revision, license and attribution, pooling,
+declaration     JSON: model, license and attribution, pooling,
                 normalization, maxTokens, query/passage prefixes, test
                 vectors, and the weight layout (V, P, T, D, F, L, H, B, Q)
 vocab           WordPiece vocabulary, one token per line
@@ -302,6 +302,8 @@ character unassigned in 14.0 is treated as unknown: kept in its word,
 not decomposed, stripped, lowercased or split on. Hugging Face's
 tokenizer uses older tables, so ids differ from it for about 490 marks
 and punctuation characters added or reclassified since roughly Unicode 8.
+The exact steps, the weight layout and the forward pass are in
+[`spec/COMPLETE_PROFILE.md`](spec/COMPLETE_PROFILE.md) section 3.6.
 
 The declaration carries **test vectors**: query texts with the embeddings
 the build produced. When the reader loads the encoder it embeds each one
@@ -465,6 +467,8 @@ map segments, as revisions 2.0 to 2.4 define them.
   An addition a file depends on (as row maps are: a reader that predates
   them refuses such a file rather than misread it) is still allowed, but
   every format-2 file without it keeps opening everywhere.
+  The normative rules are
+  [`spec/COMPLETE_PROFILE.md`](spec/COMPLETE_PROFILE.md) section 9.
 - **What may not change.** The meaning of any existing byte, field or
   segment version. A change of that kind would be format 3, and readers
   would open it alongside format 2, never instead of it.
@@ -554,9 +558,12 @@ results a reader must reproduce. A reader that passes it reads format 2.
 
 | Document | Covers |
 | --- | --- |
-| [`spec/SEARCH_ARTIFACT_CONTRACT.md`](spec/SEARCH_ARTIFACT_CONTRACT.md) | the behavioural contract: identity, tolerance, evaluation, calibration |
-| [`spec/COMPLETE_PROFILE.md`](spec/COMPLETE_PROFILE.md) | the `.pikelet` container and its segments |
-| [`spec/SKETCH_PROFILE.md`](spec/SKETCH_PROFILE.md) | the embedded vector index |
+| [`spec/SEARCH_ARTIFACT_CONTRACT.md`](spec/SEARCH_ARTIFACT_CONTRACT.md) | the behavioural contract: identity, tolerance, evaluation, integrity |
+| [`spec/COMPLETE_PROFILE.md`](spec/COMPLETE_PROFILE.md) | the `.pikelet` container, its segments, the encoder and tokenizer, and the compatibility rules |
+| [`spec/SKETCH_PROFILE.md`](spec/SKETCH_PROFILE.md) | the embedded vector index and its quantization |
 | [`LAYERED_PROFILE.md`](LAYERED_PROFILE.md) | layers, chains, compaction and rebase |
+
+All four are frozen for format 2, except the parts each marks as reader
+behaviour, guidance or design record.
 | [`packages/pikelet-wasm/complete/`](packages/pikelet-wasm/complete/) | the reference reader and builder (`format.mjs` holds the shared constants) |
 | [`test/complete_profile.mjs`](test/complete_profile.mjs), [`test/layered_profile.mjs`](test/layered_profile.mjs) | conformance suites, including tampered and hostile files |

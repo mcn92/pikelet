@@ -3,12 +3,15 @@
 Copyright 2026 Matthew Noonan. This specification is part of the Pikelet
 project and is licensed under the Apache License 2.0 (see `LICENSE`).
 
-**Status:** Not frozen. Format version 2 adds per-record corpus integrity
-(section 3.5), the host-encoder verification obligation for kind 2
-(section 3.6), the reader's bounded-read rules (section 4), and the CI
-conformance suite (section 5). Since 0.17 readers refuse format 1, a
-format-1 embedded sketch, query-interpretation kind 1 and the Pancake-era
-profile strings, and the calibration region is reserved (section 3.6).
+**Status:** Frozen. This document defines `.pikelet` format 2
+([FORMAT.md](../FORMAT.md#format-2-is-frozen)): every future reader opens
+every file it describes, and the meaning of an existing byte, field or
+segment version will not change. Section 9 says what may still be added.
+Sections 3, 4, 5 and 9 are normative, except where section 4 marks reader
+behaviour; sections 2, 7 and 8 are design record. Since 0.17 readers
+refuse format 1, a format-1 embedded sketch, query-interpretation kind 1
+and the Pancake-era profile strings, and the calibration region is
+reserved (section 3.6).
 **Profile of:** the Search Artifact Contract (`SEARCH_ARTIFACT_CONTRACT.md`, section 9.4)
 **File extension:** `.pikelet`
 **Magic:** `PSF1` (`0x31465350`, little-endian u32)
@@ -80,7 +83,7 @@ All integers little-endian. All offsets absolute. Segments begin at
 | 12 | u32 | segmentCount | number of segment-table entries |
 | 16 | u64 | fileBytes | total file size; MUST match |
 | 24 | 32 bytes | manifestSha256 | digest of the manifest bytes |
-| 56 | 8 bytes | reserved | MUST be zero in v1; readers MUST ignore |
+| 56 | 8 bytes | reserved | producers MUST write zero; readers MUST ignore |
 
 The **artifact identity** (contract section 4.1) is `manifestSha256`. The
 manifest commits to every segment's digest, so the identity transitively
@@ -134,10 +137,10 @@ fields MUST be ignored by readers (and are covered by the identity digest).
 | Offset | Type | Field |
 | ---: | --- | --- |
 | 0 | u32 | kind (`1` index, `2` corpus, `3` query-interp, `4` evaluation, `5` lexical, `8` row map) |
-| 4 | u32 | reserved (zero) |
+| 4 | u32 | reserved (producers write zero; readers ignore) |
 | 8 | u64 | offset (16-byte aligned) |
 | 16 | u64 | bytes |
-| 24 | 24 bytes | reserved (zero) |
+| 24 | 24 bytes | reserved (producers write zero; readers ignore) |
 
 Exactly one segment of each kind 1–3 is REQUIRED; evaluation (kind 4) is
 REQUIRED for conformance but a reader MAY serve queries without reading it.
@@ -170,28 +173,10 @@ manifest.
 
 ### 3.5 Corpus segment (kind 2)
 
-The contract's section 4.8 id-to-byte-range requirement, in the simplest
-layout that satisfies it:
-
-```
-[0, 4)                u32 count
-[4, 4 + 8*(count+1))  u64 offsets[count+1]   record i occupies
-                                             [offsets[i], offsets[i+1])
-                                             relative to segment start
-[...]                 records                UTF-8 JSON, one object each
-```
-
-Record objects carry at minimum `title`, `text`, `sourcePath`; `preview`,
-`anchor`, and `url` are OPTIONAL. Hydrating result id `i` is one range read
-of `[offsets[i], offsets[i+1])` — resident cost is the offsets array
-(`8*(count+1)` bytes, ~1.6 MB at 200k records). Readers MAY cache records;
-cache state MUST NOT change results.
-
-That was **layout v1**, carried by format-1 files and refused since 0.17:
-record reads were covered only by the whole-segment digest. **Layout v2**
-(format 2, manifest
-`corpus.layout: "records-v2"`) makes each record read range-verifiable per
-contract sections 4.1 and 7:
+The contract's section 4.8 id-to-byte-range requirement, with each
+record read range-verifiable (contract sections 4.1 and 7). Format 2
+uses layout `records-v2` (manifest `corpus.layout`); offsets are
+relative to the segment start:
 
 ```
 [0, 4)                 u32 count
@@ -200,8 +185,14 @@ contract sections 4.1 and 7:
 [A, A + 32*pages)      pageSha256[pages]          pages = ceil(count / P); entry p is the
                                                   SHA-256 of recordSha256[p*P, min(count,(p+1)*P))
 [B, B + 32*count)      recordSha256[count]        SHA-256 of each record's bytes
-[C, ...)               records                    offsets[0] MUST equal C
+[C, ...)               records                    UTF-8 JSON, one object each; offsets[0] MUST equal C
 ```
+
+Record objects carry at minimum `title`, `text`, `sourcePath`; `preview`,
+`anchor`, and `url` are OPTIONAL. Hydrating result id `i` is one range read
+of `[offsets[i], offsets[i+1])` — resident cost is the offsets array
+(`8*(count+1)` bytes, ~1.6 MB at 200k records). Readers MAY cache records;
+cache state MUST NOT change results.
 
 The manifest commits to the page table (`corpus.pageTableSha256`, together
 with `pageRecords`, `pages`, and `recordDigest: "sha256"`), so the
@@ -215,7 +206,9 @@ MUST fail the hydration, not degrade it. Per-record reads stay one range
 read plus, per page touched, one small read.
 
 Files MUST use layout v2 and header `formatVersion` 2. A reader MUST
-reject a manifest whose layout does not match its header version.
+reject a manifest whose layout does not match its header version. (Layout
+v1, with no per-record digests, was format 1's; readers refuse it since
+0.17.)
 
 ### 3.6 Query-interpretation segment (kind 3)
 
@@ -260,27 +253,25 @@ artifact as data. The encoder bytes are three length-prefixed regions:
 
 ```
 [0, 4)   u32 declBytes      [4, 8)  u32 vocabBytes   [8, 12) u32 blobBytes
-[12, ..) declaration        UTF-8 JSON: model identity, revision, license
+[12, ..) declaration        UTF-8 JSON: model identity, license
                             and attribution (the corpus-provenance rule of
                             contract 4.3 applied to weights), pooling,
-                            normalization, max tokens, an optional prefix
-                            policy ({passage, query} strings; readers MUST
-                            prepend the query prefix before embedding, so
-                            queries land in the same space as prefixed
-                            passages; absent means empty), and the blob
-                            layout constants (V, P, D, F, L, B, H)
-[...]    vocab              UTF-8, one WordPiece token per line
-[...]    weight blob        block-affine u8 matrices + f32 norm params in
-                            the declared deterministic layout
+                            normalization, max tokens, prefix policy,
+                            test vectors and the blob layout (3.6.1)
+[...]    vocab              UTF-8, one WordPiece token per line; line n
+                            (from 0) is token id n
+[...]    weight blob        block-quantized matrices and f32 parameters
+                            (3.6.2)
 ```
+
+`12 + declBytes + vocabBytes + blobBytes` MUST equal `encoderBytes`.
 
 Weights are data; the kernels that execute them ship with the READER, never
 inside the artifact (a reader MUST NOT execute code from artifact bytes —
 contract section 7). A reader without transformer kernels for the declared layout MUST
-surface the artifact as unsupported. The token-embedding table occupies a
-contiguous region of the blob; a future revision of this kind will declare
-its offsets so readers can leave it lazy (range-read per token id,
-sketch-style) instead of resident — v1 readers load the blob whole.
+surface the artifact as unsupported. Sections 3.6.1 to 3.6.5 define what a
+kind-3 encoder computes, so that a reader with its own kernels can run
+it; its test vectors (3.6.5) are the check that it does.
 
 **The calibration region is reserved.** Through 0.16 it could hold a
 fitted `retrieval-signals-v1` model (distance signals plus a
@@ -291,12 +282,155 @@ producer writes `{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":
 the bytes the reference compiler has written since 0.15, so pack
 identities did not change when the verdict was removed.
 
+#### 3.6.1 Kind-3 declaration
+
+UTF-8 JSON. The fields a reader uses:
+
+| Field | Meaning |
+| --- | --- |
+| `model` | the source model's name, e.g. `sentence-transformers/all-MiniLM-L6-v2`; informational, though a reader MAY key reader behaviour on it (the reference reader picks its rank-fusion defaults by model) |
+| `license`, `attribution` | the weights' license and credit (contract 4.3) |
+| `dim` | MUST be 384 |
+| `pooling` | `mean` (the default when absent) or `cls` (3.6.3) |
+| `maxTokens` | the window, in tokens including `[CLS]` and `[SEP]`: an integer from 8 to 512; 512 when absent |
+| `prefixPolicy` | `{ passage, query }`: strings prepended to text before tokenization; `query` for queries, `passage` for what the producer indexed; absent means empty |
+| `layout` | `{ V, P, T, D, F, H, L, B, Q }`: V = 30522, P = 512, T = 2, D = 384, F = 1536, H = 12; L from 1 to 12; Q absent or 8 with B = 64 (u8 weights), or Q = 4 with B = 32 (u4 weights) |
+| `testVectors` | verification vectors (3.6.5) |
+
+`normalized` and `longInputs` are informational: 3.6.3 always scales the
+vector to unit length, and `pooling` decides how long inputs are handled. A reader MUST refuse a declaration whose `dim`, `maxTokens`
+or `layout` lies outside the values above, and a blob whose length differs
+from the length 3.6.2 gives for the declared layout.
+
+#### 3.6.2 Weight blob
+
+A sequence of entries with no padding, in this order:
+
+```
+word embeddings          matrix V x D
+position embeddings      matrix P x D
+token-type embeddings    matrix T x D
+embedding LayerNorm      f32 gamma[D], f32 beta[D]
+L times:
+  Wq (D x D), f32 bq[D]   Wk (D x D), f32 bk[D]   Wv (D x D), f32 bv[D]
+  Wo (D x D), f32 bo[D]
+  LayerNorm 1             f32 gamma[D], f32 beta[D]
+  Wu (F x D), f32 bu[F]
+  Wd (D x F), f32 bd[D]
+  LayerNorm 2             f32 gamma[D], f32 beta[D]
+```
+
+All floats are IEEE-754 binary32, little-endian. A matrix `R x C` (R output
+rows, C inputs; an embedding table's row is the token, position or type
+id) is stored as its weights, then `R*C/B` f32 scales, then `R*C/B` f32
+offsets. Row `r` holds blocks `k = r*(C/B) .. (r+1)*(C/B) - 1`, block `k`
+covering columns `(k mod (C/B))*B` onward, and
+
+```
+W[r][c] = q(r, c) * scale[k] + offset[k],   k = r*(C/B) + floor(c/B)
+```
+
+With Q = 8, `q(r, c)` is the byte at `r*C + c`. With Q = 4, block `k`
+occupies the 16 bytes from `k*16`: its weight `j` (0 to 15) is the low
+nibble of byte `j`, and its weight `j + 16` the high nibble.
+
+#### 3.6.3 Forward pass, pooling and windows
+
+A BERT encoder with post-LayerNorm blocks, run on one window of `n` token
+ids (`n <= maxTokens`):
+
+1. `x[t] = LN_emb(word[id_t] + position[t] + type[0])` for t in 0..n-1.
+2. Each layer: `q, k, v = Wq x + bq, Wk x + bk, Wv x + bv`; H = 12 heads,
+   head `h` on dimensions `32h .. 32h + 31`; every token attends to every
+   token of the window (no mask) with weights `softmax(q·k / sqrt(32))`;
+   `x = LN1(x + Wo context + bo)`; `x = LN2(x + Wd GELU(Wu x + bu) + bd)`.
+3. LayerNorm normalizes over D with the mean and the biased variance,
+   epsilon 1e-12, then applies gamma and beta. GELU is the exact form,
+   `0.5 v (1 + erf(v / sqrt 2))`.
+
+Text is tokenized (3.6.4) into `[CLS] w... [SEP]`. The interior tokens
+are split into consecutive windows of `maxTokens - 2`, each framed again
+by `[CLS]` and `[SEP]`; text with no interior tokens is one window. With
+`mean` pooling the vector is the sum of the final hidden states of every
+token of every window, `[CLS]` and `[SEP]` included, divided by the total
+token count. With `cls` pooling it is the first window's `[CLS]` state,
+and later windows are not run. Either way the vector is then scaled to
+unit L2 norm.
+
+The reference kernels compute in binary32 and are bit-identical across
+Node and the three major browser engines. Another implementation need not
+match their bits: it MUST pass the declaration's test vectors (3.6.5).
+
+#### 3.6.4 Tokenization
+
+BERT's uncased WordPiece, with character classes fixed at **Unicode
+14.0** so that every runtime gives the same ids:
+
+1. **Normalize** the text, leaving runs of code points that are unassigned
+   in Unicode 14.0 (general category Cn) untouched: map U+03A3 to U+03C3,
+   apply NFD, remove nonspacing marks (category Mn in 14.0), and apply the
+   full default lowercase mapping.
+2. **Remove** these code points: U+0000–0008, U+000B, U+000C,
+   U+000E–001F, U+007F–009F, U+00AD, U+0600–0605, U+061C, U+06DD,
+   U+070F, U+180E, U+200B–200F, U+202A–202E, U+2060–2064, U+2066–206F,
+   U+E000–F8FF, U+FEFF, U+FFF9–FFFB, U+FFFD, U+110BD, U+1BCA0–1BCA3,
+   U+1D173–1D17A, U+E0001, U+E0020–E007F, U+F0000–FFFFD,
+   U+100000–10FFFD, and lone surrogates. These are the controls other
+   than tab, line feed and carriage return, the format and private-use
+   characters of older Unicode tables, and U+FFFD; the format characters
+   U+0890, U+0891, U+08E2, U+110CD and U+13430–13438 are not removed.
+3. **Split** code point by code point: a CJK ideograph (U+4E00–9FFF,
+   U+3400–4DBF, U+20000–2A6DF, U+2A700–2B73F, U+2B740–2B81F,
+   U+2B920–2CEAF, U+F900–FAFF, U+2F800–2FA1F) is a word on its own; a
+   code point unassigned in 14.0 joins the current word; whitespace
+   (ECMAScript `\s`) ends the current word; punctuation (ASCII `!`–`/`,
+   `:`–`@`, `[`–`` ` ``, `{`–`~`, or general category P in 14.0) is a word on
+   its own; anything else joins the current word.
+4. **Pieces:** a word of more than 100 UTF-16 code units is `[UNK]`.
+   Otherwise take the longest vocabulary entry that prefixes it, then
+   repeatedly the longest entry `##` + prefix of the remainder; if any
+   position has no match, the whole word is `[UNK]`.
+5. **Frame** the ids as `[CLS]`, the pieces, `[SEP]`. Ids are vocabulary
+   line numbers (the last such line, if a token repeats).
+
+The Unicode 14.0 tables are `complete/unicode-tables.mjs`, generated by
+`scripts/gen-unicode-tables.py`. Step 1's NFD and lowercase mappings come
+from the runtime, applied only to code points assigned in 14.0, whose
+mappings Unicode's stability policies keep fixed; the reference reader
+gives identical ids for every code point on Node 18, 22 and 24 (Unicode
+15.1 to 17.0). Hugging Face's `BertTokenizer` differs for about 490 code
+points, where its older tables classify a mark or punctuation character
+differently.
+
+#### 3.6.5 Test vectors
+
+`testVectors` is an array of `{ text, embedding, tolerance, windows }`:
+`embedding` is the `dim`-component vector the producer's encoder gave for
+`text` (embedded as is, without a prefix), `tolerance` the largest
+allowed difference in any component (0 < tolerance < 1; 1e-3 when
+absent), and `windows` (optional) the window count 3.6.3 gives for the
+text. Before embedding any of them, a reader MUST refuse a declaration
+with more than 8 vectors, a vector spanning more than 2 windows, or more
+than 1,024 tokens of vector text in all. Before the first query result it
+MUST embed every vector and refuse to serve if a component differs by
+more than its tolerance or the window count differs; a malformed expected
+embedding fails, as for kind 2. A declaration without test vectors MAY be
+served, reported as unverified (`info().encoderVerified === false`);
+`pikelet compile` writes three.
+
 ### 3.7 Evaluation segment (kind 4)
 
-UTF-8 JSON: golden queries with expected top-k ids (packs compiled by
-0.14.0 and earlier also carry match-quality labels, unused since 0.17), recall-vs-C measurements for the embedded sketch geometry, and
-teacher/student fidelity metrics. The golden queries double as the
-conformance fixtures for readers (section 5).
+A UTF-8 JSON object; a reader that reads it MUST verify its digest and
+refuse anything but an object. `goldenQueries` is an array of the pack's
+own tests, each `{ text, ... }` with one expectation: `expectId` (that
+record id among the top 10), `expectTitle` (a record with that title
+among the top 10) or `expectedTopId` (that record first); a golden with
+none passes when the query returns anything. It MAY be empty: `pikelet
+compile` keeps only goldens the assembled pack passes. `rerankSweep`
+records the measurement that chose `recommendedRerank`. Other fields are
+informational; packs compiled by 0.14.0 and earlier also carry
+match-quality labels and calibration metrics, unused since 0.17. A layer's
+evaluation segment is defined in `LAYERED_PROFILE.md` 4.7.
 
 ### 3.8 Lexical index segment (kind 5, OPTIONAL)
 
@@ -328,17 +462,20 @@ seeds `0` and `0x9e3779b9` — so a reader searches the fixed-width table
 without materializing term strings. The sorted uniform hashes make the
 table an implicit interpolation index, which is how the reference reader
 serves segments above 8 MiB lazily: header and doclens resident, term
-windows and postings fetched per query. Lazily read regions carry the
-transitional integrity stance (committed via the manifest segment digest,
-not individually verified); the eager opener for smaller segments verifies
-the whole-segment digest at open.
+windows and postings fetched per query. A segment up to 8 MiB is read
+whole and verified against its digest at open. Above that, the reference
+reader's lazy reads are bounded to the segment but not verified one by
+one; section 6 states what that allows and how a host closes it.
 Hash collisions merge two terms' postings; over realistic vocabularies the
 probability is negligible and the failure mode is a slightly-wrong lexical
-score, never corruption. Builders tokenize on lowercase `[a-z0-9']+`,
-keep tokens of 2–32 characters, and MAY skip function words; readers need
-no knowledge of the builder's stopword list, because an unindexed query
-token simply finds no postings. BM25 parameters are fixed: k1 = 1.2,
-b = 0.75, idf = ln(1 + (N − df + 0.5)/(df + 0.5)).
+score, never corruption. Terms are runs of lowercase `[a-z0-9']`, 2–32
+characters long, after lowercasing the text; a reader tokenizes queries
+the same way. Builders MAY skip function words; readers need no knowledge
+of the builder's stopword list, because an unindexed query token simply
+finds no postings. The segment stores term frequencies and document
+lengths, not scores: the scoring function is reader behaviour (the
+reference reader: BM25 with k1 = 1.2, b = 0.75,
+idf = ln(1 + (N − df + 0.5)/(df + 0.5))).
 
 The regions MUST tile the segment exactly in the order above; a reader
 MUST reject a segment whose offsets disagree with its counts, whose
@@ -433,24 +570,20 @@ a partial success. u64 fields above `2^53 - 1` are rejected.
    a floor: a reader MAY coalesce at a wider gap (the reference reader uses
    its source's preferred gap when that is wider, 256 KiB over HTTP), since
    a wider gap merges a superset of the same runs and trades bytes for
-   requests. When the artifact
-   carries a lexical segment (3.8), the BM25
-   top matches join the rerank as extra candidates — scored by true vector
-   distance like any candidate, which is what recovers a known-item lookup
-   the sketch scan's top-C missed — and the final result order fuses the
-   distance ranking with the BM25 ranking by reciprocal rank (RRF,
-   constant 60). Lexical hits scoring under a third of the best lexical
-   score are dropped before fusion: idf collapses common query terms to
-   near-tied scores that carry no ranking information. Readers SHOULD
-   also offer an augmented mode — lexical candidates join the rerank but
-   results keep pure distance order — for workloads scored against exact
-   nearest neighbors, where rank fusion's reordering registers as loss by
-   construction.
+   requests. When the artifact carries a lexical segment (3.8), a reader
+   MAY add its keyword matches to the rerank as extra candidates, scored
+   by exact vector distance like any candidate; that is what recovers a
+   known-item lookup the sketch scan's top C missed. **Reader behaviour,
+   not format:** how results are then ordered (rank fusion, its
+   constants and weights, cut-offs) may differ between readers and
+   releases. The reference reader fuses the distance and keyword rankings
+   by weighted reciprocal rank (`complete/fusion.mjs`) and also offers
+   pure distance order with keyword candidates added.
 3. Hydrate: one range read per result id via the corpus offsets; on layout
    v2, verify the record against its digest (fetching and verifying that
    digest's page on first use). A record that fails verification fails the
    query rather than being returned.
-4. Ground: grade the query's content words against the first five
+4. Ground (**reader behaviour, not format**): grade the query's content words against the first five
    passages in returned order and report the passage that contains the
    most of them, with the words it contains and lacks. This needs only the
    passages' text, so it runs for every pack; it is absent only when the
@@ -469,6 +602,13 @@ after `close()`; `close()` MUST be idempotent.
 
 ## 5. Conformance
 
+- **The format-2 conformance set** ([`conformance/`](../conformance/)):
+  committed packs (kind 2, both metrics, a layer) and a kind-3 pack
+  published as a release asset, never rebuilt, with the identities,
+  record digests and vector-search results (ids, and distances within
+  `distanceTolerance`) a reader must reproduce. A reader that passes it
+  reads format 2; it is run by `npm test`, and with the release asset by
+  `npm run test:conformance`.
 - **Fixtures:** `test/complete_profile.mjs` (run by `npm test`, so by CI)
   builds every fixture deterministically in-process — no downloads, no
   model weights — and is the reference reader's conformance suite:
@@ -481,7 +621,7 @@ after `close()`; `close()` MUST be idempotent.
   kind-1 pack, a pack whose embedded sketch is format 1, and a sketch
   builder asked for `rowIntegrity: false`; (C) a kind-2 artifact compiled
   from the committed
-  `test/fixtures/encoder-conformance` assets,  `test/fixtures/encoder-conformance` assets and host-encoded by the
+  `test/fixtures/encoder-conformance` assets and host-encoded by the
   fixture's student model, whose hydration round-trips the source corpus
   and whose compile MUST be byte-deterministic. Kind 3 is covered by
   `test/build_encoder.mjs` (the pinned BGE encoder, compiled and queried
@@ -518,9 +658,19 @@ and the identity cover), every rerank row is verified on the read that
 fetches it: nothing that influences a query goes unauthenticated, per
 read. `info().indexRowIntegrity` reports `'per-row-sha256'`.
 
-Format 1 (whole-segment digests only, lazy record and row reads not
-independently verifiable) was every released artifact through 0.4.0; since
-0.17 readers refuse it, so no stance short of the above is served.
+**The one exception is a lexical segment over 8 MiB** (3.8). Its lazy
+reads are confined to the segment but not verified one by one, so until
+a full pass a host that alters those bytes can change which authentic
+records rank highly, and which are found at all; it cannot change what a
+returned record says, since records and rows are still verified. A
+reader MUST report this state (the reference reader:
+`info().lexical.integrity === 'unverified-lazy-reads'` and `verified:
+false`) and SHOULD offer a full verification pass (`verifyLexical()`)
+and vector-only retrieval. Format 2 has no per-read commitment for this
+segment; one would be an addition under section 9.
+
+Format 1 (whole-segment digests only) was every released artifact
+through 0.4.0; since 0.17 readers refuse it.
 
 ## 7. Relationship to existing tooling
 
@@ -611,3 +761,33 @@ independently verifiable) was every released artifact through 0.4.0; since
    transfer).
    (The outcome above was written before that revision; it is now
    `SKETCH_PROFILE.md` 2.4.)
+
+## 9. Versioning, unknown values and additions
+
+Format 2 is the set of version values `FORMAT.md` lists under
+[Versioning](../FORMAT.md#versioning): container version 2 with profile
+`pikelet-complete-v2` or `pikelet-layer-v1`, corpus layout `records-v2`,
+sketch version 2, query-interpretation version 1 with kinds 2, 3 and 4,
+lexical layout `bm25-v1` (segment version 1), and version 1 of the
+tombstone, lineage and row-map segments.
+
+- **Unknown versions refuse.** A reader MUST refuse a header
+  `formatVersion`, profile, corpus layout or segment version word it does
+  not know, and a query-interpretation kind it does not support (section
+  3.6), rather than guess at the bytes.
+- **Unknown additions are skipped.** A reader MUST skip a segment kind it
+  does not know and ignore a manifest field it does not know; both stay
+  covered by the identity. Reserved bytes are written as zero and
+  ignored on read. Format 2 has no flag fields.
+- **What may be added.** A new segment kind or manifest field that a
+  reader which does not know it can skip and stay correct. A file that
+  uses one is still format 2. An addition a file depends on is allowed
+  only if a reader that predates it refuses such a file rather than
+  misreads it (as a row map does, through the row-count check of 3.4);
+  every file without it keeps opening everywhere.
+- **What may not change.** The meaning of any existing byte, field, kind
+  or version value. Such a change is a new format version, which readers
+  open alongside format 2, never instead of it.
+- **What is not format.** Ranking beyond the vector distance, grounding,
+  the scoring of the lexical index and the rerank depth a reader chooses
+  (section 4), and the chunking a producer applies.

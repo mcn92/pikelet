@@ -77,7 +77,7 @@ in-place mutation, no server, no id map, a hard cap on depth, and a
 compaction step that turns a chain back into one file and restores every
 exact property the layers approximated.
 
-## 2. Design decisions (proposed)
+## 2. Design decisions
 
 1. **A layer reuses the complete container and every segment layout, and
    is a distinct profile.** The additions are a `layer` object in the
