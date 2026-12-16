@@ -179,11 +179,12 @@ returned `matchQuality` (`'strong' | 'weak' | 'none'`) for packs calibrated
 by 0.14.0 and earlier; [docs/calibration.md](docs/calibration.md) explains
 why it was removed.
 
-The package root is the reader and its public API, typed in
-`complete/index.d.ts`; `pikelet-wasm/complete` is the same module, and
-`pikelet-wasm/complete/builder` builds packs. The other
-`pikelet-wasm/complete/*.mjs` subpaths are the `pikelet` CLI's internals:
-untyped, and with no stability promise between releases.
+The package root is the reader, typed in `complete/index.d.ts`;
+`pikelet-wasm/complete` is the same module. [API.md](API.md) lists what
+it supports: names, options, return fields, error codes and the
+compatibility rules. `pikelet-wasm/complete/builder` and the other
+`pikelet-wasm/complete/*.mjs` subpaths are the `pikelet` CLI's internals,
+with no stability promise between releases.
 
 ## 4. Give it to an LLM
 
@@ -611,6 +612,7 @@ Use one of these instead:
 ## Next steps
 
 - [README.md](README.md) for what a `.pikelet` is and the engine API surface
+- [API.md](API.md) for the supported `pikelet-wasm` API and its compatibility rules
 - [packages/pikelet/README.md](packages/pikelet/README.md) for the full CLI reference: `compile`, `query`, `mcp`, `append`, `compact`, `rebase`, `journal`, `doctor`
 - [spec/COMPLETE_PROFILE.md](spec/COMPLETE_PROFILE.md) for the artifact format, and [LAYERED_PROFILE.md](LAYERED_PROFILE.md) for layers and chains
 - [docs/architecture.md](docs/architecture.md) for the system design document

@@ -2,22 +2,22 @@
   "name": "pikelet-wasm",
   "version": "0.18.0",
   "description": "Read and build .pikelet knowledge packs: one self-contained, hash-verified search file, opened from disk or over HTTP Range in Node.js, browsers and Cloudflare Workers. Also ships the HNSW vector search engine behind it (pikelet-wasm/hnsw) for your own vectors.",
-  "main": "complete/index.mjs",
+  "main": "complete/public.mjs",
   "types": "complete/index.d.ts",
   "exports": {
     ".": {
       "types": "./complete/index.d.ts",
-      "workerd": "./complete/index.mjs",
-      "browser": "./complete/index.mjs",
+      "workerd": "./complete/public.mjs",
+      "browser": "./complete/public.mjs",
       "node": "./complete/index.node.mjs",
-      "default": "./complete/index.mjs"
+      "default": "./complete/public.mjs"
     },
     "./complete": {
       "types": "./complete/index.d.ts",
-      "workerd": "./complete/index.mjs",
-      "browser": "./complete/index.mjs",
+      "workerd": "./complete/public.mjs",
+      "browser": "./complete/public.mjs",
       "node": "./complete/index.node.mjs",
-      "default": "./complete/index.mjs"
+      "default": "./complete/public.mjs"
     },
     "./hnsw": {
       "workerd": {
@@ -122,6 +122,7 @@
     "dist/engine.scalar.wasm",
     "LICENSE",
     "README.md",
+    "API.md",
     "CHANGELOG.md",
     "FORMAT.md",
     "NOTICE"

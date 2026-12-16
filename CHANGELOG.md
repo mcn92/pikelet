@@ -25,6 +25,28 @@ first.
   library for your own vectors. The `complete/*.mjs` subpaths other than
   the root and `complete/builder` are the CLI's internals, untyped and
   with no stability promise.
+- **The supported API is written down, and the package root exports only
+  it.** [API.md](API.md) lists the supported names, options, return
+  fields and error codes, and the compatibility and deprecation rules
+  that apply to them from 1.0. `pikelet-wasm` (and `pikelet-wasm/complete`)
+  now export `openPack`, `openPikeletFile`, `httpRangeSource`,
+  `SUPPORTED_PROFILES`, `fuseCandidates`, `FUSION_DEFAULTS`,
+  `ENCODER_FUSION_DEFAULTS` and `fusionDefaultsFor`, plus, under Node,
+  `nodeFetch`, `diskBlobCache`, `defaultBlobCacheDir`,
+  `DEFAULT_BLOB_CACHE_BYTES` and `DEFAULT_SMALL_CACHE_BYTES`. The
+  built-in encoder's internals (`KERNEL_LAYOUT`, `KERNEL_MAX_LAYERS`,
+  `expectedBlobBytes`, `parseInlineTransformerEncoder`,
+  `createInlineTransformerEmbedder`, the test-vector helpers and limits)
+  move to `pikelet-wasm/complete/builder`, which is internal.
+  `readMemberManifest` and `readChainMemberShell` move to
+  `pikelet-wasm/complete/layer-reader.mjs`, also internal.
+  `openLexicalIndex`, `LEXICAL_CANDIDATES`, `LEXICAL_CUTOFF`,
+  `verifyHostEncoder` and `CORPUS_LAYOUT_V2` are no longer exported from
+  the root (`CORPUS_LAYOUT_V2` remains in the builder). A test fails if
+  the root's export list changes without this list changing with it.
+- **`PIKELET_ERROR_CODES` declares `ARTIFACT_CHANGED`,** which the HTTP
+  range source already threw when a file changed on the host; the type
+  declarations were missing it.
 
 ### Changed
 

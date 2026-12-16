@@ -18,7 +18,7 @@ if (!fs.existsSync(path.join(target, 'package.json'))) {
   console.error(`no package at ${target}`);
   process.exit(2);
 }
-const FILES = ['CHANGELOG.md', 'FORMAT.md', 'LICENSE', 'NOTICE', 'README.md'];
+const FILES = ['API.md', 'CHANGELOG.md', 'FORMAT.md', 'LICENSE', 'NOTICE', 'README.md'];
 for (const file of FILES) {
   const dest = path.join(target, file);
   if (flag === '--clean') {

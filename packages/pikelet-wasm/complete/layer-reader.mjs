@@ -22,6 +22,9 @@
 // only known once its child's manifest has been read.
 
 import { openPikeletFile, readChainMemberShell, readMemberManifest } from './index.mjs';
+// Re-exported for the pikelet CLI, which reads member manifests without
+// opening the member (compact, rebase, identity checks).
+export { readMemberManifest, readChainMemberShell };
 import { retrieve, queryK, queryText, queryVector, bitAt } from './retrieve.mjs';
 import { resolveParentLocation, assertConfined } from './layer-locator.mjs';
 import { httpRangeSource } from './sources.mjs';

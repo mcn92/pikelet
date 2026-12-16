@@ -199,11 +199,11 @@ async function embedTexts(texts, declaration, { vocabPath, weightsPath }, log, o
 }
 
 async function embedOnMainThread(texts, declaration, { vocabPath, weightsPath }, log, onVector) {
-  const { builder, reader } = await loadCompleteModules();
+  const { builder } = await loadCompleteModules();
   // loadInlineEncoderKernel uses the web glue with an explicit wasmBinary,
   // not encoder.node.mjs, so this path does not depend on the node glue's
   // createRequire bootstrap.
-  const embedder = await reader.createInlineTransformerEmbedder({
+  const embedder = await builder.createInlineTransformerEmbedder({
     declaration,
     vocabText: await fs.readFile(vocabPath, 'utf8'),
     blob: await fs.readFile(weightsPath),

@@ -1,5 +1,7 @@
 // The one-file reader: open a .pikelet (spec/COMPLETE_PROFILE.md) and query
-// it. Environment-neutral — the same module runs in Node (file path or
+// it. This is the implementation; the package exports only the names
+// public.mjs lists (API.md), and the other exports here are internal.
+// Environment-neutral — the same module runs in Node (file path or
 // range source) and the browser (HTTP range source, via a bundler for the
 // CJS sketch-reader dependency). The query path needs no core HNSW engine:
 // encoder, sketch reference scan, hydration, and grounding all run in
@@ -30,29 +32,12 @@ import { blobCacheGet, blobCachePut, verifySegmentSha256 } from '../src/artifact
 import { MAGIC, HEADER_BYTES, TABLE_ENTRY_BYTES, KINDS, KIND_NAMES } from './format.mjs';
 
 import {
-    KERNEL_LAYOUT, KERNEL_MAX_LAYERS, expectedBlobBytes, parseInlineTransformerEncoder,
-    createInlineTransformerEmbedder, INLINE_TEST_VECTOR_TEXTS,
-    buildInlineTestVectors, verifyInlineTestVectors,
+    parseInlineTransformerEncoder, createInlineTransformerEmbedder,
     validateExpectedEmbedding, validateTestVectorTolerance,
-    MAX_TEST_VECTORS, MAX_TEST_VECTOR_WINDOWS, MAX_TEST_VECTOR_TOKENS, MAX_HOST_TEST_VECTOR_CHARS,
-    yieldToEventLoop,
+    MAX_TEST_VECTORS, MAX_HOST_TEST_VECTOR_CHARS, yieldToEventLoop,
 } from './inline-transformer.mjs';
 
-export { httpRangeSource } from './sources.mjs';
-// Re-exported for the builder side and the BEIR benchmarks: an in-memory
-// lexical searcher over the segment bytes buildLexicalSegment assembled,
-// before the artifact is written to disk.
-export { openLexicalIndex } from './lexical.mjs';
-export { fuseCandidates, FUSION_DEFAULTS, ENCODER_FUSION_DEFAULTS, fusionDefaultsFor } from './fusion.mjs';
 import { fusionDefaultsFor } from './fusion.mjs';
-export { LEXICAL_CANDIDATES, LEXICAL_CUTOFF } from './retrieve.mjs';
-export {
-    KERNEL_LAYOUT, KERNEL_MAX_LAYERS, expectedBlobBytes, parseInlineTransformerEncoder,
-    createInlineTransformerEmbedder, INLINE_TEST_VECTOR_TEXTS,
-    buildInlineTestVectors, verifyInlineTestVectors,
-    validateExpectedEmbedding, validateTestVectorTolerance,
-    MAX_TEST_VECTORS, MAX_TEST_VECTOR_WINDOWS, MAX_TEST_VECTOR_TOKENS, MAX_HOST_TEST_VECTOR_CHARS,
-};
 
 // Supported container formats: header formatVersion -> manifest profile.
 export const SUPPORTED_PROFILES = Object.freeze({ 2: 'pikelet-complete-v2' });

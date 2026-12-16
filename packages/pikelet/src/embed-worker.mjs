@@ -7,8 +7,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { loadCompleteModules } from './common.mjs';
 
 const { declaration, vocabPath, weightsPath } = workerData;
-const { builder, reader } = await loadCompleteModules();
-const embedder = await reader.createInlineTransformerEmbedder({
+const { builder } = await loadCompleteModules();
+const embedder = await builder.createInlineTransformerEmbedder({
   declaration,
   vocabText: await fs.readFile(vocabPath, 'utf8'),
   blob: await fs.readFile(weightsPath),

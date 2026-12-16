@@ -15,8 +15,9 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, ro
   const {
     assemblePikeletFile, buildCorpusSegment, buildInlineTransformerEncoderSegment, PROFILE_V2,
     buildQueryInterpSegment, buildLexicalSegment, measureRecommendedRerank, loadInlineEncoderKernel, buildRowMapSegment,
+    createInlineTransformerEmbedder, buildInlineTestVectors,
   } = (await loadCompleteModules()).builder;
-  const { createInlineTransformerEmbedder, buildInlineTestVectors, openPikeletFile } = (await loadCompleteModules()).reader;
+  const { openPikeletFile } = (await loadCompleteModules()).reader;
   const runtime = config.runtime || {};
   const { encoder, vocabPath, weightsPath } = await resolveInlineEncoderInputs(config, projectDir);
 

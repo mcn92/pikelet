@@ -192,9 +192,13 @@ export interface CompleteQueryOptions {
    * search, phrase pinning and grounding.
    */
   vector?: Float32Array | ArrayLike<number>;
+  /** Sketch candidates fetched for exact rescoring. Default: the pack's recommended rerank (manifest). */
   rerank?: number;
+  /** Concurrent range reads per rerank fetch round. Default: the open option rerankParallelism, else 8. */
   parallelism?: number;
+  /** Byte gap below which rerank row fetches coalesce. Default: the open option rerankGap, else the source's and the pack's preference. */
   gap?: number;
+  /** Largest single coalesced rerank read. Default: the open option rerankMaxRangeBytes, else 16 MiB. */
   maxRangeBytes?: number;
 }
 
@@ -316,7 +320,7 @@ export interface OpenPikeletFileOptions {
    * open fails if any disagree beyond the declared tolerance.
    */
   encodeQuery?: (text: string) => Promise<Float32Array | number[]> | Float32Array | number[];
-  /** Skip encoder verification (kind 2 host vectors, kind 3 inline vectors). Default true. */
+  /** Check the encoder against its declaration's verification vectors at open (kind 2 host vectors, kind 3 inline vectors); false skips the check. Default true. */
   verifyEncoder?: boolean;
   /** Serve a kind-2 declaration that carries no verification vectors, marked unverified. Default false. */
   allowUnverifiedEncoder?: boolean;
@@ -394,6 +398,7 @@ export interface OpenPikeletFileOptions {
    */
   sketchScanner?: false | { scan: (pooledQuery: unknown, c: number) => unknown }
     | ((sketch: unknown) => unknown | Promise<unknown>);
+  /** Default for query()'s parallelism. */
   rerankParallelism?: number;
   /**
    * Read the records a query will probably show (its top lexical hits and
@@ -403,7 +408,9 @@ export interface OpenPikeletFileOptions {
    * sources), off otherwise. Results are the same either way.
    */
   prefetchRecords?: boolean;
+  /** Default for query()'s gap. */
   rerankGap?: number;
+  /** Default for query()'s maxRangeBytes. */
   rerankMaxRangeBytes?: number;
 }
 
@@ -531,61 +538,3 @@ export declare function fuseCandidates<T extends { id: number; distance: number 
   lexicalIds: number[],
   options?: FusionOptions,
 ): T[];
-export declare const CORPUS_LAYOUT_V2: 'records-v2';
-/**
- * Check a host encoder against a kind-2 declaration's verification vectors
- * (contract 4.4 mode 2) without opening an artifact. Throws on dimension
- * or tolerance disagreement; resolves with the number of vectors checked.
- */
-export declare function verifyHostEncoder(
-  declaration: Record<string, unknown>,
-  encodeQuery: (text: string) => Promise<Float32Array | number[]> | Float32Array | number[],
-  dim: number
-): Promise<{ checked: number }>;
-
-/** Kernel layout compiled into the kind-3 encoder (mirrors encoder.cpp). */
-export declare const KERNEL_LAYOUT: Record<'V' | 'P' | 'T' | 'D' | 'F' | 'L' | 'B' | 'H', number>;
-/** Largest layer count (layout L) the kind-3 kernel runs; L may be 1 to this. */
-export declare const KERNEL_MAX_LAYERS: number;
-export declare function expectedBlobBytes(layout?: Record<string, number>): number;
-export declare function parseInlineTransformerEncoder(encoderBytes: Uint8Array): {
-  declaration: Record<string, unknown>;
-  vocabText: string;
-  blob: Uint8Array;
-};
-export declare function createInlineTransformerEmbedder(input: {
-  declaration: Record<string, unknown>;
-  vocabText: string;
-  blob: Uint8Array;
-  createEncoder: () => Promise<unknown> | unknown;
-  verify?: boolean;
-}): Promise<{
-  declaration: Record<string, unknown>;
-  dim: number;
-  maxSeq: number;
-  embed(text: string): Promise<{ vector: Float32Array; text: string; windows: number }>;
-  /** Token count and kernel windows a text needs, without running the encoder. */
-  measure(text: string): { tokens: number; windows: number };
-  dispose(): void;
-}>;
-/**
- * Assert an expected verification-vector embedding is exactly dim finite
- * numbers; throws otherwise. Malformed expectations would otherwise make
- * every comparison NaN and "pass".
- */
-export declare function validateExpectedEmbedding(values: unknown, dim: number, label: string): void;
-/** Validate (or default to 1e-3) a verification vector's tolerance. */
-export declare function validateTestVectorTolerance(tolerance: unknown, label: string): number;
-export declare const INLINE_TEST_VECTOR_TEXTS: string[];
-export declare function buildInlineTestVectors(embedder: unknown, texts?: string[]): Promise<Array<{
-  text: string; windows: number; embedding: number[]; tolerance: number;
-}>>;
-export declare function verifyInlineTestVectors(embedder: unknown): Promise<{ checked: number }>;
-/** Most verification vectors a declaration may carry (kind 2 and kind 3). */
-export declare const MAX_TEST_VECTORS: number;
-/** Most kernel windows one kind-3 verification vector may span. */
-export declare const MAX_TEST_VECTOR_WINDOWS: number;
-/** Most tokens all of a kind-3 declaration's verification vectors may total. */
-export declare const MAX_TEST_VECTOR_TOKENS: number;
-/** Most characters all of a kind-2 declaration's verification vectors may total. */
-export declare const MAX_HOST_TEST_VECTOR_CHARS: number;

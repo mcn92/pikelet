@@ -117,3 +117,52 @@ export declare function measureRecommendedRerank(input: {
 
 /** Kind-3 kernel via the web glue with an explicit wasm binary (jiti-safe). */
 export declare function loadInlineEncoderKernel(): Promise<() => unknown>;
+
+// The kind-3 encoder's internals, for the pikelet CLI. Internal: not part
+// of the supported API (API.md).
+/** Kernel layout compiled into the kind-3 encoder (mirrors encoder.cpp). */
+export declare const KERNEL_LAYOUT: Record<'V' | 'P' | 'T' | 'D' | 'F' | 'L' | 'B' | 'H', number>;
+/** Largest layer count (layout L) the kind-3 kernel runs; L may be 1 to this. */
+export declare const KERNEL_MAX_LAYERS: number;
+export declare function expectedBlobBytes(layout?: Record<string, number>): number;
+export declare function parseInlineTransformerEncoder(encoderBytes: Uint8Array): {
+  declaration: Record<string, unknown>;
+  vocabText: string;
+  blob: Uint8Array;
+};
+export declare function createInlineTransformerEmbedder(input: {
+  declaration: Record<string, unknown>;
+  vocabText: string;
+  blob: Uint8Array;
+  createEncoder: () => Promise<unknown> | unknown;
+  verify?: boolean;
+}): Promise<{
+  declaration: Record<string, unknown>;
+  dim: number;
+  maxSeq: number;
+  embed(text: string): Promise<{ vector: Float32Array; text: string; windows: number }>;
+  /** Token count and kernel windows a text needs, without running the encoder. */
+  measure(text: string): { tokens: number; windows: number };
+  dispose(): void;
+}>;
+/**
+ * Assert an expected verification-vector embedding is exactly dim finite
+ * numbers; throws otherwise. Malformed expectations would otherwise make
+ * every comparison NaN and "pass".
+ */
+export declare function validateExpectedEmbedding(values: unknown, dim: number, label: string): void;
+/** Validate (or default to 1e-3) a verification vector's tolerance. */
+export declare function validateTestVectorTolerance(tolerance: unknown, label: string): number;
+export declare const INLINE_TEST_VECTOR_TEXTS: string[];
+export declare function buildInlineTestVectors(embedder: unknown, texts?: string[]): Promise<Array<{
+  text: string; windows: number; embedding: number[]; tolerance: number;
+}>>;
+export declare function verifyInlineTestVectors(embedder: unknown): Promise<{ checked: number }>;
+/** Most verification vectors a declaration may carry (kind 2 and kind 3). */
+export declare const MAX_TEST_VECTORS: number;
+/** Most kernel windows one kind-3 verification vector may span. */
+export declare const MAX_TEST_VECTOR_WINDOWS: number;
+/** Most tokens all of a kind-3 declaration's verification vectors may total. */
+export declare const MAX_TEST_VECTOR_TOKENS: number;
+/** Most characters all of a kind-2 declaration's verification vectors may total. */
+export declare const MAX_HOST_TEST_VECTOR_CHARS: number;

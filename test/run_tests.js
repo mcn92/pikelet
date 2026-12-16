@@ -957,6 +957,32 @@ async function testRuntimeEntryPoints() {
         }
     }
 
+    // The supported API (API.md) is exactly these names. A name added
+    // here is a promise kept until a major version; one dropped is a
+    // breaking change. Update API.md and CHANGELOG.md with this list.
+    {
+        const portable = ['ENCODER_FUSION_DEFAULTS', 'FUSION_DEFAULTS', 'SUPPORTED_PROFILES', 'fuseCandidates',
+            'fusionDefaultsFor', 'httpRangeSource', 'openPack', 'openPikeletFile'];
+        const nodeOnly = ['DEFAULT_BLOB_CACHE_BYTES', 'DEFAULT_SMALL_CACHE_BYTES', 'defaultBlobCacheDir', 'diskBlobCache', 'nodeFetch'];
+        const keys = (m) => Object.keys(m).filter((k) => k !== 'default' && k !== 'module.exports').sort();
+        const browserEntry = await import('../packages/pikelet-wasm/complete/public.mjs');
+        assert(JSON.stringify(keys(browserEntry)) === JSON.stringify(portable),
+            `the browser/workerd entry exports exactly the portable API (got ${keys(browserEntry).join(', ')})`);
+        const nodeRoot = await import('pikelet-wasm');
+        const expectedNode = [...portable, ...nodeOnly].sort();
+        assert(JSON.stringify(keys(nodeRoot)) === JSON.stringify(expectedNode),
+            `the Node entry exports exactly the portable API plus the Node names (got ${keys(nodeRoot).join(', ')})`);
+        assert(JSON.stringify(keys(await import('pikelet-wasm/complete'))) === JSON.stringify(expectedNode),
+            'pikelet-wasm/complete is the same API as the root');
+        const hnsw = await import('pikelet-wasm/hnsw');
+        assert(JSON.stringify(keys(hnsw)) === JSON.stringify(['PIKELET_ERROR_CODES', 'PikeletError']),
+            `pikelet-wasm/hnsw exports the default engine plus PikeletError and PIKELET_ERROR_CODES (got ${keys(hnsw).join(', ')})`);
+        const dts = fs.readFileSync(path.join(process.cwd(), 'packages', 'pikelet-wasm', 'complete', 'index.d.ts'), 'utf8');
+        const declared = [...dts.matchAll(/^export declare (?:const|function) (\w+)/gm)].map((m) => m[1]).sort();
+        assert(JSON.stringify(declared) === JSON.stringify(expectedNode),
+            `complete/index.d.ts declares exactly the supported values (got ${declared.join(', ')})`);
+    }
+
     // ESM package entry
     {
         const { default: EsmPikelet } = await import('pikelet-wasm/hnsw');

@@ -82,7 +82,8 @@ async function resolveChainMembers(locations, log = () => {}) {
       const expected = pin[2].toLowerCase();
       let identity;
       try {
-        ({ identity } = await reader.readMemberManifest(member));
+        const { readMemberManifest } = await import('pikelet-wasm/complete/layer-reader.mjs');
+        ({ identity } = await readMemberManifest(member));
       } catch (err) {
         throw new CliError(`${loc}: ${err.message}`);
       }

@@ -1,6 +1,15 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { expectedBlobBytes } from './inline-transformer.mjs';
+// The kind-3 encoder's internals, for the pikelet CLI's compile and embed
+// steps. Internal: not part of the supported API (API.md).
+export {
+    KERNEL_LAYOUT, KERNEL_MAX_LAYERS, expectedBlobBytes, parseInlineTransformerEncoder,
+    createInlineTransformerEmbedder, INLINE_TEST_VECTOR_TEXTS,
+    buildInlineTestVectors, verifyInlineTestVectors,
+    validateExpectedEmbedding, validateTestVectorTolerance,
+    MAX_TEST_VECTORS, MAX_TEST_VECTOR_WINDOWS, MAX_TEST_VECTOR_TOKENS, MAX_HOST_TEST_VECTOR_CHARS,
+} from './inline-transformer.mjs';
 import { MAGIC, HEADER_BYTES, TABLE_ENTRY_BYTES, KINDS, KIND_NAMES } from './format.mjs';
 export { buildRowMapSegment } from './rowmap.mjs';
 

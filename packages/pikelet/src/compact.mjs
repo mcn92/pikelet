@@ -316,7 +316,7 @@ export async function rebaseLayer(flags) {
   const { loadCompleteModules, resolveChainMembers, parentLocatorFor, refuseOutputOverInput } = await import('./common.mjs');
   const { builder } = await loadCompleteModules();
   const { openPikeletChain } = await import('pikelet-wasm/complete/layer-reader.mjs');
-  const { readMemberManifest } = await import('pikelet-wasm/complete');
+  const { readMemberManifest } = await import('pikelet-wasm/complete/layer-reader.mjs');
   const { planRebase, forkPoint, checkRebasePreconditions, ON_CONFLICT, ON_FOREIGN } =
     await import('pikelet-wasm/complete/layer-rebase.mjs');
   const { buildLayerSegments } = await import('pikelet-wasm/complete/layer-append.mjs');

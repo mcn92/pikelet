@@ -789,7 +789,7 @@ console.log('ancestry and citation scoping (5.6)');
 // which the CI matrix still covers, so it is imported rather than required.
 // Loaded here, not beside its one caller: a `const` does not hoist the way a
 // function declaration does, and the caller runs earlier in the file.
-const { openLexicalIndex: openLexicalIndexImpl } = await import('../packages/pikelet-wasm/complete/index.mjs');
+const { openLexicalIndex: openLexicalIndexImpl } = await import('../packages/pikelet-wasm/complete/lexical.mjs');
 const require_ = createRequire(import.meta.url);
 const Pikelet = require_('pikelet-wasm/hnsw');
 const { exportSketchArtifact } = require_('../packages/pikelet-wasm/src/artifact/pikelet-artifact.js');

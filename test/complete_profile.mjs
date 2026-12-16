@@ -28,7 +28,8 @@ import {
     buildCorpusSegment, buildQueryInterpSegment,
     assemblePikeletFile, buildLexicalSegment, PROFILE_V2, sha256, canonicalJson,
 } from 'pikelet-wasm/complete/builder';
-import { openPikeletFile, openPack, verifyHostEncoder, fuseCandidates, FUSION_DEFAULTS } from 'pikelet-wasm/complete';
+import { openPikeletFile, openPack, fuseCandidates, FUSION_DEFAULTS } from 'pikelet-wasm/complete';
+import { verifyHostEncoder } from '../packages/pikelet-wasm/complete/index.mjs';
 import { openLexicalIndex } from '../packages/pikelet-wasm/complete/lexical.mjs';
 import { groundQuery, groundingWords } from '../packages/pikelet-wasm/complete/grounding.mjs';
 // The encoder-conformance fixture's student model, used as a deterministic

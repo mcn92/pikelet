@@ -15,8 +15,9 @@ const PIKELET_ERROR_CODES = Object.freeze({
     FILE_IO_FAILED: 'FILE_IO_FAILED',
     PARSE_FAILED: 'PARSE_FAILED',
     INTERNAL_INVARIANT: 'INTERNAL_INVARIANT',
-    // Reserved for the deferred shared-runtime API.
+    // The next stable id would not fit the snapshot's uint32 id field.
     INDEX_LIMIT: 'INDEX_LIMIT',
+    // An HTTP range source saw the file's ETag or size change mid-session.
     ARTIFACT_CHANGED: 'ARTIFACT_CHANGED',
 });
 
