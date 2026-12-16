@@ -221,6 +221,15 @@ first.
 - **`pikelet` pins `pikelet-wasm` exactly** (`0.18.0`, was `^0.18.0`).
   Ranking lives in the reader, so a version-pinned `npx pikelet@x.y.z mcp`
   config could otherwise pick up a later reader and rank differently.
+- **A host that ignores Range is asked once, not on every read.** When a
+  host answered a range read with the whole file (200) and the file was
+  over `maxFullFallbackBytes` (64 MiB by default), `httpRangeSource`
+  refused the download but kept asking: every later read drew another
+  full-file 200, 32 at a time during a rerank burst, each streaming until
+  cancelled. The refusal now sticks for that source, and so does an
+  `ARTIFACT_CHANGED` from a 200; later reads fail with the same error and
+  send nothing. A full download that fails in transit (a timeout, a
+  dropped connection) is still retried by the next read.
 
 ## pikelet-wasm 0.18.0 / pikelet 0.18.0 — 2026-12-04
 

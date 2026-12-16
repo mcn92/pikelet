@@ -802,6 +802,35 @@ const A = buildSynthetic();
         await streamy.init();
         await rejects('a chunked 200 streaming past the cap is aborted on received bytes',
             () => streamy.read(0, 64), /streamed over 4096 bytes/);
+        // A refused full download is remembered: later reads fail without
+        // drawing another full-file 200 from the host.
+        let fullGets = 0;
+        globalThis.fetch = async (url, init = {}) => {
+            if (init.method === 'HEAD') return new Response(null, { status: 200, headers: { 'content-length': '8192' } });
+            fullGets++;
+            return new Response(new Uint8Array(8192), { status: 200, headers: { 'content-length': '8192' } });
+        };
+        const ignorer = rangeSource('http://host.invalid/f.pikelet', { maxFullFallbackBytes: 4096 });
+        await ignorer.init();
+        await rejects('a Range-ignoring host over the cap is refused', () => ignorer.read(0, 64), /refusing full download/);
+        const later = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => ignorer.read(i * 64, 64)));
+        check('later reads after a refused full download fail without new requests',
+            fullGets === 1 && later.every((r) => r.status === 'rejected' && /refusing full download/.test(r.reason.message)));
+        // A failed transfer is not a verdict: the next read asks again.
+        let attempts = 0;
+        globalThis.fetch = async (url, init = {}) => {
+            if (init.method === 'HEAD') return new Response(null, { status: 200, headers: { 'content-length': '1024' } });
+            attempts++;
+            if (attempts === 1) {
+                return new Response(new ReadableStream({ pull(c) { c.error(new Error('connection reset')); } }), { status: 200, headers: { 'content-length': '1024' } });
+            }
+            return new Response(new Uint8Array(1024).fill(9), { status: 200, headers: { 'content-length': '1024' } });
+        };
+        const flaky = rangeSource('http://host.invalid/g.pikelet', { maxFullFallbackBytes: 4096 });
+        await flaky.init();
+        await rejects('a dropped full download fails that read', () => flaky.read(0, 64), /connection reset/);
+        const retried = await flaky.read(0, 4).catch((err) => err);
+        check('a dropped full download is retried by the next read', attempts === 2 && retried?.[0] === 9, retried?.message);
         // cacheKeyParam: null keeps the URL untouched (signed-URL hosts).
         const seen = [];
         globalThis.fetch = async (url, init = {}) => {

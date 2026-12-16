@@ -31,6 +31,12 @@ export function httpRangeSource(url, options = {}) {
     // One full download, shared: every read in flight when the host first
     // answers 200 would otherwise start its own (rerank runs 32 at once).
     let fullPending = null;
+    // A host that ignored Range on a file this reader will not download
+    // whole (or that served a replaced file) answers every later read the
+    // same way: remember the verdict so later reads fail without asking
+    // again, instead of each one drawing another full-file 200.
+    let refused = null;
+    const refuse = (err) => Object.assign(err, { refusal: true });
     // A body this reader will not consume is cancelled, so the connection
     // goes back to the pool instead of waiting on an unread stream.
     const discard = (response) => response?.body?.cancel?.().catch(() => {});
@@ -183,6 +189,7 @@ export function httpRangeSource(url, options = {}) {
             // After a one-time full download (host ignored Range) every read
             // is served from memory; no further requests go out.
             if (full) return full.subarray(offset, offset + length);
+            if (refused) throw refused;
             if (fullPending) return (await fullPending).subarray(offset, offset + length);
             stats.requests += 1;
             stats.bytes += length;
@@ -318,11 +325,11 @@ export function httpRangeSource(url, options = {}) {
                         const responseEtag = response.headers.get('etag');
                         if (!responseEtag || !sameEtag(responseEtag, stats.etag)) {
                             discard(response);
-                            throw pikeletError(
+                            throw refuse(pikeletError(
                                 PIKELET_ERROR_CODES.ARTIFACT_CHANGED,
                                 `artifact changed on the host: expected ETag ${stats.etag}, got ${responseEtag || '(missing)'}`,
                                 { expectedEtag: stats.etag, actualEtag: responseEtag },
-                            );
+                            ));
                         }
                     }
                     // An unknown size must refuse, not pass the gate: with no
@@ -330,10 +337,10 @@ export function httpRangeSource(url, options = {}) {
                     // size would be 0 and the cap check silently vacuous.
                     const size = Number(response.headers.get('content-length')) || this.size || 0;
                     if (size <= 0) {
-                        throw new Error('host ignores Range and reports no size; refusing unbounded full download (call init() first or fix the host)');
+                        throw refuse(new Error('host ignores Range and reports no size; refusing unbounded full download (call init() first or fix the host)'));
                     }
                     if (size > maxFullFallbackBytes) {
-                        throw new Error(`host ignores Range and the file is ${size} bytes; refusing full download`);
+                        throw refuse(new Error(`host ignores Range and the file is ${size} bytes; refusing full download`));
                     }
                     // Declared sizes are advisory (a chunked body can stream more
                     // than any header claimed), so the cap is enforced on the
@@ -342,7 +349,7 @@ export function httpRangeSource(url, options = {}) {
                     if (!reader) {
                         const bytes = new Uint8Array(await bodyStep(response.arrayBuffer()));
                         if (bytes.length > maxFullFallbackBytes) {
-                            throw new Error(`host ignores Range and streamed ${bytes.length} bytes; refusing full download over ${maxFullFallbackBytes}`);
+                            throw refuse(new Error(`host ignores Range and streamed ${bytes.length} bytes; refusing full download over ${maxFullFallbackBytes}`));
                         }
                         full = bytes;
                     } else {
@@ -354,7 +361,7 @@ export function httpRangeSource(url, options = {}) {
                             received += value.byteLength;
                             if (received > maxFullFallbackBytes) {
                                 await reader.cancel().catch(() => {});
-                                throw new Error(`host ignores Range and streamed over ${maxFullFallbackBytes} bytes; aborting full download`);
+                                throw refuse(new Error(`host ignores Range and streamed over ${maxFullFallbackBytes} bytes; aborting full download`));
                             }
                             chunks.push(value);
                         }
@@ -370,7 +377,10 @@ export function httpRangeSource(url, options = {}) {
                     return (await fullPending).subarray(offset, offset + length);
                 } catch (err) {
                     discard(response);
-                    fullPending = null; // a later read may try again
+                    // A refusal stands; a failed transfer (timeout, dropped
+                    // connection) may succeed on a later read.
+                    if (err?.refusal) refused = err;
+                    fullPending = null;
                     throw err;
                 }
             }
