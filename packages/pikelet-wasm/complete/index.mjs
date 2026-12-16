@@ -82,9 +82,10 @@ const LAZY_QI_BYTES = 4 * 1024 * 1024;
 // Lexical segments above this size open lazily too (a wiki-scale inverted
 // index runs to tens of MiB): only the header and doclen array become
 // resident, term lookups interpolate into the remote table. Lazy reads are
-// committed via the manifest digest but not individually verified — the
-// transitional stance format-1 sketch rows carry — until verifyLexical()
-// streams the whole segment. options.lazyLexicalBytes overrides the size.
+// committed via the manifest digest but not individually verified until
+// verifyLexical() streams the whole segment, so altered bytes can change
+// ranking, never record text (FORMAT.md, Limitations).
+// options.lazyLexicalBytes overrides the size.
 const LAZY_LEXICAL_BYTES = 8 * 1024 * 1024;
 // The resident sketch scan is O(count * sketchDims) per query in pure JS,
 // about 6 ms per million cells against about 0.6 ms for the engine's SIMD
@@ -1057,9 +1058,8 @@ export async function openPikeletFile(input, options = {}) {
             throw new Error(`.pikelet index dim ${sketch.dim} != manifest dim ${dim}`);
         }
         // The metric decides the search semantics; the sketch header's copy
-        // must agree with the identity-verified manifest (on format 2 the
-        // header itself is hash-anchored above; on format 1 this cross-check
-        // is the only binding).
+        // must agree with the identity-verified manifest (the header itself
+        // is hash-anchored above).
         if (METRIC_NAMES[sketch.metric] !== undefined && typeof manifest.metric === 'string'
             && METRIC_NAMES[sketch.metric] !== manifest.metric) {
             throw new Error(`.pikelet index metric ${METRIC_NAMES[sketch.metric]} != manifest metric ${manifest.metric}`);

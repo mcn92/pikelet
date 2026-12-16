@@ -219,8 +219,10 @@ same identity hold the same corpus, indexes and encoder.
 64-byte header against the pin before downloading anything else, and
 refuses a mismatch.
 
-**What is checked, and when.** Integrity is enforced per read, so a reader
-never has to download a whole large segment to trust the part it uses:
+**What is checked, and when.** Records and index rows are checked on
+every read, so a reader need not download a whole large segment to trust
+the part it uses. The one exception is a keyword index over 8 MiB, whose
+reads are bounded to the segment but not checked one by one:
 
 | Bytes | Committed by | Checked |
 | --- | --- | --- |
@@ -507,10 +509,15 @@ results a reader must reproduce. A reader that passes it reads format 2.
   BERT-shaped encoder described above. A different model needs kind 2 (a
   host encoder) or new kernels.
 - **Large keyword indexes are not checked per read.** Above 8 MiB, BM25
-  reads are confined to their segment but not verified one by one; until a
-  full pass, altered postings could change which authentic records rank
-  highly (record text and vector rows are still verified). Format-1
-  files have the same gap for records and rows.
+  reads are confined to their segment but not verified one by one. Until a
+  full pass, a host that alters those bytes can change which authentic
+  records rank highly, and which are found at all; it cannot change what
+  a returned record says, since record text and vector rows are still
+  verified. `info().lexical` reports `integrity: 'unverified-lazy-reads'`
+  and `verified: false` while this holds (`verify_pack` reports
+  `lexicalIntegrity` and `lexicalVerified`). A host that needs every byte
+  checked can run `verifyLexical()` once, which reads the whole segment,
+  or query with `retrieval: 'vector'`, which leaves the keyword index out.
 - **Retrieval behaviour is partly in the reader.** The file fixes the
   encoder and the indexes. The fusion rule, BM25
   parameters and cut-offs come from the reader, so two reader versions

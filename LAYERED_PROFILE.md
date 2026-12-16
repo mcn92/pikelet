@@ -1269,10 +1269,9 @@ mount rules, not commitments. Digest validity does not make a segment's
 normative structural validation (4.4, 6.3) precisely because a publisher
 can sign anything. The residual stances carry over unchanged: a lexical
 segment above the lazy-open threshold is committed by segment digest, not
-per read; a format-1 base's rerank rows are committed but not verified
-per read until a full vectors pass. A chain's `info()` reports the
-weakest stance among its layers for each field (`corpusIntegrity`,
-`indexRowIntegrity`).
+per read. A chain's `info()` reports the weakest stance among its layers
+for each field (`corpusIntegrity`, `indexRowIntegrity`); `lexicalIntegrity`
+is the layers' common value, or `mixed`.
 
 The shelf is untrusted input like everything else: a reader validates its
 shape and identities and treats a listing that disagrees with the chain's
