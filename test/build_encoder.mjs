@@ -29,8 +29,8 @@ async function rejects(name, fn, pattern) {
     try { await fn(); check(name, false, 'did not throw'); } catch (err) { check(name, pattern.test(String(err?.message)), String(err?.message)); }
 }
 // The config compile builds for an inline encoder, pointed at a BGE blob.
-const configFor = (weightsPath) => ({
-    embedding: { dims: bge.dims, pooling: 'mean', normalize: true, prefixPolicy: { passage: '', query: '' } },
+const configFor = (weightsPath, pooling = 'mean') => ({
+    embedding: { dims: bge.dims, pooling, normalize: true, prefixPolicy: { passage: '', query: '' } },
     runtime: { inlineEncoder: { model: bge.model, license: bge.license, maxTokens: bge.maxTokens, layout: bge.layout, vocabPath: VOCAB, weightsPath } },
 });
 const embedChunks = async (chunks, weightsPath, log = () => {}) => embedChunksWithInlineTransformer(chunks, configFor(weightsPath), log, process.cwd());
@@ -168,6 +168,8 @@ console.log('compile with the built-in BGE encoder');
         console.log = () => {};
         await compileArtifact({ source: docs, out: path.join(dir, 'bge.pikelet'), 'encoder-model': bge.model });
         await compileArtifact({ source: docs, out: path.join(dir, 'bge-np.pikelet'), 'encoder-model': bge.model, 'encoder-query-prefix': '' });
+        await compileArtifact({ source: docs, out: path.join(dir, 'bge-pp.pikelet'), 'encoder-model': bge.model, 'encoder-query-prefix': '', 'encoder-passage-prefix': 'passage: ' });
+        await compileArtifact({ source: docs, out: path.join(dir, 'bge-cls.pikelet'), 'encoder-model': bge.model, 'encoder-query-prefix': '', 'encoder-pooling': 'cls' });
     } finally { console.log = quiet; }
     check('a finished compile leaves no embedding checkpoint behind',
         !fs.existsSync(path.join(dir, 'bge.pikelet.embeddings-checkpoint')) && !fs.existsSync(path.join(dir, 'bge-np.pikelet.embeddings-checkpoint')));
@@ -209,6 +211,54 @@ console.log('compile with the built-in BGE encoder');
     await noPrefix.query('rust', { k: 1 });
     check('--encoder-query-prefix "" turns the prefix off', (noPrefix.info().encoder || {}).prefixPolicy?.query === '');
     await noPrefix.close();
+
+    // Each encoder option must change what runs, not only what is declared.
+    // Query side: query(text) must rank exactly as query(text, { vector })
+    // with the vector embedded here under the declared prefix and pooling.
+    // Build side: a record's stored vector must be the embedding of its text
+    // under the declared passage prefix and pooling; the u8 index puts that
+    // embedding within ~1e-3 of the row, and a wrong prefix or pooling ~5e-2
+    // or more away.
+    console.log('encoder options change execution');
+    const embedOne = async (text, pooling = 'mean') => (await embedChunksWithInlineTransformer([{ text }], configFor(weightsPath, pooling), () => {}, process.cwd()))[0];
+    const ranking = async (p, text, options = {}) => (await p.query(text, { k: 3, retrieval: 'vector', ...options })).results.map((r) => [r.id, r.distance]);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const nearest = async (p, vector) => (await p.query('x', { k: 1, retrieval: 'vector', vector })).results[0];
+    const question = 'why does dough get bigger when baking';
+    const packs = {};
+    for (const name of ['bge', 'bge-np', 'bge-pp', 'bge-cls']) packs[name] = await openPikeletFile(path.join(dir, `${name}.pikelet`));
+    const asDeclared = await ranking(packs.bge, question);
+    check('the declared query prefix is applied to queries',
+        same(asDeclared, await ranking(packs.bge, question, { vector: await embedOne(`${bge.queryPrefix}${question}`) }))
+        && !same(asDeclared, await ranking(packs.bge, question, { vector: await embedOne(question) })), JSON.stringify(asDeclared));
+    const npRanking = await ranking(packs['bge-np'], question);
+    check('--encoder-query-prefix "" embeds the bare query',
+        same(npRanking, await ranking(packs['bge-np'], question, { vector: await embedOne(question) })), JSON.stringify(npRanking));
+    const clsDeclaration = (packs['bge-cls'].info().encoder || {});
+    check('--encoder-pooling cls is declared, with first-window long inputs',
+        clsDeclaration.pooling === 'cls' && clsDeclaration.longInputs === 'first-window-cls', JSON.stringify(clsDeclaration).slice(0, 300));
+    const clsRanking = await ranking(packs['bge-cls'], question);
+    check('--encoder-pooling cls pools queries from [CLS]',
+        same(clsRanking, await ranking(packs['bge-cls'], question, { vector: await embedOne(question, 'cls') }))
+        && !same(clsRanking, await ranking(packs['bge-cls'], question, { vector: await embedOne(question, 'mean') })), JSON.stringify(clsRanking));
+    check('--encoder-passage-prefix is declared',
+        (packs['bge-pp'].info().encoder || {}).prefixPolicy?.passage === 'passage: ');
+    const record = await packs['bge-np'].record(0);
+    const rows = {
+        plain: await nearest(packs['bge-np'], await embedOne(record.text)),
+        prefixed: await nearest(packs['bge-pp'], await embedOne(`passage: ${record.text}`)),
+        prefixedWithout: await nearest(packs['bge-pp'], await embedOne(record.text)),
+        cls: await nearest(packs['bge-cls'], await embedOne(record.text, 'cls')),
+        clsAsMean: await nearest(packs['bge-cls'], await embedOne(record.text, 'mean')),
+    };
+    const detail = JSON.stringify(Object.fromEntries(Object.entries(rows).map(([k, r]) => [k, [r.id, r.distance]])));
+    check('without options, a record is stored as the embedding of its text',
+        rows.plain.id === 0 && rows.plain.distance < 0.005, detail);
+    check('--encoder-passage-prefix is applied to every stored passage',
+        rows.prefixed.id === 0 && rows.prefixed.distance < 0.005 && !(rows.prefixedWithout.id === 0 && rows.prefixedWithout.distance < 0.02), detail);
+    check('--encoder-pooling cls pools stored passages from [CLS]',
+        rows.cls.id === 0 && rows.cls.distance < 0.005 && !(rows.clsAsMean.id === 0 && rows.clsAsMean.distance < 0.02), detail);
+    for (const p of Object.values(packs)) await p.close();
     await rejects('another model without --encoder-weights is refused and the built-in ones are named',
         () => compileArtifact({ source: docs, out: path.join(dir, 'x.pikelet'), 'encoder-model': 'some/other-model' }),
         /requires --encoder-weights.*BAAI\/bge-small-en-v1\.5/s);
