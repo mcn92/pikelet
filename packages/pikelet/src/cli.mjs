@@ -404,8 +404,9 @@ text from the journal's files and keeps its id.`,
   pikelet doctor <url>
 
 Probes how a web host serves a pack: Range requests and 206 responses,
-cache-key ranges, HTTP/2, ETag and round-trip time. Exits 1 when a check
-fails.`,
+cache-key ranges, HTTP/2, ETag, round-trip time, and whether a web page
+on another origin can read it (CORS). Exits 1 when a check fails; a CORS
+problem is a warning, since Node and MCP are unaffected.`,
 };
 
 function printHelp(command) {

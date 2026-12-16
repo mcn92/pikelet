@@ -241,10 +241,36 @@ the passages and decides, which measured as well as a verdict did (see
 
 ## 5. Publish it
 
-A `.pikelet` needs no server of its own. Upload it to anything that answers
-HTTP Range requests with `206 Partial Content`: R2, S3, GitHub release
-assets, Cloudflare Pages, nginx, a CDN. Readers fetch byte ranges and never
-download the whole file.
+A `.pikelet` needs no server of its own. Upload it to a host that answers
+HTTP Range requests with `206 Partial Content` and the matching
+`Content-Range`: R2, S3, GitHub release assets, nginx. Readers fetch byte
+ranges and never download the whole file.
+
+Hosts differ in two ways that matter:
+
+- **Some ignore Range.** Cloudflare Pages answers a range request with the
+  whole file (`200`). The reader then downloads the file once if it is at
+  most 64 MiB (`maxFullFallbackBytes`) and refuses a larger one. jsDelivr
+  cannot serve a pack: it sends no size, and when the client accepts
+  compression it takes ranges from the compressed bytes.
+- **A web page on another origin needs CORS.** Node and `pikelet mcp` are
+  not affected by it. A browser reads a pack from another origin only if
+  every hop sends `Access-Control-Allow-Origin`, the response exposes
+  `Content-Range` and `ETag`, and, when the ETag is strong, the preflight
+  allows the `range` and `if-range` request headers. GitHub release assets
+  (the redirect carries no CORS header) and raw.githubusercontent.com (it
+  hides `Content-Range`) cannot be read from a page. An R2 bucket can,
+  with a CORS rule like this one:
+
+  ```json
+  [{
+    "AllowedOrigins": ["*"],
+    "AllowedMethods": ["GET", "HEAD"],
+    "AllowedHeaders": ["range", "if-range"],
+    "ExposeHeaders": ["Accept-Ranges", "Content-Length", "Content-Range", "ETag"],
+    "MaxAgeSeconds": 3600
+  }]
+  ```
 
 Check the host before you rely on it:
 
@@ -261,7 +287,9 @@ pikelet doctor https://example.com/docs.pikelet
 [  ok  ] artifact: complete artifact (PSF1), identity a8df9bb053b8369c…
 ```
 
-It also reports the HTTP protocol and the round-trip time, and exits 1 if any
+It also reports the HTTP protocol, the round-trip time, and whether a page
+on another origin can read the pack (the `browsers` line: a problem there is
+a warning, since Node and MCP are unaffected), and exits 1 if any other
 check fails. (These checks come from a local plain-HTTP server, which also
 drew a warning that HTTP/1.1 caps parallel reads; HTTPS hosts with h2 avoid
 it.)

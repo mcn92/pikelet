@@ -26,7 +26,7 @@ pack reads most of that locally.
 ## Adding a pack
 
 Compile one and host it anywhere that serves HTTP ranges — GitHub
-release assets, R2, S3, any CDN; `pikelet doctor <url>`
+release assets, R2, S3, a CDN that answers ranges; `pikelet doctor <url>`
 certifies a host. Redirecting hosts are fine: the reader resolves the
 redirect once and pins the target, so GitHub's rate-limited front door
 is charged once per mount while range reads go straight to its CDN

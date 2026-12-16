@@ -230,6 +230,18 @@ first.
   `ARTIFACT_CHANGED` from a 200; later reads fail with the same error and
   send nothing. A full download that fails in transit (a timeout, a
   dropped connection) is still retried by the next read.
+- **`pikelet doctor` checks what a browser needs.** It said "ready" for
+  hosts a web page on another origin cannot read: GitHub release assets
+  (the redirect sends no `Access-Control-Allow-Origin`) and
+  raw.githubusercontent.com (it hides `Content-Range`, which the reader
+  requires). A new `browsers` line checks `Access-Control-Allow-Origin`
+  on every hop, that `Content-Range` and `ETag` are exposed, and, for a
+  strong ETag, that the preflight allows `if-range`. Problems there are
+  warnings, since Node and MCP read such hosts. When a cross-origin read
+  finds no `Content-Range`, the reader's error now says the host must
+  expose it. QUICKSTART no longer lists Cloudflare Pages as a range host
+  (it ignores Range, so a pack over 64 MiB is refused) and says which
+  hosts a page can read.
 
 ## pikelet-wasm 0.18.0 / pikelet 0.18.0 — 2026-12-04
 

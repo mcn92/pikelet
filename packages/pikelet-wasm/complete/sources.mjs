@@ -270,7 +270,12 @@ export function httpRangeSource(url, options = {}) {
                 const m = contentRange && /^bytes (\d+)-(\d+)\//.exec(contentRange);
                 if (!m || Number(m[1]) !== offset || Number(m[2]) < offset || Number(m[2]) > end) {
                     discard(response);
-                    throw new Error(`range read returned Content-Range ${contentRange || '(missing)'}, requested bytes ${offset}-${end}`);
+                    // A browser hides Content-Range from a cross-origin page
+                    // unless the host exposes it, so missing is usually CORS.
+                    const hint = !contentRange && response.type === 'cors'
+                        ? ' (the host must list Content-Range in Access-Control-Expose-Headers for a page on another origin to see it)'
+                        : '';
+                    throw new Error(`range read returned Content-Range ${contentRange || '(missing)'}, requested bytes ${offset}-${end}${hint}`);
                 }
                 const expected = Number(m[2]) - Number(m[1]) + 1;
                 const reader = response.body?.getReader?.();

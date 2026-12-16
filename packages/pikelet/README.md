@@ -415,8 +415,11 @@ It prints a pass/warn/fail line per check — `HEAD` (size, `Accept-Ranges`,
 with a `?r=start-end` cache-key query (the form every browser read uses, to
 defeat Chromium's same-URL cache-entry lock), the negotiated protocol
 (HTTP/1.1 serializes parallel rerank reads at ~6 connections; h2/h3
-multiplex), median RTT over three small reads, and the artifact's magic and
-identity from its first 64 bytes — and exits 1 if any check fails.
+multiplex), median RTT over three small reads, the artifact's magic and
+identity from its first 64 bytes, and whether a web page on another origin
+can read the pack (CORS on every hop, `Content-Range` and `ETag` exposed,
+the `If-Range` preflight allowed) — and exits 1 if any check fails. The
+browser check only warns: Node and `pikelet mcp` read such hosts.
 
 ## URL ingestion trust boundary
 
