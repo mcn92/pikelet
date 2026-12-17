@@ -1,8 +1,8 @@
 # Changelog
 
 Release notes for the two published packages in this repository,
-`pikelet-wasm` (engine + artifact readers/builders) and `pikelet` (the
-CLI: compile, mcp, doctor, scaffold; plus the Docusaurus plugin).
+`pikelet-wasm` (the pack reader and builder, plus the HNSW engine) and
+`pikelet` (the CLI and MCP server).
 Through 0.6.0 these were published as `pancake-wasm` and
 `create-pancake-search`; both old names are deprecated pointers. Both
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
@@ -268,6 +268,18 @@ first.
   JSON or not, and `compact` never carries the fit into the base it writes.
   The reader is unchanged. The tests now use the calibration region and
   evaluation segment of a real 0.14.0 pack (`test/fixtures/legacy-0.14.0`).
+- **The npm pages' links work.** npmjs.com resolves a relative link
+  against the package's folder, so the links in the README, API.md,
+  FORMAT.md and CHANGELOG that `pikelet-wasm` ships pointed at pages that
+  do not exist there. Packing now rewrites them to GitHub URLs at the
+  release tag, and the tarball test checks that none is left. `pikelet`
+  gains `homepage`, `bugs` and `keywords`, and its MCP registry entry no
+  longer says the CLI starts a project scaffolder without `mcp`.
+- **Stale descriptions corrected.** The shelf lists what a question costs on
+  the Wikipedia pack as measured now (30–90 range requests, 0.8–5.5 MiB),
+  not ~127 requests. The POC measurement harness reports whether each
+  golden query finds its record, where it printed `match quality:
+  undefined`, and its README no longer points at removed scripts.
 
 ## pikelet-wasm 0.18.0 / pikelet 0.18.0 — 2026-12-04
 

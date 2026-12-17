@@ -187,6 +187,19 @@ console.log(JSON.stringify(out));
     check(fs.existsSync(path.join(installed, 'pikelet-wasm', file)), `types file ${file} is in the tarball`);
   }
 
+  // The Markdown npmjs.com renders: a relative link there resolves against
+  // the package's folder, where its target does not exist.
+  for (const pkg of ['pikelet-wasm', 'pikelet']) {
+    for (const file of fs.readdirSync(path.join(installed, pkg)).filter((f) => f.endsWith('.md'))) {
+      const text = fs.readFileSync(path.join(installed, pkg, file), 'utf8');
+      const relative = [...text.matchAll(/\]\((?![a-z][a-z0-9+.-]*:|#)([^)\s]+)\)/gi)].map((m) => m[1]);
+      check(relative.length === 0, `${pkg}/${file} has no relative links`, relative.slice(0, 5).join(', '));
+    }
+  }
+  const readmeLinks = fs.readFileSync(path.join(installed, 'pikelet-wasm', 'README.md'), 'utf8');
+  check(readmeLinks.includes(`https://github.com/mcn92/pikelet/blob/v${wasmManifest.version}/QUICKSTART.md`),
+    'pikelet-wasm/README.md links point at the release tag');
+
   // 4. The CLI runs and reports the packed version.
   const bin = path.join(installed, 'pikelet', 'bin', 'pikelet.mjs');
   const binLink = path.join(installed, '.bin', process.platform === 'win32' ? 'pikelet.cmd' : 'pikelet');

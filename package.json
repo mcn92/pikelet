@@ -2,7 +2,7 @@
   "name": "pikelet-monorepo",
   "private": true,
   "version": "0.0.0",
-  "description": "Workspace root for pikelet-wasm (engine + artifact readers/builders) and pikelet (CLI, MCP server, Docusaurus plugin). Not published.",
+  "description": "Workspace root for pikelet-wasm (pack reader and builder, plus the HNSW engine) and pikelet (CLI and MCP server). Not published.",
   "workspaces": [
     "packages/pikelet-wasm",
     "packages/pikelet"

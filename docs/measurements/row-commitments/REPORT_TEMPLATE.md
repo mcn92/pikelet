@@ -9,11 +9,11 @@ Verdict: **GO / NO-GO / ITERATE** — <!-- one sentence -->
 | | |
 |---|---|
 | Corpus | <!-- source, page count, chunk count --> |
-| Artifact | <!-- kind (1 student-inline / 2 declared / 3 inline-transformer), file size, identity prefix --> |
+| Artifact | <!-- encoder (inline MiniLM / inline BGE-small / host-declared), file size, identity prefix --> |
 | Build | <!-- command used, build wall time --> |
-| Host | <!-- local serve.mjs / S3 / CDN, region --> |
+| Host | <!-- local static server / S3 / R2 / CDN, region --> |
 | Query set | <!-- N queries, where they came from --> |
-| Harness | `poc/harness.mjs` <!-- exact invocation --> |
+| Harness | `docs/measurements/row-commitments/harness.mjs` <!-- exact invocation --> |
 
 ## Quality
 
@@ -22,8 +22,7 @@ Ground truth: <!-- brute-force over the same corpus / current managed results --
 | Metric | Measured | Target | Pass? |
 |---|---|---|---|
 | recall@10 | | >= 0.70 | |
-| golden match-quality labels reproduced | | all | |
-| abstention rate (matchQuality = none) | | | |
+| golden queries whose target is in the top 10 | | all | |
 
 Failure modes observed: <!-- query families that miss, and why -->
 
@@ -59,4 +58,4 @@ Assumptions: <!-- queries/month, pricing source, rebuild cadence -->
 
 - <!-- e.g. rebuild cadence vs docs update frequency; incremental builds needed? -->
 - <!-- e.g. cold-cache prewarming, sketch tuning if bytes/query high -->
-- <!-- e.g. kind-1 vs kind-3 tradeoff if quality short -->
+- <!-- e.g. MiniLM vs BGE-small if quality falls short -->

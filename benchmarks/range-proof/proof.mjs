@@ -191,7 +191,7 @@ async function main() {
   console.log();
   console.log(`The ${fmtBytes(info.fileBytes)} knowledge base is sitting on a static file server.`);
   console.log('The server did no retrieval. It served byte ranges from a file on disk.');
-  console.log('All retrieval (embedding, HNSW search, reranking, abstention) ran client-side.');
+  console.log('All retrieval (embedding the question, scanning the index, reranking) ran client-side.');
 
   await remote.close();
   await server.close();

@@ -5,7 +5,7 @@
       "name": "simple-wikipedia",
       "url": "https://github.com/mcn92/pikelet/releases/download/shelf-packs-v2/simple-wikipedia.pikelet",
       "identity": "062eb08af1d0f5c4ccdd57b284ad1884ddb86e92cb5b8571cdd2035ba75feeb6",
-      "description": "Simple English Wikipedia, 456,153 passages with inline MiniLM encoder and hybrid (vector + BM25) retrieval. ~648 MiB served by range reads: mounting transfers ~52 MiB and each question costs ~127 range requests - nothing downloads the whole file.",
+      "description": "Simple English Wikipedia, 456,153 passages with inline MiniLM encoder and hybrid (vector + BM25) retrieval. ~648 MiB served by range reads: mounting transfers ~52 MiB, the query encoder ~25 MiB once, and a fresh question 30-90 range requests (0.8-5.5 MiB) - nothing downloads the whole file.",
       "license": "CC-BY-SA-4.0"
     },
     {

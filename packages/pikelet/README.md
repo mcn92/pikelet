@@ -138,7 +138,7 @@ logged and left out.
 `compile` does not judge whether a pack covers a question. Through 0.14.0
 it fitted a relevance verdict (`matchQuality`) at build time; measured on
 a broad corpus and against agents it did not help, and 0.17 removed it
-everywhere ([docs/calibration.md](../../docs/calibration.md)). A query
+everywhere ([docs/calibration.md](https://github.com/mcn92/pikelet/blob/main/docs/calibration.md)). A query
 returns `grounding` instead. `--calibration`, `--calibration-queries` and
 `--skip-calibration` are refused with a note on what replaced them
 (`--golden-queries` replaces `--calibration-queries`).

@@ -18,8 +18,9 @@ Each entry names a pack, where it lives (`url`, or `path` relative to the
 shelf file), and optionally its immutable manifest `identity` — the sha256
 every mount verifies before serving, so a shelf pins exact knowledge
 states, not just locations. Packs are range-read off dumb HTTP: mounting
-the 648 MiB Wikipedia pack transfers ~52 MiB and each question costs ~127
-range requests; the file is never downloaded whole. `pikelet mcp` caches
+the 648 MiB Wikipedia pack transfers ~52 MiB, the query encoder ~25 MiB
+once, and a fresh question 30–90 range requests (0.8–5.5 MiB, measured
+2026-12-16); the file is never downloaded whole. `pikelet mcp` caches
 the mount's digest-committed regions on disk, so a later mount of the same
 pack reads most of that locally.
 
@@ -30,7 +31,8 @@ release assets, R2, S3, a CDN that answers ranges; `pikelet doctor <url>`
 certifies a host. Redirecting hosts are fine: the reader resolves the
 redirect once and pins the target, so GitHub's rate-limited front door
 is charged once per mount while range reads go straight to its CDN
-(measured on the Wikipedia pack: 6 s mount, ~1 s warm queries), and
+(measured on the Wikipedia pack on 2026-12-16: 12.5 s to mount and load
+the encoder, then 0.8–1.9 s for each fresh question after the first), and
 transient 429/5xx pressure is retried with backoff:
 
 ```bash

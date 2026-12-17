@@ -3,10 +3,25 @@
   "version": "0.18.0",
   "mcpName": "io.github.mcn92/pikelet",
   "description": "Compile documents into a single searchable .pikelet file, search it, and serve it to AI agents over MCP.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-server",
+    "knowledge-pack",
+    "rag",
+    "retrieval",
+    "semantic-search",
+    "embeddings",
+    "cli"
+  ],
+  "homepage": "https://github.com/mcn92/pikelet/tree/main/packages/pikelet#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/mcn92/pikelet.git",
     "directory": "packages/pikelet"
+  },
+  "bugs": {
+    "url": "https://github.com/mcn92/pikelet/issues"
   },
   "type": "module",
   "bin": {

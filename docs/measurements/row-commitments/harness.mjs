@@ -78,6 +78,16 @@ function summarize(records) {
     };
 }
 
+// A golden query names the record it must retrieve: expectId or
+// expectTitle among the results, or expectedTopId first. undefined for a
+// query that names none.
+function goldenFound(q, results) {
+    if (q.expectId !== undefined) return results.some((r) => r.id === q.expectId);
+    if (q.expectTitle !== undefined) return results.some((r) => (r.title || '').trim() === q.expectTitle);
+    if (q.expectedTopId !== undefined) return results[0]?.id === q.expectedTopId;
+    return undefined;
+}
+
 async function loadQueries(args, search) {
     if (args.queries) {
         const parsed = JSON.parse(fs.readFileSync(args.queries, 'utf8'));
@@ -88,7 +98,9 @@ async function loadQueries(args, search) {
         const evaluation = await search.evaluation();
         if (Array.isArray(evaluation.goldenQueries) && evaluation.goldenQueries.length > 0) {
             console.log(`no --queries given; using the artifact's ${evaluation.goldenQueries.length} embedded golden queries`);
-            return evaluation.goldenQueries.map((q) => ({ text: q.text, expected: q.expected }));
+            return evaluation.goldenQueries.map((q) => ({
+                text: q.text, expectId: q.expectId, expectTitle: q.expectTitle, expectedTopId: q.expectedTopId,
+            }));
         }
     } catch { /* no evaluation segment — fall through */ }
     const sample = search.info().sampleQueries;
@@ -137,13 +149,11 @@ for (let pass = 0; pass <= args.warmPasses; pass++) {
             ms,
             bytes: source.stats.bytes - before.bytes,
             requests: source.stats.requests - before.requests,
-            matchQuality: out.matchQuality,
-            confidence: out.confidence,
             ids: out.results.map((r) => r.id),
             recall: Array.isArray(q.ids)
                 ? out.results.filter((r) => q.ids.slice(0, args.k).includes(r.id)).length / Math.min(args.k, q.ids.length)
                 : undefined,
-            expectedQuality: q.expected,
+            golden: goldenFound(q, out.results),
         });
     }
     passes.push(records);
@@ -159,19 +169,17 @@ for (let i = 0; i < passes.length; i++) {
 }
 
 const first = passes[0];
-const qualityCounts = {};
-for (const r of first) qualityCounts[r.matchQuality] = (qualityCounts[r.matchQuality] || 0) + 1;
-console.log(`\nmatch quality: ${Object.entries(qualityCounts).map(([q, n]) => `${q} ${n}`).join(', ')}`);
 
 const withRecall = first.filter((r) => r.recall !== undefined);
 if (withRecall.length > 0) {
     const mean = withRecall.reduce((s, r) => s + r.recall, 0) / withRecall.length;
     console.log(`recall@${args.k} over ${withRecall.length} queries with ground truth: ${(mean * 100).toFixed(1)}%`);
 }
-const withExpected = first.filter((r) => r.expectedQuality !== undefined);
-if (withExpected.length > 0) {
-    const hits = withExpected.filter((r) => r.matchQuality === r.expectedQuality).length;
-    console.log(`golden match-quality labels reproduced: ${hits}/${withExpected.length}`);
+const withGolden = first.filter((r) => r.golden !== undefined);
+if (withGolden.length > 0) {
+    const hits = withGolden.filter((r) => r.golden).length;
+    console.log(`golden queries whose target is in the top ${args.k}: ${hits}/${withGolden.length}`
+        + (args.k < 10 ? ' (verify_pack checks the top 10)' : ''));
 }
 
 if (args.out) {
