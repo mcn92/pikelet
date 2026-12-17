@@ -178,14 +178,15 @@ u32 kind               2 external-transformers-v1, 3 inline-transformer-v1,
 u32 encoderBytes
 u32 calibrationBytes
 encoder                per kind (see The embedded encoder)
-calibration            reserved; UTF-8 JSON
+calibration            reserved (below)
 ```
 
 The calibration region is reserved. `compile` writes the placeholder it
 has written since 0.15 (`{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}`),
-so removing the verdict in 0.17 moved no pack's identity. Readers ignore
-the region, whatever it holds; its bytes are still covered by the
-segment digest. Packs compiled by 0.14.0 and earlier may hold a fitted
+so removing the verdict in 0.17 moved no pack's identity; a layer's
+`inherited-v1` segment holds `{"kind":"none"}` there. Readers ignore
+the region, whatever it holds, JSON or not; its bytes are still covered
+by the segment digest. Packs compiled by 0.14.0 and earlier may hold a fitted
 `retrieval-signals-v1` model there, which turned search signals into a
 `matchQuality` verdict (`strong`, `weak` or `none`); readers since 0.17
 ignore it, so such a pack's results are neither labelled nor withheld.
@@ -501,6 +502,16 @@ results a reader must reproduce. A reader that passes it reads format 2.
   reader that predates row maps refuses a file that carries one (its
   row count no longer matches the record count), rather than misreading
   it. A reader that predates layers refuses a layer.
+- **Packs with a fitted calibration (0.14.0 and earlier).** They open and
+  serve like any other format-2 pack. Their calibration region and the
+  fit metrics in their evaluation segment are ignored, so results carry
+  no `matchQuality` verdict and nothing is withheld. Those bytes are still
+  covered by the segment digests, so identities and pins do not change.
+  `verify_pack` replays their golden queries, `append` builds layers on
+  them, and `compact` writes the placeholder in place of the fit, so a fit
+  never reaches a base it was not made for. This holds for as long as
+  format 2 does: no reader refuses such a pack, and none reads the region
+  again. Dropping the region would be format 3.
 - **Identity is stable under reading, not rebuilding.** Recompiling the
   same inputs with the same compiler version gives the same identity
   (releases up to 0.14.0 need `SOURCE_DATE_EPOCH` set for this). A

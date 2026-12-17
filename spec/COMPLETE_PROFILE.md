@@ -277,8 +277,11 @@ it; its test vectors (3.6.5) are the check that it does.
 fitted `retrieval-signals-v1` model (distance signals plus a
 corpus-vocabulary bloom filter) that scored each query into a
 `matchQuality` verdict. Since 0.17 a reader MUST NOT interpret the region,
-whatever it holds, and verifies it only as part of the segment digest. A
-producer writes `{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}`,
+whatever it holds, and verifies it only as part of the segment digest: a
+reader MUST NOT refuse a file, or change a result, because of what the
+region holds, including bytes that are not JSON. This holds for every
+format-2 file; removing the region would be a new format version
+(section 9). A producer writes `{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}`,
 the bytes the reference compiler has written since 0.15, so pack
 identities did not change when the verdict was removed.
 

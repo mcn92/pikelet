@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import {
     buildIntervalTable, ownerOf, projectMasks, liveCount,
     buildSupersessionMap, resolveSupersession, globalLexicalStats, idfFor,
@@ -1302,19 +1303,10 @@ console.log('chain: encoder, grounding, fetch tuning and read-side layer rules')
     };
     const ING = { chunker: 'v1' };
     const ENC = { kind: 'host-encoder-v1' };
-    // A base whose reserved calibration region still carries a pre-0.17
-    // fitted matchQuality asset: chains ignore it, as single files do.
-    const PRE_017_FIT = {
-        kind: 'retrieval-signals-v1',
-        asset: {
-            features: ['d0'], weights: [1], bias: 0,
-            standardize: { mean: { d0: 0.5 }, std: { d0: 0.1 } },
-            thresholds: { hard: 0.4, weak: 0.6 },
-            vocabBloom: { bits: 2048, hashes: ['fnv1a:0', 'fnv1a:0x9e3779b9'] },
-            driftLimit: 0.05,
-        },
-        vocabBloomBase64: Buffer.alloc(256).toString('base64'),
-    };
+    // A base whose reserved calibration region still carries the fitted
+    // matchQuality model a real 0.14.0 pack holds (test/fixtures/legacy-0.14.0):
+    // chains ignore it, as single files do.
+    const PRE_017_FIT = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'legacy-0.14.0', 'calibration-region.json'));
     function buildBase(tag) {
         const ids = Array.from({ length: 100 }, (_, i) => i);
         const corpus = buildCorpusSegment(ids.map(recBytes));
@@ -1324,7 +1316,7 @@ console.log('chain: encoder, grounding, fetch tuning and read-side layer rules')
         }, [
             { kind: 'index', bytes: sketchFor(ids, `b${tag}`) },
             { kind: 'corpus', bytes: corpus.bytes },
-            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify({ dim: CDIM })), Buffer.from(JSON.stringify(PRE_017_FIT))) },
+            { kind: 'query-interp', bytes: buildQueryInterpSegment(2, Buffer.from(JSON.stringify({ dim: CDIM })), PRE_017_FIT) },
         ], path.join(calTmp, `base-${tag}.pikelet`));
     }
 
@@ -1378,6 +1370,26 @@ console.log('chain: encoder, grounding, fetch tuning and read-side layer rules')
         JSON.stringify(i1.encoder));
 
     await c1.close();
+
+    // Compaction writes the reserved region fresh: the base's 0.14.0 fit is
+    // not carried into a base over a different corpus.
+    {
+        const { compactChain } = await import('../packages/pikelet/src/compact.mjs');
+        const compactedPath = path.join(calTmp, 'compacted-fit.pikelet');
+        await compactChain({ head: [b1.outPath, l1.outPath], out: compactedPath }, { log: () => {} });
+        const bytes = fs.readFileSync(compactedPath);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const manifestBytes = view.getUint32(8, true);
+        const manifest = JSON.parse(bytes.subarray(64, 64 + manifestBytes).toString('utf8'));
+        const qiIndex = manifest.segments.findIndex((x) => x.kind === 'query-interp');
+        const entry = 64 + manifestBytes + 48 * qiIndex;
+        const qiAt = Number(view.getBigUint64(entry + 8, true));
+        const encoderLen = view.getUint32(qiAt + 8, true);
+        const calibrationLen = view.getUint32(qiAt + 12, true);
+        const region = bytes.subarray(qiAt + 16 + encoderLen, qiAt + 16 + encoderLen + calibrationLen).toString('utf8');
+        check('compacting a chain over a base with a 0.14.0 fit writes the placeholder, not the fit',
+            region === '{"kind":"retrieval-signals-v1","asset":null,"vocabBloomBase64":""}', region.slice(0, 120));
+    }
 
     // A caller's k changes how much a chain returns, not its ranking or
     // grounding: each tier searches the same window whatever k is.

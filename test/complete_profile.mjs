@@ -701,12 +701,24 @@ const A = buildSynthetic();
     const declBytes = Buffer.from(JSON.stringify(kind2Declaration()), 'utf8');
     check('the default calibration region is the unscored placeholder compile wrote before 0.17',
         buildQueryInterpSegment(2, declBytes).equals(buildQueryInterpSegment(2, declBytes, CALIBRATION)));
-    const fittedAsset = Buffer.from(JSON.stringify({
+    // A real 0.14.0 pack's fitted model and evaluation segment
+    // (test/fixtures/legacy-0.14.0), with a hand-made region and bytes that
+    // are not JSON beside it.
+    const legacyDir = path.join(ROOT, 'test', 'fixtures', 'legacy-0.14.0');
+    const legacyRegion = fs.readFileSync(path.join(legacyDir, 'calibration-region.json'));
+    const legacyEvaluation = fs.readFileSync(path.join(legacyDir, 'evaluation.json'));
+    check('the 0.14.0 fixture holds a fitted model, not the placeholder',
+        JSON.parse(legacyRegion).asset?.calibration?.method === 'self-templates-v6' && !legacyRegion.equals(CALIBRATION));
+    const handMade = Buffer.from(JSON.stringify({
         kind: 'retrieval-signals-v1',
         asset: { features: ['d0'], weights: [-1], bias: 0, thresholds: { hard: 0.99, weak: 0.995 } },
         vocabBloomBase64: '',
     }), 'utf8');
-    for (const [label, region] of [['a pre-0.17 fitted asset', fittedAsset], ['bytes that are not JSON', Buffer.from([0xff, 0x00, 0x7b])]]) {
+    for (const [label, region, evaluation] of [
+        ['the fitted model a 0.14.0 pack carries', legacyRegion, legacyEvaluation],
+        ['a hand-made fitted asset', handMade, EVALUATION],
+        ['bytes that are not JSON', Buffer.from([0xff, 0x00, 0x7b]), EVALUATION],
+    ]) {
         const corpus = buildCorpusSegment(RECORDS, { pageRecords: PAGE_RECORDS });
         const outPath = path.join(tmp, `region-${region.length}.pikelet`);
         assemblePikeletFile({
@@ -716,12 +728,25 @@ const A = buildSynthetic();
             { kind: 'index', bytes: SKETCH },
             { kind: 'corpus', bytes: corpus.bytes },
             { kind: 'query-interp', bytes: buildQueryInterpSegment(2, declBytes, region) },
-            { kind: 'evaluation', bytes: EVALUATION },
+            { kind: 'evaluation', bytes: evaluation },
         ], outPath);
-        const pack = await openPikeletFile(outPath, { encodeQuery: hostEncode });
+        const pack = await openPikeletFile(outPath, { encodeQuery: hostEncode }).catch((err) => err);
+        if (pack instanceof Error) {
+            check(`a pack whose calibration region holds ${label} opens`, false, pack.message);
+            continue;
+        }
         const out = await pack.query('rec 17', { k: 3 });
         check(`a calibration region holding ${label} is ignored: results ship, no verdict`,
-            out.results.length === 3 && out.results[0].id === 17 && !('matchQuality' in out), JSON.stringify(Object.keys(out)));
+            out.results.length === 3 && out.results[0].id === 17 && !('matchQuality' in out) && !('confidence' in out),
+            JSON.stringify(Object.keys(out)));
+        check(`...and info() reports no calibration (${label})`,
+            !Object.keys(pack.info()).some((k) => /calibrat|matchQuality|abstain/i.test(k)), JSON.stringify(Object.keys(pack.info())));
+        if (evaluation === legacyEvaluation) {
+            const ev = await pack.evaluation();
+            check('a 0.14.0 evaluation segment is served as written, its fit metrics included',
+                ev?.goldenQueries?.length === 22 && ev.rerankSweep?.recommendedRerank === 30 && ev.calibration?.method === 'self-templates-v6',
+                JSON.stringify(Object.keys(ev ?? {})));
+        }
         await pack.close();
     }
 }

@@ -261,6 +261,13 @@ first.
   expose it. QUICKSTART no longer lists Cloudflare Pages as a range host
   (it ignores Range, so a pack over 64 MiB is refused) and says which
   hosts a page can read.
+- **Packs with a fitted calibration stay readable for as long as format 2
+  does.** FORMAT.md (Compatibility) and `spec/COMPLETE_PROFILE.md` 3.6 now
+  say so. A pack compiled by 0.14.0 or earlier opens and its fit is
+  ignored. No reader refuses a pack for what its calibration region holds,
+  JSON or not, and `compact` never carries the fit into the base it writes.
+  The reader is unchanged. The tests now use the calibration region and
+  evaluation segment of a real 0.14.0 pack (`test/fixtures/legacy-0.14.0`).
 
 ## pikelet-wasm 0.18.0 / pikelet 0.18.0 — 2026-12-04
 
