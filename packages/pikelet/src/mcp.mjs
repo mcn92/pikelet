@@ -150,11 +150,12 @@ function journalToolDefinitions(journalName) {
   ];
 }
 
+// Exported for test/cli_surface.mjs, which checks it against API.md.
 // `mounting` describes the tools before the mounts have settled: the same
 // tools with the same schemas, minus the pack names nothing knows yet (a
 // pack's name comes from its manifest). `journalPending` is set when a
 // journal is configured but not yet mounted, so its tools are listed too.
-function toolDefinitions(packs, { mounting = false, journalPending = false } = {}) {
+export function toolDefinitions(packs, { mounting = false, journalPending = false } = {}) {
   const packNames = [...packs.keys()];
   const packDescription = mounting
     ? 'Packs are still mounting; list_packs names them once they are ready. Omit to search every mounted pack; results stay grouped per pack.'

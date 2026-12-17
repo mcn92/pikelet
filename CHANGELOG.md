@@ -47,6 +47,25 @@ first.
 - **`PIKELET_ERROR_CODES` declares `ARTIFACT_CHANGED`,** which the HTTP
   range source already threw when a file changed on the host; the type
   declarations were missing it.
+- **The CLI refuses a flag the command does not take.** Only flags no
+  command knew were refused; one that belongs to another command was
+  accepted and ignored, so `pikelet query docs.pikelet "..." --git .` ran
+  and dropped `--git`. Each command now takes only its own flags, and
+  `--help`, `-h` and `--version`. A script that passed a stray flag now
+  fails with `<command> does not take --<flag>`.
+- **The CLI and MCP contract is written down.** [API.md](API.md) sections 6
+  and 7 list the supported commands, flags, environment variables and
+  exit codes, and the MCP tools' parameters and result fields, under the
+  same compatibility rules as the library. The journal, `compile
+  --conversations`, `compile --sentence-windows` and `append
+  --assert-ingest` are marked experimental: they may change in a minor
+  release. Text for people (help, logs, `query` output without `--json`,
+  `doctor` lines, tool descriptions, error messages) is not part of the
+  contract. Tests fail when a flag, a tool parameter or a returned field
+  changes without API.md changing with it. The help now marks the
+  experimental parts and lists the `append`, `compact` and `rebase` flags
+  it left out (`--include`, `--exclude`, `--max-pages`,
+  `--parent-locator`, `--max-depth`, `--force`).
 
 ### Changed
 

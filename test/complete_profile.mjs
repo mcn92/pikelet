@@ -2665,6 +2665,45 @@ console.log('compile: a pack with golden queries that reproduce');
     const unanchoredList = await listPacks({});
     check('without CLAUDE_PROJECT_DIR the same path resolves against the working directory',
         !/"identity":\s*"[0-9a-f]{64}"/.test(unanchoredList) && /docs\.pikelet/.test(unanchoredList), unanchoredList.slice(0, 300));
+
+    // Every field the four tools return on a real pack is named in API.md
+    // section 7: a field added without documenting it fails here.
+    console.log('cli: MCP result fields are the documented ones');
+    const toolResults = await new Promise((resolve) => {
+        const child = spawn(process.execPath, [path.join(ROOT, 'packages', 'pikelet', 'bin', 'pikelet.mjs'), 'mcp', '--pack', 'docs.pikelet'],
+            { cwd: project, env: { ...process.env, CLAUDE_PROJECT_DIR: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+        const calls = [['search', { query: 'how do bees dance' }], ['list_packs', {}], ['get_record', { id: 0 }], ['verify_pack', { limit: 2 }]];
+        const got = {};
+        let buf = '';
+        const timer = setTimeout(() => child.kill(), 60000);
+        child.stdout.on('data', (d) => {
+            buf += d;
+            for (const line of buf.split('\n')) {
+                if (!line.trim()) continue;
+                const msg = JSON.parse(line);
+                if (calls[msg.id - 1]) got[calls[msg.id - 1][0]] = JSON.parse(msg.result?.content?.[0]?.text || 'null');
+            }
+            buf = buf.slice(buf.lastIndexOf('\n') + 1);
+            if (Object.keys(got).length === calls.length) { clearTimeout(timer); child.stdin.end(); resolve(got); }
+        });
+        child.on('exit', () => { clearTimeout(timer); resolve(got); });
+        calls.forEach(([name, args], i) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name, arguments: args } })}\n`));
+    });
+    const apiText = fs.readFileSync(path.join(ROOT, 'API.md'), 'utf8');
+    const mcpDoc = apiText.slice(apiText.indexOf('\n## 7. '));
+    const fieldsOf = (objects) => [...new Set(objects.filter((o) => o && typeof o === 'object').flatMap(Object.keys))];
+    const { search: sr, list_packs: lp, get_record: gr, verify_pack: vp } = toolResults;
+    const returned = {
+        search: fieldsOf([sr, ...(sr?.sections || []), ...(sr?.sections || []).map((s) => s.grounding), ...(sr?.sections || []).flatMap((s) => s.results)]),
+        list_packs: fieldsOf([lp, ...(lp?.packs || [])]),
+        get_record: fieldsOf([gr]),
+        verify_pack: fieldsOf([vp, vp?.goldenQueries]),
+    };
+    for (const [tool, fields] of Object.entries(returned)) {
+        const missing = fields.filter((f) => !mcpDoc.includes(`\`${f}\``) && !mcpDoc.includes(`\`${f}[]\``));
+        check(`${tool} returns only fields API.md names (${fields.length} seen)`, fields.length > 3 && missing.length === 0,
+            `undocumented: ${missing.join(', ')}`);
+    }
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

@@ -1,10 +1,12 @@
-# pikelet-wasm API
+# Pikelet API
 
-This page lists what `pikelet-wasm` supports: the names a program may import,
-their options, what they return and how they fail. Anything not listed here
-is internal, even when it can be imported. Field-level detail lives in the
-type declarations (`complete/index.d.ts`, `src/pikelet.d.ts`), which ship
-with the package; this page says which parts of them are promised.
+This page lists what Pikelet supports: the names a program may import from
+`pikelet-wasm`, their options, what they return and how they fail (sections 2
+to 5), and the `pikelet` command line and MCP server (sections 6 and 7).
+Anything not listed here is internal, even when it can be imported or typed.
+Field-level detail for the library lives in the type declarations
+(`complete/index.d.ts`, `src/pikelet.d.ts`), which ship with the package;
+this page says which parts of them are promised.
 
 The file format is a separate promise: see [FORMAT.md](FORMAT.md).
 
@@ -23,6 +25,14 @@ The file format is a separate promise: see [FORMAT.md](FORMAT.md).
 - Defaults marked here as tuning (read sizes, gaps, parallelism, caches) may
   change in a minor release. They change speed and bytes read, never which
   results a query returns.
+- Items marked **experimental** are outside these rules: they may change or
+  go in a minor release, with a CHANGELOG entry. They become supported by
+  being listed here without the mark.
+- For the CLI and the MCP server (sections 6 and 7), commands, flags,
+  environment variables, exit codes, tool names, tool parameters and the
+  listed result fields are supported. Text meant for people is not: help
+  text, progress and log lines, `query` output without `--json`, `doctor`
+  lines, tool descriptions and error messages may change in any release.
 
 ## 2. Entry points
 
@@ -219,3 +229,93 @@ Errors a program may branch on carry a `code`. These codes are supported:
 
 Other reader failures (integrity mismatch, format errors, HTTP status
 failures, closed reader) carry no code; their messages say what failed.
+
+## 6. The command line
+
+`pikelet` (the `pikelet` package) supports these commands. `pikelet <command>
+--help` prints each one's usage; [packages/pikelet/README.md](packages/pikelet/README.md)
+explains them. A pack argument or flag that takes a pack accepts a file path
+or an HTTP(S) URL, and either with `#<sha256>` to pin the manifest identity.
+
+| Command | Flags |
+|---|---|
+| `compile <path\|url>` | `--source`, `--out`, `--name`, `--license`, `--force`, `--verbose`, `--include`, `--exclude`, `--include-url`, `--exclude-url`, `--max-pages`, `--git`, `--git-rev`, `--golden-queries`, `--encoder-model`, `--encoder-weights`, `--encoder-vocab`, `--encoder-pooling`, `--encoder-query-prefix`, `--encoder-passage-prefix` |
+| `query <pack> "<question>"` | `--limit`, `--verbose`, `--json` |
+| `mcp [pack ...]` | `--pack`, `--shelf`, `--no-cache` |
+| `mcp install [pack ...]` | `--pack`, `--shelf`, `--client`, `--server-name`, `--force` |
+| `append` | `--parent`, `--source`, `--remove`, `--supersede`, `--out`, `--parent-locator`, `--max-depth`, `--force`, `--include`, `--exclude`, `--max-pages` |
+| `compact` | `--head`, `--out`, `--force` |
+| `rebase` | `--layer`, `--onto`, `--old-parent`, `--on-conflict`, `--on-foreign`, `--out`, `--parent-locator`, `--force` |
+| `doctor <url>` | none |
+
+Every command also takes `--help` (`-h`); `pikelet --version` (`-v`) prints
+the version. `--include`, `--exclude`, `--include-url`, `--exclude-url`,
+`--pack`, `--parent`, `--source` (for `append`), `--remove`, `--supersede`,
+`--head`, `--onto` and `--old-parent` may be repeated. A flag the command does
+not take is refused, not ignored, even when another command takes it.
+
+**Experimental:**
+
+| What | Status |
+|---|---|
+| `compile --conversations <file\|folder>` | experimental: the record shape and the redaction rules may change |
+| `compile --sentence-windows <n>` | experimental |
+| `append --assert-ingest <file>` | experimental |
+| `journal init\|list\|review\|remove\|compact` with `--force`, `--kind`, `--tag`, `--limit`, `--approve`, `--decline` | experimental, with the journal format ([docs/agent-journal.md](docs/agent-journal.md)) |
+| `mcp --journal` and `mcp install --journal` | experimental |
+
+**`query --json`** prints the `search` tool's result (section 7) unchanged,
+so it follows that contract.
+
+**Exit codes:** 0 on success and non-zero on failure. `doctor` exits 1 when a
+hosting check fails (a browser-only problem is a warning and exits 0).
+
+**Environment variables:**
+
+| Variable | Effect |
+|---|---|
+| `PIKELET_CACHE_DIR`, `XDG_CACHE_HOME` | Where the disk blob cache for URL packs lives (`mcp`, `query`). |
+| `PIKELET_MODEL_CACHE` | Where downloaded encoder weights are kept (`compile`). |
+| `PIKELET_ENCODER_WEIGHTS_URL`, `PIKELET_BGE_WEIGHTS_URL` | A mirror for the pinned encoder weights; the download is still checked against the pinned sha256. |
+| `PIKELET_EMBED_WORKERS` | Worker threads for embedding at build time (tuning; `0` embeds on the main thread). |
+| `SOURCE_DATE_EPOCH` | The build time recorded in a pack, for reproducible builds. |
+| `PIKELET_NO_NODE_WARNING` | Hides the warning on an unsupported Node version. |
+
+Other `PIKELET_*` variables are for this repository's tests.
+
+## 7. The MCP server
+
+`pikelet mcp` speaks the Model Context Protocol over stdio (newline-delimited
+JSON-RPC 2.0), revisions 2026-07-28 (stateless, `server/discover`) and
+2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 (`initialize`). It offers
+these tools.
+
+| Tool | Parameters | Result fields |
+|---|---|---|
+| `search` | `query` (string, required, at most 4,000 characters), `pack`, `k` (1 to 20, default 5) | `query`, `packsSearched`, `sections[]`: `pack`, `packIdentity`, `grounding` (`recordId`, `coverage`, `covered`, `uncovered`), `results[]`; and, when some packs were still mounting, `mounting` and `mountingNote` |
+| `list_packs` | none | `packs[]`: `name`, `declaredName` (a manifest name that could not be used as the name), `identity`, `file`, `records`, `encoder`, `license`, `remote`, `hybridLexical`, `sampleQueries`, and for a chain `chain`, `layers`, `baseIdentity`, `recordsEverAppended`, `tombstones`; `unavailable[]` (`location`, `error`) and `mounting` when packs failed or are still mounting |
+| `get_record` | `id` (required), `pack` | one result, as in `search` but without `distance` |
+| `verify_pack` | `pack`, `limit` (1 to 200, default 24), `full` (boolean) | `pack`, `packIdentity`, `encoderVerified`, `corpusIntegrity`, `indexRowIntegrity`, `lexicalIntegrity`, `lexicalVerified`, `goldenQueries` (`total`, `passed`, `results[]`, `skipped[]`), `verdict` (`pass`, `fail` or `no-tests`), `note` when there is something to say about the tests, and for a chain `chain` (`members`, `testsFrom`) |
+
+A result in `search` and `get_record` has `pack`, `packIdentity`, `id`,
+`title`, `headingPath`, `anchor`, `source`, `distance` and `text`, and, where
+they apply, `tombstoned`, `layer`, `supersededBy`, `currentSuccessor`,
+`commit` (a pack compiled with `--git`), and `conversation`, `note` and
+`agentWritten` (experimental, as their sources are).
+
+`pack` is optional when one pack (not counting a journal) is mounted. With
+`--journal`, the experimental tools `write_note` and `latest` are offered too
+([docs/agent-journal.md](docs/agent-journal.md)), and the journal's fields
+in other results are experimental with them: `journal` and `journalNote` in
+`search`, and `journal`, `writable` and `notes` in `list_packs`.
+
+A tool result's text is the JSON object above. New fields may appear in any
+release; a client should ignore those it does not know. Tool descriptions are
+prompting for the model and are not part of the contract.
+
+**Errors:** a bad tool call (an unknown pack, a parameter out of range, a
+pack that fails verification) is answered as a result with `isError: true`
+and a message, so the model can correct the call. Protocol errors use
+JSON-RPC codes: -32700 (parse error), -32600 (invalid request), -32601
+(unknown method), -32603 (internal error), and -32022 (unsupported protocol
+revision, with the `supported` list).

@@ -41,6 +41,12 @@ export async function main(argv) {
     const guess = closestCommand(command);
     throw new CliError(`Unknown command "${command}"${guess ? `. Did you mean "${guess}"?` : ''}\n\n${HELP_OVERVIEW}`);
   }
+  const flagSet = command === 'mcp' && parsed.positionals[1] === 'install' ? 'mcp install' : command;
+  for (const name of Object.keys(parsed.flags)) {
+    if (!ANY_COMMAND_FLAGS.has(name) && !COMMAND_FLAGS[flagSet].includes(name)) {
+      throw new CliError(`${flagSet} does not take --${name}\nNext: run pikelet ${command} --help for its flags`);
+    }
+  }
   if (command === 'query') {
     const { runQueryCommand } = await import('./query-cli.mjs');
     await runQueryCommand(parsed.positionals.slice(1), parsed.flags);
@@ -162,13 +168,32 @@ Commands:
   append    Add, remove or replace records as a small layer on top of a pack
   compact   Fold a layered pack back into one file
   rebase    Move a layer onto a different base
-  journal   Create, read and review an agent's private journal
+  journal   Create, read and review an agent's private journal (experimental)
   doctor    Check that a web host serves packs correctly
 
 Run 'pikelet <command> --help' for a command's options, and
 'pikelet --version' for the version.`;
 
-const COMMANDS = ['compile', 'query', 'mcp', 'append', 'compact', 'rebase', 'journal', 'doctor', 'help'];
+export const COMMANDS = ['compile', 'query', 'mcp', 'append', 'compact', 'rebase', 'journal', 'doctor', 'help'];
+
+// The flags each command takes (API.md section 6). A flag another command
+// takes is refused here rather than ignored: `query --git .` used to run and
+// drop --git without a word. --help, -h and --version are taken everywhere.
+export const COMMAND_FLAGS = {
+  compile: ['source', 'out', 'name', 'license', 'force', 'verbose', 'include', 'exclude', 'include-url', 'exclude-url',
+    'max-pages', 'git', 'git-rev', 'conversations', 'golden-queries', 'sentence-windows',
+    'encoder-model', 'encoder-weights', 'encoder-vocab', 'encoder-pooling', 'encoder-query-prefix', 'encoder-passage-prefix'],
+  query: ['limit', 'verbose', 'json'],
+  mcp: ['pack', 'shelf', 'journal', 'no-cache'],
+  'mcp install': ['pack', 'shelf', 'journal', 'client', 'server-name', 'force'],
+  append: ['parent', 'source', 'remove', 'supersede', 'out', 'parent-locator', 'max-depth', 'assert-ingest', 'force',
+    'include', 'exclude', 'max-pages'],
+  compact: ['head', 'out', 'force'],
+  rebase: ['layer', 'onto', 'old-parent', 'on-conflict', 'on-foreign', 'out', 'parent-locator', 'force'],
+  journal: ['force', 'kind', 'tag', 'limit', 'approve', 'decline'],
+  doctor: [],
+};
+const ANY_COMMAND_FLAGS = new Set(['help', 'h', 'version']);
 
 // Edit distance of at most 2 to a known command, for "Did you mean".
 function closestCommand(word) {
@@ -290,7 +315,7 @@ Options:
   --git-rev <rev|range> With --git: revision or range (default HEAD)
   --conversations <file|folder>
                         Build from Claude Code, Claude.ai or ChatGPT
-                        conversation exports
+                        conversation exports (experimental)
   --golden-queries <file>
                         Your own questions (JSON-lines), embedded as golden
                         queries when they retrieve their source
@@ -300,7 +325,7 @@ Options:
                         is not averaged away by the rest of its chunk. Results
                         are still whole chunks. Costs roughly 8x the index
                         rows and build time; the pack cannot be extended
-                        with append.
+                        with append. Experimental.
 
 Encoder:
   --encoder-model <id>  the query and passage encoder (default:
@@ -360,7 +385,7 @@ pack reads them locally. The verified pieces queries read (rows, records,
 digest pages) are kept too, in logs capped at 64 MiB. Every hit is
 hash-checked before use. --no-cache turns it off.
 
---journal mounts a private journal the agent may write to (docs/agent-journal.md):
+--journal (experimental) mounts a private journal the agent may write to (docs/agent-journal.md):
 write_note appends a note (handoff, decision, dead-end, measurement, summary,
 todo, preference) as an immutable layer, and latest lists notes newest first.
 Every other pack stays read-only. A bare name lives in ~/.pikelet/journals/;
@@ -372,16 +397,18 @@ text from the journal's files and keeps its id.`,
   append: `Usage:
   pikelet append --parent <file|url> [--parent ...] [--source <path|url> ...]
                  [--remove <id> ...] [--supersede <id>=<path> ...] --out layer.pikelet
+                 [--include <glob> ...] [--exclude <glob> ...] [--max-pages <n>]
+                 [--parent-locator <path>] [--max-depth <n>] [--force]
 
 ${LAYER_TEXT}`,
   compact: `Usage:
-  pikelet compact --head <base> [--head <layer> ...] --out compacted.pikelet
+  pikelet compact --head <base> [--head <layer> ...] --out compacted.pikelet [--force]
 
 ${LAYER_TEXT}`,
   rebase: `Usage:
   pikelet rebase --layer <file> --onto <base> [--onto <layer> ...] --out rebased.pikelet
                  [--old-parent <file> ...] [--on-conflict refuse|skip|keep-both]
-                 [--on-foreign refuse|drop]
+                 [--on-foreign refuse|drop] [--parent-locator <path>] [--force]
 
 ${LAYER_TEXT}`,
   journal: `Usage:
@@ -391,7 +418,7 @@ ${LAYER_TEXT}`,
   pikelet journal remove <name|dir> <id>
   pikelet journal compact <name|dir>
 
---journal mounts a private journal the agent may write to (docs/agent-journal.md):
+--journal (experimental) mounts a private journal the agent may write to (docs/agent-journal.md):
 write_note appends a note (handoff, decision, dead-end, measurement, summary,
 todo, preference) as an immutable layer, and latest lists notes newest first.
 Every other pack stays read-only. A bare name lives in ~/.pikelet/journals/;
@@ -413,7 +440,7 @@ function printHelp(command) {
   console.log(HELP[command] ?? HELP_OVERVIEW);
 }
 
-const BOOLEAN_FLAGS = new Set([
+export const BOOLEAN_FLAGS = new Set([
   'force', 'verbose',
   'help', 'h', 'version',
   // query
@@ -426,7 +453,7 @@ const BOOLEAN_FLAGS = new Set([
 // guessed at: guessing that it takes a value swallowed the next argument
 // (`mcp --no-resolve-parents pack.pikelet` ate the pack path and mounted
 // nothing), and guessing boolean would silently ignore a typo.
-const VALUE_FLAGS = new Set([
+export const VALUE_FLAGS = new Set([
   'name', 'source', 'out', 'license',
   'include', 'exclude', 'include-url', 'exclude-url', 'max-pages',
   'golden-queries', 'git', 'git-rev', 'conversations', 'sentence-windows',

@@ -44,9 +44,14 @@ fetch that decompresses any response a server labels with a
 fix. The CLI warns on start under any other version. `npx pikelet` lists the commands,
 `npx pikelet <command> --help` gives one command's options, and
 `npx pikelet --version` prints the version. Flags take two dashes and
-either `--out x` or `--out=x`; an unknown command, an unknown flag or a
-single-dash option other than `-h` and `-v` is refused with an error
-rather than ignored.
+either `--out x` or `--out=x`; an unknown command, a flag the command does
+not take (even one another command takes) or a single-dash option other
+than `-h` and `-v` is refused with an error rather than ignored.
+
+[API.md](https://github.com/mcn92/pikelet/blob/main/API.md) (sections 6
+and 7) lists the commands, flags, environment variables and MCP tool fields
+that are supported and which are experimental: the journal,
+`--conversations`, `--sentence-windows` and `--assert-ingest`.
 
 | command | what it does |
 | --- | --- |
@@ -54,7 +59,7 @@ rather than ignored.
 | `query` | search a pack from the terminal |
 | `mcp` | serve packs to an MCP client; `mcp install` writes the client's config |
 | `append`, `compact`, `rebase` | update a pack with a small layer, fold layers back into one file, move a layer |
-| `journal` | create and read an agent's private, writable journal |
+| `journal` | create and read an agent's private, writable journal (experimental) |
 | `doctor` | check that a web host serves packs correctly |
 
 ## Compiling a pack
