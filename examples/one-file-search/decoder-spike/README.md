@@ -387,6 +387,83 @@ them. With the right passages and `--think` it gives a structured answer
 but misattributes (one speaker's argument in a dialogue to another, a
 passage to the wrong author).
 
+### Tracing what the model does
+
+`--trace` runs the same kernel built with `-DLLAMA_TRACE` (`llama-trace.mjs`,
+from `build.sh`; the shipped builds compile without it and stay
+byte-identical). For the prompt's last token and every generated token it
+prints a summary to stderr and writes a JSON file per token under
+`--trace-dir` (default `trace-out/<time>`):
+
+```bash
+node chat.mjs --model qwen3-1.7b --trace "Which planet is known as the Red Planet?"
+node chat.mjs --model qwen3-1.7b --trace --trace-prompt-rows 8 --trace-top 10 --trace-raw --trace-dir trace-out/mars "..."
+```
+
+- **output**: the next-token distribution (top 10, entropy) and the token taken.
+- **lens**: a logit lens after every layer's attention and MLP: top tokens,
+  and the taken token's probability and rank, so you can see the layer where
+  the answer appears.
+- **dla**: direct logit attribution of the taken token, and of its margin
+  over the runner-up, to the embedding, each layer's attention and MLP, every
+  head and the top MLP neurons. It linearizes the final RMSNorm at the final
+  residual, so the parts sum to the final logit.
+- **heads**: for every head, what it attends to (positions and their tokens),
+  attention entropy, the weight on position 0 (the attention sink), its output
+  norm and its attribution.
+- **norms**: residual, attention and MLP output norms per layer.
+
+`--trace-prompt-rows n` traces the prompt's last n tokens, each against the
+prompt token that follows it. `--trace-raw` also dumps the captured arrays
+(residual stream at each of the 4 points per layer, attention probabilities,
+per-head contributions, MLP activations; about 9 MB per token on a 1.7B
+model), with a `.raw.json` giving their shapes. Tracing adds about a second
+per token on Qwen3-1.7B, and the reply is identical to an untraced run. On
+Qwen3-1.7B, the per-head contributions sum to each layer's attention output
+within 0.08%. They are computed in f32, while the forward uses int16
+activations. `--trace-raw` also writes each head's attention context
+(`.ctx.f32`), which `--intervene` can patch from.
+
+### Editing heads and neurons
+
+[CHEATSHEET.md](CHEATSHEET.md) collects every tracing and intervention flag, with recipes.
+
+`--intervene` (repeatable, or comma-separated) changes individual attention
+heads and MLP neurons while the model runs, on the same trace build, with or
+without `--trace`:
+
+```bash
+node chat.mjs --model smollm2-135m --intervene 'L23H4*0' "..."          # zero-ablate layer 23, head 4
+node chat.mjs --model smollm2-135m --intervene 'L23H4*2@41' "..."       # double it, at position 41 only
+node chat.mjs --model smollm2-135m --intervene 'L25N100=7@reply' "..."  # hold a neuron at 7 while replying
+node chat.mjs --model smollm2-135m --intervene 'L*H5*0,L12N*+0.5' "..." # head 5 everywhere; add to all of layer 12's MLP
+node chat.mjs --model smollm2-135m --intervene 'L23H4=trace-out/fr/turn1-tok0005@41' "..."  # patch from a --trace-raw dump
+```
+
+A spec is `L<layer>H<head>` or `L<layer>N<neuron>` (`*` = all), then `*k`
+(scale), `=v` (set) or `+v` (add), where v is a number or a `--trace-raw`
+dump's path without extension (optionally `#row`; default its last captured
+row), then optionally `@all`, `@12`, `@10-20`, `@10-`, `@prompt` or `@reply`
+(the forwards that choose reply tokens). A head is edited at its attention
+context, the slice of the Wo input that belongs to it, so scaling it scales
+exactly that head's contribution to the residual stream. A neuron is edited at
+its SwiGLU activation. Edits at a position reach later tokens through the KV
+cache. `intervene.mjs` has the details.
+
+With `--trace` everything traced is the edited model, and each JSON lists
+the edits. Identity edits (`L*H**1,L*N**1`) leave replies byte-identical on
+SmolLM2-135M and Qwen3-1.7B, and patching a run with its own dump reproduces
+its logits exactly. Editing every head and neuron in every layer costs about
+7% of generation speed.
+
+Patching finds where a model's answer comes from. With SmolLM2-135M, "What is
+the capital of Italy?" gets "...is Rome". Patching in the France run's values
+at position 41, where the city is chosen, a layer at a time, moves the answer
+only at layer 23's attention, and of its 9 heads only head 4 does it alone:
+`L23H4=<france dump>@41` makes the reply "The capital of Italy is Paris." That
+head attends to the country tokens. Zeroing it alone leaves "Rome", because
+heads 1 and 5 carry the same information.
+
 ## Answering from a pack
 
 **SQuAD v2** (`grounded_items.py`, `grounded.mjs`; 100 questions, 70

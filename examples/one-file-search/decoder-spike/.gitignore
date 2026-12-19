@@ -15,3 +15,5 @@ llama_ref-*.json
 grounded_results-*.json
 grounded_torch-*.json
 rag_out-*.json
+# chat.mjs --trace output
+trace-out/

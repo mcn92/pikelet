@@ -327,7 +327,12 @@ void rope(float* x, int pos) {
 
 // One query row (already scaled) against cached keys 0..i of one KV head
 // (row stride KVD): scores, softmax, weighted sum of the cached values.
-void attend(const float* q, const float* kc, const float* vc, int i, float* sc, float* out) {
+#ifdef LLAMA_TRACE
+#define TRACE_PARAM , float* probs
+#else
+#define TRACE_PARAM
+#endif
+void attend(const float* q, const float* kc, const float* vc, int i, float* sc, float* out TRACE_PARAM) {
     const int hv = HD / 4;
     v128_t qv[MAXHD / 4];
     for (int k = 0; k < hv; k++) qv[k] = wasm_v128_load(q + 4 * k);
@@ -346,6 +351,9 @@ void attend(const float* q, const float* kc, const float* vc, int i, float* sc, 
     float den = 0.f;
     for (int j = 0; j < n; j++) den += sc[j];
     const float inv = 1.f / den;
+#ifdef LLAMA_TRACE
+    if (probs) for (int j = 0; j < n; j++) probs[j] = sc[j] * inv;
+#endif
     v128_t ov[MAXHD / 4];
     for (int k = 0; k < hv; k++) ov[k] = wasm_f32x4_const_splat(0.f);
     for (int j = 0; j < n; j++) {
@@ -358,7 +366,57 @@ void attend(const float* q, const float* kc, const float* vc, int i, float* sc, 
 
 float *bx, *bn, *bq, *bctx, *bo, *bg, *bu, *kcache, *vcache, *scores;  // scores: one row per thread
 
+#ifdef LLAMA_TRACE
+// Trace capture (llama_trace_set; null buffers = off). Only the last R =
+// min(seq, rows) tokens of a call are captured; captured row r is token
+// t = seq - R + r. Layouts, all f32:
+//   resid [1 + 4L][R][D]  embeddings, then per layer attn_out, resid_mid, mlp_out, resid_post
+//   att   [L][H][R][attStride]  attention probabilities over keys 0..pos0+t
+//   heads [L][R][H][D]    each head's contribution to the residual (its slice of Wo times its context)
+//   acts  [L][R][F]       SwiGLU output, the down projection's input
+//   ctx   [L][R][QD]      attention context, the Wo input (head h: slice h*HD..)
+// Captures are taken after any interventions (Edit) have been applied.
+struct Trace { float *resid, *att, *heads, *acts, *ctx; int rows, attStride; } g_tr;
+float* g_trtmp;  // per thread: one row of QD (heads) or F (projections) plus F accumulators
+inline int trace_rows(int seq) { return g_tr.rows < seq ? g_tr.rows : seq; }
+
+// Interventions (llama_edit_set). Each edit changes one head's attention
+// context (its HD-float slice of the Wo input, so scaling it scales the
+// head's output exactly) or one MLP neuron's SwiGLU activation (the down
+// projection's input), in layer li, for every token whose position is in
+// [lo, hi]. kind: 0 head, 1 neuron; idx -1 = every head or neuron of the
+// layer. op: 0 multiply by v, 1 set to v, 2 add v. With vec, op 1 and 2 take
+// their values from vec instead: HD floats for one head (H*HD for idx -1),
+// one float for a neuron (F for idx -1). All fields are 4 bytes (32 per edit).
+struct Edit { int li, kind, idx, op, lo, hi; float v; const float* vec; };
+constexpr int MAXEDITS = 4096;
+Edit g_ed[MAXEDITS];
+int g_ned;
+inline float edit_one(const Edit& e, float x, int k) {
+    const float v = e.vec ? e.vec[k] : e.v;
+    return e.op == 0 ? x * e.v : e.op == 1 ? v : x + v;
+}
+// Applies the layer's edits of one kind to buf (seq rows of stride floats,
+// unit floats per head or neuron, count units).
+void apply_edits(int li, int kind, float* buf, int seq, int pos0, int stride, int unit, int count) {
+    for (int i = 0; i < g_ned; i++) {
+        const Edit& e = g_ed[i];
+        if (e.li != li || e.kind != kind) continue;
+        const int u0 = e.idx < 0 ? 0 : e.idx, u1 = e.idx < 0 ? count : e.idx + 1;
+        for (int t = 0; t < seq; t++) {
+            const int p = pos0 + t;
+            if (p < e.lo || p > e.hi) continue;
+            float* row = buf + (size_t)t * stride;
+            for (int u = u0; u < u1; u++)
+                for (int k = 0; k < unit; k++)
+                    row[u * unit + k] = edit_one(e, row[u * unit + k], (u - u0) * unit + k);
+        }
+    }
+}
+struct AttendJob { const float *kc, *vc; int seq, pos0, group, li; };
+#else
 struct AttendJob { const float *kc, *vc; int seq, pos0, group; };
+#endif
 void attend_part(void* p, int index, int count) {
     const AttendJob& j = *(const AttendJob*)p;
     int lo, hi;
@@ -366,9 +424,59 @@ void attend_part(void* p, int index, int count) {
     float* sc = scores + (size_t)index * (MAXCTX + 4);
     for (int w = lo; w < hi; w++) {
         const int t = w / H, h = w % H, kvh = h / j.group;
+#ifdef LLAMA_TRACE
+        const int R = trace_rows(j.seq), r = t - (j.seq - R);
+        float* probs = g_tr.att && r >= 0 ? g_tr.att + (((size_t)j.li * H + h) * R + r) * g_tr.attStride : nullptr;
+        attend(bq + (size_t)t * QD + h * HD, j.kc + kvh * HD, j.vc + kvh * HD, j.pos0 + t, sc, bctx + (size_t)t * QD + h * HD, probs);
+#else
         attend(bq + (size_t)t * QD + h * HD, j.kc + kvh * HD, j.vc + kvh * HD, j.pos0 + t, sc, bctx + (size_t)t * QD + h * HD);
+#endif
     }
 }
+
+#ifdef LLAMA_TRACE
+// Per-head contributions for the captured rows: heads[li][r][h][d] =
+// sum over head h's QD slice c of Wo[d][c] * ctx[t][c], in f32 (the forward's
+// own Wo product uses int16 activations, so the heads sum to attn_out only
+// approximately). Output rows d are split across threads.
+struct HeadsJob { const QuantMat* wo; int seq, li; };
+void heads_part(void* p, int index, int count) {
+    const HeadsJob& j = *(const HeadsJob*)p;
+    const int R = trace_rows(j.seq);
+    int lo, hi;
+    share(D, index, count, lo, hi);
+    float* row = g_trtmp + (size_t)index * (QD + 2 * F);
+    for (int d = lo; d < hi; d++) {
+        dequant_row(*j.wo, d, QD, row);
+        for (int r = 0; r < R; r++) {
+            const float* ctx = bctx + (size_t)(j.seq - R + r) * QD;
+            float* out = g_tr.heads + (((size_t)j.li * R + r) * H) * D;
+            for (int h = 0; h < H; h++) {
+                float acc = 0.f;
+                for (int c = h * HD; c < (h + 1) * HD; c++) acc += row[c] * ctx[c];
+                out[(size_t)h * D + d] = acc;
+            }
+        }
+    }
+}
+// Transposed product out[c] = sum_r W[r][c] * u[r] over a rows x cols
+// matrix: each thread accumulates its share of rows into its own cols
+// accumulators, summed afterwards by the caller.
+struct ProjJob { const QuantMat* m; int rows, cols; const float* u; };
+void proj_part(void* p, int index, int count) {
+    const ProjJob& j = *(const ProjJob*)p;
+    int lo, hi;
+    share(j.rows, index, count, lo, hi);
+    float* row = g_trtmp + (size_t)index * (QD + 2 * F);
+    float* acc = row + F;
+    for (int c = 0; c < j.cols; c++) acc[c] = 0.f;
+    for (int r = lo; r < hi; r++) {
+        dequant_row(*j.m, r, j.cols, row);
+        const float w = j.u[r];
+        for (int c = 0; c < j.cols; c++) acc[c] += w * row[c];
+    }
+}
+#endif
 
 int read_header(const uint8_t* blob) {
     const int32_t* h = (const int32_t*)blob;
@@ -526,7 +634,22 @@ int llama_forward(const uint8_t* blob, const int* ids, int seq, int pos0, float*
     Layout lay;
     fill_layout(blob, g_fmt, lay);
     for (int t = 0; t < seq; t++) if (ids[t] < 0 || ids[t] >= V) return -2;
+#ifdef LLAMA_TRACE
+    if (g_tr.att && g_tr.rows > 0 && pos0 + seq > g_tr.attStride) return -1;
+#endif
     for (int t = 0; t < seq; t++) dequant_row(lay.embed, ids[t], D, bx + (size_t)t * D);
+#ifdef LLAMA_TRACE
+    const int TR = trace_rows(seq);
+    auto cap = [&](int slot, const float* src) {
+        if (!g_tr.resid) return;
+        for (int r = 0; r < TR; r++) {
+            const float* a = src + (size_t)(seq - TR + r) * D;
+            float* b = g_tr.resid + ((size_t)slot * TR + r) * D;
+            for (int d = 0; d < D; d++) b[d] = a[d];
+        }
+    };
+    cap(0, bx);
+#endif
     const float qscale = 1.f / sqrtf((float)HD);
     const int group = H / KVH;
     for (int li = 0; li < L; li++) {
@@ -553,21 +676,142 @@ int llama_forward(const uint8_t* blob, const int* ids, int seq, int pos0, float*
             }
         }
         AttendJob aj{ kc, vc, seq, pos0, group };
+#ifdef LLAMA_TRACE
+        aj.li = li;
+#endif
         parallel(attend_part, &aj);
+#ifdef LLAMA_TRACE
+        apply_edits(li, 0, bctx, seq, pos0, QD, HD, H);
+        if (g_tr.ctx)
+            for (int r = 0; r < TR; r++)
+                for (int c = 0; c < QD; c++)
+                    g_tr.ctx[((size_t)li * TR + r) * QD + c] = bctx[(size_t)(seq - TR + r) * QD + c];
+        if (g_tr.heads && TR > 0) { HeadsJob hj{ &ly.wo, seq, li }; parallel(heads_part, &hj); }
+#endif
         gemm(ly.wo, D, QD, bctx, seq, bo);
         for (size_t i = 0; i < (size_t)seq * D; i++) bx[i] += bo[i];
+#ifdef LLAMA_TRACE
+        cap(1 + 4 * li + 0, bo);
+        cap(1 + 4 * li + 1, bx);
+#endif
         for (int t = 0; t < seq; t++) rmsnorm(bx + (size_t)t * D, ly.ffn_norm, bn + (size_t)t * D);
         gemm(ly.wg, F, D, bn, seq, bg);
         gemm(ly.wu, F, D, bn, seq, bu, false);
         for (size_t i = 0; i < (size_t)seq * F; i += 4)
             wasm_v128_store(bg + i, swiglu_f32x4(wasm_v128_load(bg + i), wasm_v128_load(bu + i)));
+#ifdef LLAMA_TRACE
+        apply_edits(li, 1, bg, seq, pos0, F, 1, F);
+        if (g_tr.acts)
+            for (int r = 0; r < TR; r++)
+                for (int f = 0; f < F; f++)
+                    g_tr.acts[((size_t)li * TR + r) * F + f] = bg[(size_t)(seq - TR + r) * F + f];
+#endif
         gemm(ly.wd, D, F, bg, seq, bo);
         for (size_t i = 0; i < (size_t)seq * D; i++) bx[i] += bo[i];
+#ifdef LLAMA_TRACE
+        cap(1 + 4 * li + 2, bo);
+        cap(1 + 4 * li + 3, bx);
+#endif
     }
     const int first = allLogits ? 0 : seq - 1;
     for (int t = first; t < seq; t++) rmsnorm(bx + (size_t)t * D, lay.norm, bn + (size_t)(t - first) * D);
     gemm(lay.head, V, D, bn, seq - first, logits);
     return 0;
 }
+
+#ifdef LLAMA_TRACE
+// Trace exports (the llama-trace build only).
+// Sets the capture buffers (see Trace; null = that part off) for later
+// llama_forward calls. rows: how many of a call's last tokens to capture
+// (0 = none); attStride: floats per attention row, at least pos0 + seq.
+int llama_trace_set(float* resid, float* att, float* heads, float* acts, float* ctx, int rows, int attStride) {
+    if (!kcache) return -6;
+    if (rows < 0 || rows > MAXSEQ || (att && attStride < 1)) return -1;
+    if (!g_trtmp) g_trtmp = alloc<float>((size_t)g_threads * (QD + 2 * F));
+    if (!g_trtmp) return -5;
+    g_tr = Trace{ resid, att, heads, acts, ctx, rows, attStride };
+    return 0;
+}
+
+// Replaces the interventions applied by later llama_forward calls with n
+// edits (see Edit; n = 0 clears them). The edits are copied; their vec
+// arrays are not and must stay allocated while in use. Returns 0, or -1 for
+// a bad edit (nothing is changed then).
+int llama_edit_set(const Edit* edits, int n) {
+    if (n < 0 || n > MAXEDITS) return -1;
+    for (int i = 0; i < n; i++) {
+        const Edit& e = edits[i];
+        const int count = e.kind == 0 ? H : e.kind == 1 ? F : 0;
+        if (e.li < 0 || e.li >= L || !count || e.idx < -1 || e.idx >= count || e.op < 0 || e.op > 2
+            || (e.op == 0 && e.vec) || e.lo > e.hi) return -1;
+    }
+    for (int i = 0; i < n; i++) g_ed[i] = edits[i];
+    g_ned = n;
+    return 0;
+}
+
+// Logit lens: final RMSNorm + LM head on n rows of x (n <= MAXSEQ), V logits each.
+int llama_lens(const uint8_t* blob, const float* x, int n, float* logits) {
+    if (n < 1 || n > MAXSEQ) return -1;
+    Layout lay;
+    fill_layout(blob, g_fmt, lay);
+    for (int t = 0; t < n; t++) rmsnorm(x + (size_t)t * D, lay.norm, bn + (size_t)t * D);
+    gemm(lay.head, V, D, bn, n, logits);
+    return 0;
+}
+
+// The final RMSNorm's weights (D floats) and its epsilon (returned).
+float llama_final_norm(const uint8_t* blob, float* out) {
+    Layout lay;
+    fill_layout(blob, g_fmt, lay);
+    for (int d = 0; d < D; d++) out[d] = lay.norm[d];
+    return g_eps;
+}
+
+namespace {
+bool mat_of(const Layout& lay, int li, int mat, const QuantMat*& m, int& rows, int& cols) {
+    if (mat == 7 || mat == 8) { m = mat == 7 ? &lay.embed : &lay.head; rows = V; cols = D; return true; }
+    if (li < 0 || li >= L || mat < 0 || mat > 6) return false;
+    const Layer& ly = lay.layer[li];
+    const QuantMat* ms[7] = { &ly.wq, &ly.wk, &ly.wv, &ly.wo, &ly.wg, &ly.wu, &ly.wd };
+    const int rs[7] = { QD, KVD, KVD, D, F, F, D };
+    const int cs[7] = { D, D, D, QD, D, D, F };
+    m = ms[mat]; rows = rs[mat]; cols = cs[mat];
+    return true;
+}
+}
+
+// One dequantized weight row. mat: 0..6 = q k v o gate up down of layer li,
+// 7 = embedding, 8 = LM head (the embedding when tied). Returns the row
+// length, or -1.
+int llama_weight_row(const uint8_t* blob, int li, int mat, int row, float* out) {
+    Layout lay;
+    fill_layout(blob, g_fmt, lay);
+    const QuantMat* m; int rows, cols;
+    if (!mat_of(lay, li, mat, m, rows, cols) || row < 0 || row >= rows) return -1;
+    dequant_row(*m, row, cols, out);
+    return cols;
+}
+
+// Transposed product out[c] = sum_r W[r][c] * u[r] (u: rows floats, out:
+// cols floats) for the matrices of llama_weight_row except 7 and 8. With mat
+// 6 (down) and u = an output direction, out[n] is how much neuron n's unit
+// activation moves the residual along u. Returns cols, or -1.
+int llama_project_t(const uint8_t* blob, int li, int mat, const float* u, float* out) {
+    if (!g_trtmp) return -6;
+    Layout lay;
+    fill_layout(blob, g_fmt, lay);
+    const QuantMat* m; int rows, cols;
+    if (mat > 6 || !mat_of(lay, li, mat, m, rows, cols) || cols > F) return -1;
+    ProjJob pj{ m, rows, cols, u };
+    parallel(proj_part, &pj);
+    for (int c = 0; c < cols; c++) out[c] = 0.f;
+    for (int i = 0; i < g_threads; i++) {
+        const float* acc = g_trtmp + (size_t)i * (QD + 2 * F) + F;
+        for (int c = 0; c < cols; c++) out[c] += acc[c];
+    }
+    return cols;
+}
+#endif
 
 } // extern "C"

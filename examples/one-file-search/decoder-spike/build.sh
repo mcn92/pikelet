@@ -41,4 +41,14 @@ for env in node web,worker; do
     -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB \
     -o $out
 done
-echo "built decoder.mjs + decoder.wasm, decoder.web.mjs + decoder.web.wasm, llama.mjs + llama.wasm, llama.web.mjs + llama.web.wasm, llama-mt.mjs + llama-mt.wasm, llama-mt.web.mjs + llama-mt.web.wasm"
+# The trace build (Node, threaded): the same source with -DLLAMA_TRACE adds
+# capture of every layer's residual stream, attention probabilities, per-head
+# contributions and MLP activations, plus logit-lens and weight exports and head/neuron interventions,
+# for chat.mjs --trace and --intervene. The shipped builds above compile without it.
+emcc llama_kernel.cpp -std=c++20 -O3 -msimd128 -pthread -sPTHREAD_POOL_SIZE=15 -DLLAMA_TRACE \
+  -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=node \
+  -sEXPORTED_FUNCTIONS=_llama_set_threads,_llama_init,_llama_forward,_llama_expand_u5,_llama_dim,_llama_trace_set,_llama_lens,_llama_final_norm,_llama_weight_row,_llama_project_t,_llama_edit_set,_malloc,_free \
+  -sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPF32,HEAP32 \
+  -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=4GB \
+  -o llama-trace.mjs
+echo "built decoder.mjs + decoder.wasm, decoder.web.mjs + decoder.web.wasm, llama.mjs + llama.wasm, llama.web.mjs + llama.web.wasm, llama-mt.mjs + llama-mt.wasm, llama-mt.web.mjs + llama-mt.web.wasm, llama-trace.mjs + llama-trace.wasm"
