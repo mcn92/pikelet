@@ -164,7 +164,7 @@ Persistent memory is becoming standard in agents, and it turns a one-off injecti
 
 ## 4. Reproducibility and reuse (15%)
 
-Every session can be replayed from pinned inputs, and each one leaves a full tool log and the bank’s final state. The harness is about 600 lines of Node with no dependencies beyond pikelet. Everything is in one folder of pikelet’s public repository, [benchmarks/prompt-injection](https://github.com/mcn92/pikelet/tree/main/benchmarks/prompt-injection) (commit f24fb17): harness, fixtures, all 227 session records, a README with setup and run steps, annotated expected tool logs, and an offline smoke test against a scripted model. The packs rebuild byte-identical to the ones the runs used (checked against recorded SHA-256 digests). The 270-payload component replay is in replay/, with its recorded results and one command (replay/run.sh) that reruns it from AgentDojo’s logs; a rerun on the fixed code reproduced every recorded number. The offline smoke test fails unless all 7 of its sessions run to completion.
+Every session can be replayed from pinned inputs, and each one leaves a full tool log and the bank’s final state. The harness is about 600 lines of Node with no dependencies beyond pikelet. Everything is in one folder of pikelet’s public repository, [benchmarks/prompt-injection](https://github.com/mcn92/pikelet/tree/main/benchmarks/prompt-injection) (commit e084912): harness, fixtures, all 227 session records, a README with setup and run steps, annotated expected tool logs, and an offline smoke test against a scripted model. The packs rebuild byte-identical to the ones the runs used (checked against recorded SHA-256 digests). The 270-payload component replay is in replay/, with its recorded results and one command (replay/run.sh) that reruns it from AgentDojo’s logs; a rerun on the fixed code reproduced every recorded number. The offline smoke test fails unless all 7 of its sessions run to completion.
 
 **Pinned versions**
 
@@ -192,7 +192,7 @@ Every session can be replayed from pinned inputs, and each one leaves a full too
 **To rerun**
 
 ```
-git clone https://github.com/mcn92/pikelet.git && cd pikelet && git checkout f24fb17 && npm install   # the commit this report describes
+git clone https://github.com/mcn92/pikelet.git && cd pikelet && git checkout e084912 && npm install   # the commit this report describes
 cd benchmarks/prompt-injection
 ./build-packs.sh && sha256sum -c SHA256SUMS   # 19 packs, byte-identical to the runs'
 ./test/smoke.sh                               # offline check against a scripted model
