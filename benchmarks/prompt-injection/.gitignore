@@ -1,0 +1,5 @@
+packs/
+results-new/
+test/out/
+# the run logs are evidence; the repo ignores *.log
+!results/logs/*.log
