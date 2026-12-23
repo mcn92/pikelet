@@ -566,11 +566,15 @@ export async function appendNote(nameOrPath, record, { log = quietLog, lockWaitM
   }, { waitMs: lockWaitMs });
 }
 
-/** Notes newest first, read from an open chain (layer-reader's openPikeletChain). */
-export async function latestNotes(chain, { kind, tag, limit = 10 } = {}) {
+/**
+ * Notes newest first, read from an open chain (layer-reader's
+ * openPikeletChain), leaving out the ids in `skip`.
+ */
+export async function latestNotes(chain, { kind, tag, limit = 10, skip = null } = {}) {
   const info = chain.info();
   const out = [];
   for (let id = info.records - 1; id >= 0 && out.length < limit; id--) {
+    if (skip?.has(id)) continue;
     const r = await chain.record(id);
     if (!r || r.tombstoned || !r.note || r.note.removed) continue;
     if (kind && r.note.kind !== kind) continue;

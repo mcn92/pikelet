@@ -352,9 +352,10 @@ Imported notes are labelled with how they were produced.
   should state the rule, since most readers see only the list. Recency alone
   buries such rules: once a journal holds more than a page of notes, the rules
   written at a project's start are no longer among the newest. A proposal is
-  not listed as standing: `latest` counts the proposals awaiting review
-  (`standingProposed`) and marks each note's `standing` as `proposed`,
-  `approved` or `declined`. The tool text presents standing notes as recorded
+  not shown to agents: `latest` counts the proposals awaiting review
+  (`standingProposed`) and lists none of them, so an injected instruction
+  written as a proposal does not reach later sessions' context; it marks each
+  other note's `standing` as `approved` or `declined`. The tool text presents standing notes as recorded
   context to weigh, which does not override the user or the host.
 - **The user's review.** `pikelet journal review` lists the proposals (agent
   notes written with `standing: true`, and notes that supersede a rule in

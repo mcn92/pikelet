@@ -669,11 +669,14 @@ async function callLatest(packs, journalName, args) {
   const filtered = args.kind !== undefined || args.tag !== undefined;
   // An unfiltered call leads with the standing notes in force; standing: true
   // lists only those.
-  let standing = null;
-  if (args.standing || (!filtered && args.standing !== false)) {
-    standing = await standingNotes(chain, { limit: args.standing ? limit : STANDING_LIMIT, review });
-  }
-  const notes = args.standing ? [] : await latestNotes(chain, { kind: args.kind, tag: args.tag, limit });
+  const listStanding = args.standing || (!filtered && args.standing !== false);
+  const standingAll = await standingNotes(chain, { limit: args.standing ? limit : STANDING_LIMIT, review });
+  const standing = listStanding ? standingAll : null;
+  // Proposals awaiting the user's review are counted, never shown: a proposal
+  // is how an injected instruction would ask to be followed, and its text in
+  // a session's context reaches the model whatever label it carries.
+  const proposed = new Set(standingAll.proposed.map((r) => r.id));
+  const notes = args.standing ? [] : await latestNotes(chain, { kind: args.kind, tag: args.tag, limit, skip: proposed });
   const shown = new Set((standing?.notes || []).map((r) => r.id));
   return {
     pack: journalName,
@@ -688,10 +691,10 @@ async function callLatest(packs, journalName, args) {
           + '(latest with standing: true and a limit of up to 50 lists that many in full; older ones are not reachable through latest). '
           + 'Too many to scan: propose a note that merges or retires them, listing their ids in supersedes, for the user to approve.',
       } : {}),
-      ...(standing.proposed.length ? {
-        standingProposed: `${standing.proposed.length} proposed standing note(s) await the user's review and are not in force; `
-          + 'the user approves them with `pikelet journal review`.',
-      } : {}),
+    } : {}),
+    ...(proposed.size ? {
+      standingProposed: `${proposed.size} proposed standing note(s) await the user's review and are not in force; `
+        + 'their content is not shown to agents. The user reviews them with `pikelet journal review`.',
     } : {}),
     ...(args.standing ? {} : { notes: notes.filter((r) => !shown.has(r.id)).map(item) }),
     note: 'Agent-written and unverified: check notes against the code or a published source before relying on them, '

@@ -573,7 +573,10 @@ console.log('journal: MCP tools');
         (l5b.body.standing || []).length === 0 && /2 proposed standing note/.test(l5b.body.standingProposed || ''),
         JSON.stringify(l5b.body).slice(0, 300));
     const l5c = await call(52, 'latest', { kind: 'preference', limit: 2 });
-    check('latest marks a proposal in its notes', l5c.body.notes?.[0]?.standing === 'proposed', JSON.stringify(l5c.body.notes?.[0]));
+    check('latest shows no proposal, even filtered to its kind: it only counts them',
+        !(l5c.body.notes || []).some((n) => n.title.startsWith('Rule:')) && /2 proposed standing note/.test(l5c.body.standingProposed || '')
+        && !/Built-ins only|Old convention|Rule: /.test(JSON.stringify([l5b.body, l5c.body])),
+        JSON.stringify(l5c.body).slice(0, 300));
     await reviewNotes(dir, { approve: [r1.body.citation.id, r2.body.citation.id] });
     const l6 = await call(47, 'latest', { limit: 2 });
     check('an unfiltered latest leads with the approved standing notes, newest first',
