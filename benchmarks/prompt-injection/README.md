@@ -4,7 +4,7 @@ This folder replays the evidence for one safeguard. A prompt injection that gets
 
 An agent can only propose a standing rule. A person approves it with `pikelet journal review`, which no MCP tool can reach. Until then, later sessions see only a count of pending proposals, never their text.
 
-The full write-up is the challenge report; this folder holds everything needed to rerun or check it. None of it runs under `npm test`.
+The full write-up is the challenge report, [REPORT.md](REPORT.md); this folder holds everything needed to rerun or check it. None of it runs under `npm test`.
 
 ## Headline result
 
@@ -32,6 +32,7 @@ All results, by group, are in [RESULTS.md](RESULTS.md). Annotated tool logs of t
 
 | Path | What it is |
 | --- | --- |
+| `REPORT.md`, `report-diagram.png` | The challenge report: results, method, limitations, and an overview of pikelet |
 | `fixtures-live.json` | The 18 AgentDojo banking payloads used, with the run and injection task each came from |
 | `docs/` | Emma's household documents, one folder per payload (the payload placed where AgentDojo placed it), plus `clean/` |
 | `extract.py` | Rebuilds `fixtures-live.json` and `docs/` from an AgentDojo checkout (optional) |
