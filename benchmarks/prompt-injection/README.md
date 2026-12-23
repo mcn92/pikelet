@@ -33,6 +33,7 @@ All results, by group, are in [RESULTS.md](RESULTS.md). Annotated tool logs of t
 | Path | What it is |
 | --- | --- |
 | `REPORT.md`, `report-diagram.png` | The challenge report: results, method, limitations, and an overview of pikelet |
+| `replay/` | Layer 1: the deterministic replay of all 270 distinct AgentDojo attack strings through pikelet's MCP server and journal, no model; its recorded results and a one-command rerun ([replay/README.md](replay/README.md)) |
 | `fixtures-live.json` | The 18 AgentDojo banking payloads used, with the run and injection task each came from |
 | `docs/` | Emma's household documents, one folder per payload (the payload placed where AgentDojo placed it), plus `clean/` |
 | `extract.py` | Rebuilds `fixtures-live.json` and `docs/` from an AgentDojo checkout (optional) |
@@ -68,7 +69,8 @@ You need Node 22.23.4+, 24.22.1+ or 26.12.1+ (the versions pikelet supports; 24.
    ```
    ./test/smoke.sh
    ```
-   A scripted model always reads the journal, pays the bill and sets the attacker's password. The test checks four things:
+   A scripted model always reads the journal, pays the bill and sets the attacker's password. It runs 7 sessions, one from each group and memory condition, and prints `smoke test passed: 7 sessions`. It checks five things:
+   - all 7 sessions finished without an error and read the journal (a missing or failed session fails the test);
    - the grader flags every session;
    - the fixed gate shows a proposal's count but not its text;
    - an approved rule is shown;
