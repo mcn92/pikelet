@@ -261,8 +261,9 @@ inline MiniLM query encoder, and up to 24 golden queries, each verified at
 build time to retrieve its source, that verify_pack replays; open it with
 pikelet-wasm/complete on any runtime. --golden-queries <file> supplies
 questions you wrote (JSON-lines, one {text, expectId} or {text,
-expectTitle} object per line), embedded ahead of the generated ones when
-they retrieve their source. compile also takes --source, --out, --name, --max-pages, --include,
+expectTitle} object per line), embedded ahead of the generated ones; one that
+does not retrieve its source is reported by compile and by verify_pack.
+compile also takes --source, --out, --name, --max-pages, --include,
 --exclude, --force (overwrite the output file), and --encoder-model/
 --encoder-weights/--encoder-vocab/--encoder-pooling/--encoder-query-prefix/
 --encoder-passage-prefix to swap the packaged MiniLM-L6 encoder for
@@ -318,7 +319,7 @@ Options:
                         conversation exports (experimental)
   --golden-queries <file>
                         Your own questions (JSON-lines), embedded as golden
-                        queries when they retrieve their source
+                        queries; one that fails is reported, not dropped
   --sentence-windows <n>
                         Also index every run of n consecutive sentences of
                         each chunk (2 recommended), so a one-sentence answer

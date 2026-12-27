@@ -2348,8 +2348,8 @@ console.log('compile: a pack with golden queries that reproduce');
         goldens.some((g) => g.expectTitle !== undefined) && goldens.some((g) => g.expectId !== undefined));
     await pack.close();
 
-    // Author-written questions: embedded first when they retrieve their
-    // source, skipped by name when they name no record.
+    // Author-written questions: embedded first, one that fails included, so
+    // verify_pack reports it.
     const authored = path.join(tmp, 'golden-questions.jsonl');
     fs.writeFileSync(authored, `${JSON.stringify({ text: 'why does dough get bigger before baking', expectTitle: 'Bread' })}\n`
         + `${JSON.stringify({ text: 'what is a sourdough starter', expectTitle: 'Sourdough' })}\n`);
@@ -2358,10 +2358,17 @@ console.log('compile: a pack with golden queries that reproduce');
         'compile', docs, '--out', withAuthored, '--golden-queries', authored], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     const authoredPack = await openPikeletFile(withAuthored);
     const authoredGoldens = (await authoredPack.evaluation()).goldenQueries;
+    const { callVerifyPack } = await import('../packages/pikelet/src/mcp.mjs');
+    const authoredVerdict = await callVerifyPack(new Map([['authored', { identity: authoredPack.info().identity, search: authoredPack }]]), {});
     await authoredPack.close();
-    check('--golden-queries embeds the author\'s question first and names the one that matches no record',
-        authoredGoldens[0]?.text === 'why does dough get bigger before baking' && authoredGoldens.length <= 24
-        && /no record is titled "Sourdough"/.test(authoredLog) && /\(1 of your 2 questions\)/.test(authoredLog), authoredLog.slice(-600));
+    check('--golden-queries embeds the author\'s questions first, a failing one included and named',
+        authoredGoldens[0]?.text === 'why does dough get bigger before baking' && authoredGoldens[1]?.expectTitle === 'Sourdough'
+        && authoredGoldens.length <= 24 && /no record is titled "Sourdough"/.test(authoredLog)
+        && /1 of yours failing \(2 of your 2 questions\)/.test(authoredLog), authoredLog.slice(-600));
+    const authoredFails = authoredVerdict.goldenQueries.results.filter((r) => !r.pass);
+    check('verify_pack fails on the author\'s failing question and on nothing else',
+        authoredVerdict.verdict === 'fail' && authoredFails.length === 1 && authoredFails[0].text === 'what is a sourdough starter',
+        JSON.stringify(authoredFails));
     // The flags that went with the fitted matchQuality model are refused by
     // name, with what replaced them, rather than as unknown.
     const { parseArgs: parseCliArgs } = await import('../packages/pikelet/src/cli.mjs');

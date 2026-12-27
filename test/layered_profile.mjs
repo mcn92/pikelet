@@ -3176,7 +3176,12 @@ console.log('compact: the base keeps its name, license and tests, and re-measure
     };
     for (const [file, [title, line]] of Object.entries(topics)) fs.writeFileSync(path.join(docs, `${file}.md`), body(title, line));
     const basePath = path.join(pt, 'base.pikelet');
-    const compiled = run(['compile', '--source', docs, '--out', basePath, '--name', 'nature-notes', '--license', 'CC-BY-4.0']);
+    // A test the base fails, which compaction has to carry, not drop.
+    const failingText = 'what is a sourdough starter';
+    const authored = path.join(pt, 'questions.jsonl');
+    fs.writeFileSync(authored, `${JSON.stringify({ text: failingText, expectTitle: 'Sourdough' })}\n`);
+    const compiled = run(['compile', '--source', docs, '--out', basePath, '--name', 'nature-notes', '--license', 'CC-BY-4.0',
+        '--golden-queries', authored]);
     check('the base compiles with a name and license', compiled.ok, compiled.text.slice(-300));
     try {
         const base = await openPikeletFile(basePath);
@@ -3258,16 +3263,21 @@ console.log('compact: the base keeps its name, license and tests, and re-measure
             JSON.stringify({ name: info.name, license: info.license }));
         const ev = await pack.evaluation();
         const kept = ev?.goldenQueries ?? [];
-        check('the compacted base carries tests', kept.length > 0 && kept.length <= baseEval.goldenQueries.length - removedCount, `${kept.length} kept`);
+        check('the compacted base carries every test but those of the removed record',
+            kept.length > 1 && kept.length === baseEval.goldenQueries.length - removedCount, `${kept.length} kept`);
+        check('a test that fails is carried, and compact names it',
+            kept.some((g) => g.text === failingText && g.expectTitle === 'Sourdough')
+            && new RegExp(`warn: golden query "${failingText}" fails`).test(compacted.text), compacted.text.slice(-400));
         const removedText = new Set(baseGoldens.filter((g) => g.expectId === removedId).map((g) => g.text));
         check('no test expects the removed record', kept.every((g) => !removedText.has(g.text)));
-        let allPass = true;
+        const failed = [];
         for (const g of kept) {
             const results = (await pack.query(g.text, { k: 10 })).results;
             const pass = g.expectId !== undefined ? results.some((r) => r.id === g.expectId) : results.some((r) => (r.title || '').trim() === g.expectTitle);
-            if (!pass) allPass = false;
+            if (!pass) failed.push(g.text);
         }
-        check('every carried test passes against the compacted file', allPass);
+        check('compact names every carried test that fails against the compacted file, and only those',
+            failed.includes(failingText) && (compacted.text.match(/warn: golden query/g) || []).length === failed.length, JSON.stringify(failed));
         const supersededTexts = new Set(baseGoldens.filter((g) => g.expectId === supersededId).map((g) => g.text));
         const followed = kept.filter((g) => supersededTexts.has(g.text));
         const revised = await Promise.all(followed.map((g) => pack.record(g.expectId)));
@@ -3449,6 +3459,32 @@ console.log('mcp: verify_pack on a chain runs the base\'s tests and says so');
     check('verify_pack on a chain whose base carries no tests says so without blaming an older build',
         bare.verdict === 'no-tests' && /chain-level tests are not assembled yet/.test(bare.note || '')
         && !/older build/.test(bare.note || ''), String(bare.note).slice(0, 160));
+}
+
+console.log('mcp: verify_pack reports malformed golden queries');
+{
+    const { callVerifyPack } = await import('../packages/pikelet/src/mcp.mjs');
+    let queried = 0;
+    const verify = (goldenQueries) => callVerifyPack(new Map([['docs', {
+        identity: 'c'.repeat(64),
+        search: {
+            evaluation: async () => ({ goldenQueries }),
+            query: async () => { queried++; return { results: [{ id: 1, title: 'One' }] }; },
+            info: () => ({ encoderVerified: true, corpusIntegrity: 'per-record-sha256', indexRowIntegrity: 'per-row-sha256' }),
+        },
+    }]]), {});
+    const broken = [null, 'a question', [], {}, { text: 7, expectId: 1 }, { text: ' ', expectId: 1 },
+        { text: 'q', expectId: '1' }, { text: 'q', expectId: null }, { text: 'q', expectTitle: 3 }, { text: 'q', expectedTopId: -1 }];
+    const out = await verify([...broken, { text: 'good', expectId: 1 }]);
+    check('each malformed golden fails with a reason and is not run; the good one passes',
+        out.verdict === 'fail' && queried === 1 && out.goldenQueries.total === broken.length + 1 && out.goldenQueries.passed === 1
+        && out.goldenQueries.results.slice(0, -1).every((r) => !r.pass && typeof r.text === 'string' && /^malformed golden query: /.test(r.reason)),
+        JSON.stringify(out.goldenQueries));
+    check('a pack whose only golden is malformed fails rather than having no tests', (await verify([{ expectId: 1 }])).verdict === 'fail');
+    check('goldenQueries that is not a list fails', (await verify({ text: 'q' })).verdict === 'fail');
+    check('null goldenQueries, which rebase writes, is no tests', (await verify(null)).verdict === 'no-tests');
+    check('the forms older packs carry still run: expectedTopId, and no expectation',
+        (await verify([{ text: 'q', expectedTopId: 1 }, { text: 'q', expected: 'strong' }])).verdict === 'pass');
 }
 
 console.log('mcp: verify_pack does not embed an over-long golden query');

@@ -203,8 +203,10 @@ UTF-8 JSON: the golden queries the pack was built with (each a question
 and the record or title it must retrieve in the top 10) and the
 recall-versus-rerank-depth sweep that chose `recommendedRerank`; packs
 compiled by 0.14.0 and earlier also hold expected verdicts and the
-calibration's fit metrics, which nothing reads since 0.17. `compile` keeps only goldens the assembled
-pack passes, and `verify_pack` (MCP) replays them on demand. A reader can serve queries
+calibration's fit metrics, which nothing reads since 0.17. `compile` keeps a
+golden it generated only when the assembled pack passes it, and an author's
+own question whether it passes or not; `compact` carries the base's.
+`verify_pack` (MCP) replays them on demand. A reader can serve queries
 without ever reading this segment.
 
 ## Identity and integrity

@@ -87,10 +87,10 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, ro
     kind: 'docs-site-build-v1',
     ...(generatedAt ? { generatedAt } : {}),
     querySet: runtime.evaluation?.queries || [],
-    // Each verified at build time to retrieve its source through the
-    // assembled file's own query() (goldens.mjs), so the tests the file
-    // carries are true of it by construction. expectId names a chunk id,
-    // expectTitle any chunk of the titled document.
+    // Run at build time through the assembled file's own query()
+    // (goldens.mjs): a generated one is here because it passed, an author's
+    // own whether it passed or not. expectId names a chunk id, expectTitle
+    // any chunk of the titled document.
     goldenQueries: goldens,
     // COMPLETE_PROFILE.md section 5.4: the recall-vs-C measurements behind
     // this artifact's recommendedRerank.
@@ -141,9 +141,9 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, ro
     ...(rowMapBytes ? [{ kind: 'rowmap', bytes: Buffer.from(rowMapBytes) }] : []),
   ], target);
   let result = assemble([]);
-  // Golden queries are verified against the assembled file's own retrieval,
+  // Golden queries are run against the assembled file's own retrieval,
   // then embedded by reassembling it; the evaluation segment feeds no
-  // retrieval, so they stay true of the final bytes. The query encoder comes
+  // retrieval, so the outcomes hold for the final bytes. The query encoder comes
   // from loadInlineEncoderKernel (the web glue), as for the build's own
   // embedder.
   const pack = await openPikeletFile(outPath, { createEncoder: await loadInlineEncoderKernel() });
@@ -157,7 +157,10 @@ async function buildCompleteArtifact({ projectDir, assetsDir, config, chunks, ro
     await pack.close();
   }
   if (picked.goldens.length) result = assemble(picked.goldens);
-  log(`Embedded ${picked.goldens.length} golden queries, each verified to retrieve its source`
+  log(`Embedded ${picked.goldens.length} golden queries, `
+    + (picked.authoredFailed
+      ? `${picked.goldens.length - picked.authoredFailed} verified to retrieve their source and ${picked.authoredFailed} of yours failing`
+      : 'each verified to retrieve its source')
     + (picked.authored ? ` (${picked.authoredKept} of your ${picked.authored} questions)` : ''));
   logDetail(`  ${picked.generatedKept} of ${picked.generated} generated questions retrieved their source in the top ${GOLDEN_K}`);
   return {

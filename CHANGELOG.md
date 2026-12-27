@@ -73,6 +73,15 @@ first.
   one.** The top 24 BM25 hits all join rank fusion; before, only those
   within a factor of 1.5 of the top score did, which dropped passages a
   long query matched on one or two terms.
+- **A pack carries the author's failing golden queries.** `compile
+  --golden-queries` left out a question that did not retrieve its page, and
+  `compact` left out any inherited one that stopped passing, so
+  `verify_pack` reported `pass` on a pack that had lost the answer. Both now
+  warn and carry them, and `verify_pack` reports `fail`. Still left out,
+  by name: an `expectId` outside the corpus, questions past the 24th, and in
+  `compact` those whose record was removed.
+- **`verify_pack` fails a malformed golden query** and says what is wrong
+  with it, instead of skipping it.
 - **Fusion options must be finite numbers,** checked on every query.
   `rrfK: "60"` passed the old check and changed the ranking by string
   concatenation.

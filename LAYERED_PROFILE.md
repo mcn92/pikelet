@@ -1042,8 +1042,9 @@ tombstones, no supersession walks, depth zero, and reclaimed id space
    evaluation segment whose golden queries are the base's under the
    translation: a golden whose expected record was removed is dropped,
    one whose record was superseded expects the current successor, and
-   only goldens that retrieve their expected record from the compacted
-   file are kept, so the tests it carries are true of it.
+   every other golden is carried, including one that no longer retrieves
+   its expected record from the compacted file or that is malformed, so
+   that running the tests reports the regression.
 
 Compaction MUST be byte-deterministic given the chain. The output has a
 new identity and starts a new chain at depth 0. Compaction MUST NOT change

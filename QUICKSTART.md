@@ -86,10 +86,12 @@ The flags in the example are optional but worth setting:
   {"text": "what does a 403 error mean", "expectTitle": "Troubleshooting"}
   ```
 
-  Each one is kept only if the finished pack returns the named page in its
-  top 10, and is stored in the pack as a golden query that `verify_pack`
-  replays. `compile` names any it drops. Questions it generates from the
-  corpus fill the rest, up to 24.
+  Each one is stored in the pack as a golden query that `verify_pack`
+  replays, and passes when the pack returns the named page in its top 10.
+  `compile` warns about any that fail and stores them anyway, so
+  `verify_pack` reports `fail` until the page or the question is fixed.
+  Questions `compile` generates from the corpus fill the rest, up to 24, and
+  are kept only when they pass.
 
 Try it from the terminal before giving it to anything else:
 

@@ -13,7 +13,7 @@ import { check, section } from './harness.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = (name) => pathToFileURL(path.resolve(here, '..', '..', 'packages', 'pikelet', 'src', name)).href;
 const { chunkDocs, describeDroppedDocs, MIN_CHUNK_TOKENS } = await import(src('ingest.mjs'));
-const { goldenQuestionUnmatched, loadGoldenQueries } = await import(src('goldens.mjs'));
+const { goldenQuestionUnmatched, loadGoldenQueries, pickGoldenQueries, MAX_GOLDENS } = await import(src('goldens.mjs'));
 
 section('ingest: short documents are named');
 {
@@ -57,6 +57,29 @@ section('golden queries: questions that name no record are reported');
     await fs.writeFile(path.join(dir, 'q.jsonl'), `${JSON.stringify({ text: 'how do restores work', expectTitle: 'Snapshot restore' })}\n`);
     const loaded = await loadGoldenQueries({ runtime: { goldenQueries: 'q.jsonl' } }, dir, () => {});
     check('an existing questions file loads', loaded.length === 1 && loaded[0].sourceTitle === 'Snapshot restore');
+    const messages = [];
+    const log = (m) => messages.push(m);
+    await fs.writeFile(path.join(dir, 'bad.jsonl'), 'not json\n{"text": "no expectation"}\n{"expectId": 1}\n');
+    check('a line that is not a question is named, not dropped silently',
+      (await loadGoldenQueries({ runtime: { goldenQueries: 'bad.jsonl' } }, dir, log)).length === 0 && messages.length === 3, JSON.stringify(messages));
+
+    // The pack here answers every question with record 1.
+    const pick = async (rows) => {
+      messages.length = 0;
+      await fs.writeFile(path.join(dir, 'own.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n'));
+      return pickGoldenQueries({ chunks: chunks.map((c) => ({ ...c, text: '' })), config: { runtime: { goldenQueries: 'own.jsonl' } },
+        projectDir: dir, log, query: async () => [{ id: 1, title: 'Snapshot restore' }] });
+    };
+    const picked = await pick([{ text: 'misses', expectId: 0 }, { text: 'gone page', expectTitle: 'Deleted' },
+      { text: 'passes', expectId: 1 }, { text: 'stale id', expectId: 9 }]);
+    check('the author\'s failing questions are embedded in order and warned about',
+      JSON.stringify(picked.goldens.slice(0, 3).map((g) => g.text)) === '["misses","gone page","passes"]' && picked.authoredFailed === 2
+      && /"misses" fails: its source is not in the top 10/.test(messages[0]) && /"gone page" fails: no record is titled/.test(messages[1]),
+      JSON.stringify([picked, messages]));
+    check('an id outside the corpus is left out by name: a later layer could give it to another record',
+      !picked.goldens.some((g) => g.text === 'stale id') && /"stale id" is not embedded: expectId 9/.test(messages[2]), messages[2]);
+    const many = await pick(Array.from({ length: MAX_GOLDENS + 2 }, (_, i) => ({ text: `q${i}`, expectId: 0 })));
+    check('questions past the cap are named', many.goldens.length === MAX_GOLDENS && messages.filter((m) => /at most 24/.test(m)).length === 2);
     check('no questions file configured is still an empty list', (await loadGoldenQueries({}, dir, () => {})).length === 0);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

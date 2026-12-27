@@ -132,8 +132,11 @@ templates such as "what is <title>", and runs of a chunk's content words)
 and keeps each only when the finished pack returns its source in the top
 10. `--golden-queries <file.jsonl>` adds your own, one
 `{"text": ..., "expectTitle": ...}` (or `"expectId"`) per line; they come
-first, and one that names no record or does not retrieve its page is
-logged and left out.
+first and are always carried: one that does not retrieve its page is
+logged, and `verify_pack` then reports `fail`. (Only an `expectId` outside
+the corpus, or a question past the 24th, is logged and left out.) `compact`
+carries the base's golden queries the same way, dropping only those whose
+record was removed.
 
 `compile` does not judge whether a pack covers a question. Through 0.14.0
 it fitted a relevance verdict (`matchQuality`) at build time; measured on
@@ -301,7 +304,7 @@ verdict changed nothing the model did (`docs/calibration.md`). `list_packs` repo
 and each pack's sample queries; `get_record` hydrates one full chunk
 (integrity-verified from the pack) by the id a search result reported.
 `verify_pack` runs the tests the pack carries inside itself — golden
-queries, each verified at build time to retrieve its source — so an agent can audit
+queries, each naming the source it must retrieve — so an agent can audit
 a newly attached knowledge source with tests stored in the file it is
 auditing.
 
@@ -473,7 +476,7 @@ The work lives beside it:
 | `src/embed-checkpoint.mjs` | embeddings saved as they finish, so a stopped compile resumes |
 | `src/embed-worker.mjs` | the worker thread `embed.mjs` fans passage embedding out to |
 | `src/complete-build.mjs` | pack assembly, the inline-encoder declaration, the pinned MiniLM download and `PINNED_ENCODERS` (BGE-small) |
-| `src/goldens.mjs` | golden queries: generated and author-written questions, each kept only when the assembled pack retrieves its source |
+| `src/goldens.mjs` | golden queries: generated questions, kept only when the assembled pack retrieves their source, and author-written ones, always kept |
 | `src/query-cli.mjs` | `query` |
 | `src/mcp.mjs` | the MCP server (`search`, `list_packs`, `get_record`, `verify_pack`, journal tools), pack and chain mounting, shelves, `mcp install` |
 | `src/append.mjs` | `append`: a layer of new, deleted or superseded records over a chain |

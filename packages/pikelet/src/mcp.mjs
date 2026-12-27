@@ -37,6 +37,7 @@ import {
   NOTE_KINDS, STANDING_LIMIT, resolveJournalDir, journalMembers, shapeNote, appendNote, latestNotes, standingNotes, journalReview,
 } from './journal.mjs';
 import { terminalSafe } from './terminal-text.mjs';
+import { GOLDEN_K, goldenMalformed, goldenPasses } from './goldens.mjs';
 
 // Dual-era protocol support (spec 2026-07-28 "Versioning and
 // Compatibility"): modern revisions are stateless — every request carries
@@ -381,13 +382,28 @@ export async function callVerifyPack(packs, args) {
   const evaluation = await mounted.search.evaluation();
   const goldens = Array.isArray(evaluation?.goldenQueries) ? evaluation.goldenQueries.slice(0, limit) : [];
   const goldenResults = [];
+  // null or absent means no tests; any other non-list is tests that were
+  // meant to be there and cannot be read.
+  if (evaluation?.goldenQueries != null && !Array.isArray(evaluation.goldenQueries)) {
+    goldenResults.push({ text: '', pass: false, reason: 'malformed: goldenQueries is not a list' });
+  }
   // On a chain the tests are the base's (evaluationScope 'base'). A golden
   // that expects a record a layer tombstoned or superseded tests a corpus the
   // chain no longer serves, so it is skipped with that reason, not failed.
   const baseScoped = evaluation?.evaluationScope === 'base';
   const skipped = [];
   for (const golden of goldens) {
-    if (typeof golden?.text !== 'string') continue;
+    // One that cannot be run is a broken test, so it fails by name; skipping
+    // it would let a pack whose tests are all broken report nothing wrong.
+    const malformed = goldenMalformed(golden);
+    if (malformed) {
+      goldenResults.push({
+        text: typeof golden?.text === 'string' ? golden.text.slice(0, 200) : JSON.stringify(golden).slice(0, 200),
+        pass: false,
+        reason: `malformed golden query: ${malformed}`,
+      });
+      continue;
+    }
     // A golden is pack-supplied text, embedded like a query, so it gets the
     // search tool's length cap. One over it is a broken test: failed, not run.
     if (golden.text.length > MAX_QUERY_CHARS) {
@@ -404,14 +420,8 @@ export async function callVerifyPack(packs, args) {
         continue;
       }
     }
-    const out = await mounted.search.query(golden.text, { k: 10 });
-    const pass = golden.expectId !== undefined
-      ? out.results.some((r) => r.id === golden.expectId)
-      : golden.expectTitle !== undefined
-        ? out.results.some((r) => (r.title || '').trim() === golden.expectTitle)
-        : golden.expectedTopId !== undefined
-          ? out.results[0]?.id === golden.expectedTopId
-          : out.results.length > 0;
+    const out = await mounted.search.query(golden.text, { k: GOLDEN_K });
+    const pass = goldenPasses(golden, out.results);
     goldenResults.push({ text: golden.text, pass, ...(pass ? {} : { got: out.results.slice(0, 3).map((r) => ({ id: r.id, title: r.title })) }) });
   }
   const goldenPassed = goldenResults.filter((g) => g.pass).length;

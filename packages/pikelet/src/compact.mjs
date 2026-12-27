@@ -17,7 +17,7 @@ import fs from 'node:fs/promises';
 import fssync from 'node:fs';
 import path from 'node:path';
 import { CliError, packBuildTimestamp } from './common.mjs';
-import { GOLDEN_K, reproduces } from './goldens.mjs';
+import { GOLDEN_K, goldenMalformed, goldenPasses } from './goldens.mjs';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
 import { printLine } from './terminal-text.mjs';
 
@@ -146,22 +146,24 @@ export async function compactChain(flags, options = {}) {
 
     // The base's golden queries, carried to the new ids. A golden whose
     // record a layer removed is dropped; one whose record was superseded
-    // follows it to its current successor. Every candidate is re-verified
-    // against the written file below, so the tests stay true of its bytes.
+    // follows it to its current successor. All the others are carried, those
+    // that no longer pass and those that cannot be run included, so
+    // verify_pack reports them against the compacted file.
     const baseEvaluation = await chain.evaluation();
-    const goldenCandidates = [];
+    const goldens = [];
     let goldensRemoved = 0;
     for (const golden of Array.isArray(baseEvaluation?.goldenQueries) ? baseEvaluation.goldenQueries : []) {
-      if (typeof golden?.text !== 'string') continue;
-      if (!Number.isSafeInteger(golden.expectId)) {
-        if (typeof golden.expectTitle === 'string') goldenCandidates.push({ text: golden.text, expectTitle: golden.expectTitle });
-        continue;
-      }
-      const old = await chain.record(golden.expectId).catch(() => null);
-      const target = old && !old.tombstoned ? golden.expectId : old?.currentSuccessor ?? null;
+      // The field that names a record id, if this golden has one; verify_pack
+      // reads them in this order.
+      const idKey = goldenMalformed(golden) ? null
+        : golden.expectId !== undefined ? 'expectId'
+          : golden.expectTitle === undefined && golden.expectedTopId !== undefined ? 'expectedTopId' : null;
+      if (idKey === null) { goldens.push(golden); continue; }
+      const old = await chain.record(golden[idKey]).catch(() => null);
+      const target = old && !old.tombstoned ? golden[idKey] : old?.currentSuccessor ?? null;
       const newId = target === null ? null : plan.newIdOf(target);
       if (newId === null) goldensRemoved++;
-      else goldenCandidates.push({ text: golden.text, expectId: newId });
+      else goldens.push({ ...golden, [idKey]: newId });
     }
 
     // --- 3. Corpus and lexical over live records; statistics now exact ------
@@ -214,15 +216,15 @@ export async function compactChain(flags, options = {}) {
     }
 
     const generatedAt = packBuildTimestamp();
-    const evaluationBytes = (goldenQueries) => Buffer.from(JSON.stringify({
+    const evaluationBytes = Buffer.from(JSON.stringify({
       kind: baseEvaluation?.kind ?? 'docs-site-build-v1',
       ...(generatedAt ? { generatedAt } : {}),
       querySet: Array.isArray(baseEvaluation?.querySet) ? baseEvaluation.querySet : [],
-      goldenQueries,
+      goldenQueries: goldens,
       rerankSweep,
     }), 'utf8');
 
-    const assemble = (target, goldenQueries) => builder.assemblePikeletFile({
+    const written = builder.assemblePikeletFile({
       profile: builder.PROFILE_V2,
       dim: head.dim,
       metric: head.metric,
@@ -249,36 +251,36 @@ export async function compactChain(flags, options = {}) {
       { kind: 'index', bytes: indexBytes },
       { kind: 'corpus', bytes: corpus.bytes },
       { kind: 'query-interp', bytes: builder.buildQueryInterpSegment(qiKindRead, encoderBytes) },
-      { kind: 'evaluation', bytes: evaluationBytes(goldenQueries) },
+      { kind: 'evaluation', bytes: evaluationBytes },
       ...(lexical ? [{ kind: 'lexical', bytes: lexical.bytes }] : []),
       { kind: 'lineage', bytes: lineage },
-    ], target);
+    ], outPath);
 
-    let written = assemble(outPath, []);
-    // Verified through the written file's own retrieval, then embedded by
-    // reassembling it; the evaluation segment feeds no retrieval, so they
-    // stay true of the final bytes. Only a pack that carries its encoder
-    // (kind 3) can run them here.
-    const kept = [];
-    if (goldenCandidates.length && qiKindRead === 3) {
+    // Run once through the written file's own retrieval, to name the ones
+    // that fail. Only a pack that carries its encoder (kind 3) can run them
+    // here.
+    const failing = [];
+    if (goldens.length && qiKindRead === 3) {
       const { openPikeletFile } = await import('pikelet-wasm/complete');
       const pack = await openPikeletFile(outPath, { createEncoder: await builder.loadInlineEncoderKernel() });
       try {
-        for (const golden of goldenCandidates) {
-          if (reproduces(golden, (await pack.query(golden.text, { k: GOLDEN_K })).results)) kept.push(golden);
+        for (const golden of goldens) {
+          const malformed = goldenMalformed(golden);
+          if (malformed || !goldenPasses(golden, (await pack.query(golden.text, { k: GOLDEN_K })).results)) {
+            failing.push(malformed ? `${JSON.stringify(golden).slice(0, 80)} (malformed: ${malformed})` : JSON.stringify(golden.text.slice(0, 80)));
+          }
         }
       } finally {
         await pack.close();
       }
-      if (kept.length) written = assemble(outPath, kept);
     }
-    const goldensTotal = goldenCandidates.length + goldensRemoved;
+    const goldensTotal = goldens.length + goldensRemoved;
     if (goldensTotal) {
-      log(`Golden queries: kept ${kept.length} of the base's ${goldensTotal}`
+      log(`Golden queries: kept ${goldens.length} of the base's ${goldensTotal}`
         + (goldensRemoved ? `; ${goldensRemoved} expected a record that was removed` : '')
-        + (goldenCandidates.length - kept.length
-          ? `; ${goldenCandidates.length - kept.length} ${qiKindRead === 3 ? 'no longer retrieve their source' : 'cannot be verified without the pack\'s own encoder'}`
-          : ''));
+        + (failing.length ? `; ${failing.length} of those kept fail on the compacted pack` : '')
+        + (goldens.length && qiKindRead !== 3 ? '; not run here, since the pack does not carry its encoder' : ''));
+      for (const golden of failing) log(`warn: golden query ${golden} fails; verify_pack will report it`);
     }
 
     log(`Wrote ${outPath}`);

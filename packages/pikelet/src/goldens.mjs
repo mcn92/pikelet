@@ -1,9 +1,10 @@
-// Golden queries: questions a pack carries inside itself, each verified at
-// build time to retrieve its source, so verify_pack (and any reader) can
-// re-run them against the shipped bytes. Author-written questions
-// (compile --golden-queries) come first; the rest are generated from the
-// corpus: title templates ("what is <title>") and runs of a chunk's content
-// words, half each.
+// Golden queries: questions a pack carries inside itself, so verify_pack (and
+// any reader) can re-run them against the shipped bytes. Author-written
+// questions (compile --golden-queries) come first and are carried whether or
+// not they retrieve their source: they are the author's tests, and one that
+// fails has to show up in verify_pack, not vanish from the pack. The rest are
+// generated from the corpus, title templates ("what is <title>") and runs of
+// a chunk's content words, half each, and are kept only when they pass.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,31 +18,65 @@ const SEED = 424242;
 // the depth verify_pack replays at.
 export const GOLDEN_K = 10;
 
-export const reproduces = (golden, results) => (golden.expectId !== undefined
-  ? results.some((r) => r.id === golden.expectId)
-  : results.some((r) => (r.title || '').trim() === golden.expectTitle));
+// Whether these results satisfy a golden: the one rule compile, compact and
+// verify_pack apply. expectedTopId, and no expectation at all (passes when
+// anything is returned), are forms older packs carry.
+export function goldenPasses(golden, results) {
+  if (golden.expectId !== undefined) return results.some((r) => r.id === golden.expectId);
+  if (golden.expectTitle !== undefined) return results.some((r) => (r.title || '').trim() === golden.expectTitle);
+  if (golden.expectedTopId !== undefined) return results[0]?.id === golden.expectedTopId;
+  return results.length > 0;
+}
+
+/**
+ * Why an embedded golden query cannot be run, or null when it can.
+ */
+export function goldenMalformed(golden) {
+  if (golden === null || typeof golden !== 'object' || Array.isArray(golden)) return 'not an object';
+  if (typeof golden.text !== 'string' || !golden.text.trim()) return 'text is not a non-empty string';
+  for (const key of ['expectId', 'expectedTopId']) {
+    if (golden[key] !== undefined && !(Number.isSafeInteger(golden[key]) && golden[key] >= 0)) return `${key} is not a record id`;
+  }
+  if (golden.expectTitle !== undefined && typeof golden.expectTitle !== 'string') return 'expectTitle is not a string';
+  return null;
+}
 
 /**
  * Pick the golden queries for a pack. `query(text)` is the assembled pack's
- * own retrieval (reader query() at GOLDEN_K), so a golden is true of the
- * shipped file by construction. Returns { goldens, authored, authoredKept,
- * generated, generatedKept }.
+ * own retrieval (reader query() at GOLDEN_K), so a generated golden is true of
+ * the shipped file by construction. Returns { goldens, authored,
+ * authoredKept, authoredFailed, generated, generatedKept }: authoredKept
+ * counts the author's questions in `goldens`, authoredFailed those of them
+ * that do not retrieve their source.
  */
 export async function pickGoldenQueries({ chunks, config, projectDir, query, log = () => {} }) {
   const toGolden = ({ text, sourceId, sourceTitle }) => ({
     text, ...(sourceId !== undefined ? { expectId: sourceId } : { expectTitle: sourceTitle }),
   });
   const authoredKept = [];
+  let authoredFailed = 0;
   const authored = await loadGoldenQueries(config, projectDir, log);
   for (const q of authored) {
+    const name = JSON.stringify(q.text.slice(0, 80));
     const unmatched = goldenQuestionUnmatched(q, chunks);
-    if (unmatched) {
-      log(`Golden queries: skipping ${JSON.stringify(q.text.slice(0, 80))}: ${unmatched}`);
+    // An id outside the corpus is the one failure left out: a layer appended
+    // later would give that id to an unrelated record, and the test would
+    // then check the wrong one.
+    if (unmatched && q.sourceId !== undefined) {
+      log(`warn: golden query ${name} is not embedded: ${unmatched}`);
+      continue;
+    }
+    if (authoredKept.length === MAX_GOLDENS) {
+      log(`warn: golden query ${name} is not embedded: a pack carries at most ${MAX_GOLDENS}`);
       continue;
     }
     const golden = toGolden(q);
-    if (reproduces(golden, await query(q.text))) authoredKept.push(golden);
-    else log(`Golden queries: ${JSON.stringify(q.text.slice(0, 80))} does not retrieve its source in the top ${GOLDEN_K}; not embedded`);
+    authoredKept.push(golden);
+    if (unmatched || !goldenPasses(golden, await query(q.text))) {
+      authoredFailed++;
+      log(`warn: golden query ${name} fails: ${unmatched ?? `its source is not in the top ${GOLDEN_K} results`}. `
+        + 'It is embedded, and verify_pack will report it');
+    }
   }
 
   const titles = [...new Set(chunks.map((c) => (c.title || '').trim()).filter(Boolean))];
@@ -52,18 +87,19 @@ export async function pickGoldenQueries({ chunks, config, projectDir, query, log
   const generatedKept = [];
   for (const c of candidates) {
     const golden = toGolden(c);
-    if (reproduces(golden, await query(c.text))) generatedKept.push(golden);
+    if (goldenPasses(golden, await query(c.text))) generatedKept.push(golden);
   }
   // Authored questions are never displaced; generated ones fill the rest,
   // spread evenly so both generators are represented.
-  const rest = Math.max(0, MAX_GOLDENS - authoredKept.length);
+  const rest = MAX_GOLDENS - authoredKept.length;
   const spread = generatedKept.length <= rest
     ? generatedKept
     : Array.from({ length: rest }, (_, i) => generatedKept[Math.floor(i * (generatedKept.length / rest))]);
   return {
-    goldens: [...authoredKept.slice(0, MAX_GOLDENS), ...spread].slice(0, MAX_GOLDENS),
+    goldens: [...authoredKept, ...spread],
     authored: authored.length,
     authoredKept: authoredKept.length,
+    authoredFailed,
     generated: candidates.length,
     generatedKept: generatedKept.length,
   };
@@ -177,16 +213,19 @@ export async function loadGoldenQueries(config, projectDir, log) {
       log(`Golden queries: skipping malformed line in ${rel}: ${trimmed.slice(0, 80)}`);
       continue;
     }
-    if (typeof row?.text !== 'string' || !row.text.trim()) continue;
-    if (row.expectId === undefined && typeof row.expectTitle !== 'string') continue;
+    if (typeof row?.text !== 'string' || !row.text.trim()
+      || (row.expectId === undefined && typeof row.expectTitle !== 'string')) {
+      log(`Golden queries: skipping a line in ${rel} without a text and an expectId or expectTitle: ${trimmed.slice(0, 80)}`);
+      continue;
+    }
     out.push({ text: row.text, sourceId: row.expectId, sourceTitle: row.expectTitle });
   }
   return out;
 }
 
 // Why an author's question names no record, or null when it names one.
-// Such a question can never verify, so it is reported by name instead of
-// being counted with the unretrievable ones. The usual cause is a title
+// Such a question cannot pass, so the reason is reported instead of a plain
+// retrieval miss. The usual cause is a title
 // written with the Markdown formatting ingest strips ("How a `.pikelet`
 // query runs" for the record "How a .pikelet query runs").
 export function goldenQuestionUnmatched({ sourceTitle, sourceId }, chunks) {
