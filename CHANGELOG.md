@@ -88,6 +88,8 @@ first.
 - **A query that returns no results carries no `grounding`.** With
   `retrieval: 'lexical'` and no keyword match it cited a record from vector
   search that was not in the results.
+- **HTML character references are decoded once.** `&#38;amp;`, which a page
+  writes to show `&amp;`, was indexed as `&`.
 - **Format 2 is frozen.** Every future Pikelet reader opens every format-2
   file: FORMAT.md defines format 2 (container 2, `pikelet-complete-v2` and
   `pikelet-layer-v1`, sketch 2, query-interpretation kinds 2 to 4, and the

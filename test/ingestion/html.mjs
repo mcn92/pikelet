@@ -53,3 +53,20 @@ section('html: minified pages with unquoted attributes (nodejs.org style)');
   check('unquoted hrefs are crawlable', links.has('https://nodejs.org/api/documentation.html') && links.has('https://nodejs.org/other'),
     JSON.stringify([...links]));
 }
+
+section('html: character references decode once');
+{
+  const { decodeEntities } = await import(pathToFileURL(CPS).href);
+  for (const [source, expected] of [
+    ['&lt;b&gt; &amp; &#60;i&#62; &#x3C;u&#X3e;', '<b> & <i> <u>'],
+    ['&amp;lt;', '&lt;'], ['&amp;amp;', '&amp;'], ['&amp;#60;', '&#60;'],
+    ['&#38;lt;', '&lt;'], ['&#38;amp;', '&amp;'], ['&#38;#60;', '&#60;'],
+    ['&#x26;amp;', '&amp;'], ['&#x26;#60;', '&#60;'], ['&#x26;#x3c;', '&#x3c;'],
+    ['&bogus; & &#0;', '&bogus; & \uFFFD'],
+  ]) {
+    check(`${source} decodes to ${expected}`, decodeEntities(source) === expected, decodeEntities(source));
+  }
+  const page = extractHtml('<title>Escapes &#38;amp;</title><body><h2>Writing &#38;lt;</h2><p>Type &#x26;#60; for a less-than sign.</p></body>');
+  check('a page that documents references keeps its examples in the title, heading and text',
+    page.title === 'Escapes &amp;' && page.text.includes('Writing &lt;') && page.text.includes('Type &#60; for'), JSON.stringify([page.title, page.text]));
+}

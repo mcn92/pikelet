@@ -10,6 +10,7 @@ import { PassThrough } from 'node:stream';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { runMcpServer, mountName, installMcpConfig, anchorServerPaths } from '../packages/pikelet/src/mcp.mjs';
 
 let passed = 0;
@@ -705,7 +706,7 @@ console.log('terminal output: control characters never reach the terminal');
         terminalSafe('a\u001b]0;t\u0007b\tc\r\nd\re\u007ff\u009bg\u0085h') === 'a]0;tb\tc\nde' + 'fgh');
     check('terminalSafe keeps ordinary Unicode', terminalSafe('café › 日本語 — ok') === 'café › 日本語 — ok');
     const { spawnSync } = await import('node:child_process');
-    const cli = path.join(path.dirname(new URL(import.meta.url).pathname), '../packages/pikelet/bin/pikelet.mjs');
+    const cli = fileURLToPath(new URL('../packages/pikelet/bin/pikelet.mjs', import.meta.url));
     const run = spawnSync(process.execPath, [cli, 'query', '/nonexistent\u001b]0;owned\u0007.pikelet', 'q'],
         { encoding: 'utf8', env: { ...process.env, PIKELET_NO_NODE_WARNING: '1' } });
     check('a CLI error quoting untrusted text prints it without control characters',

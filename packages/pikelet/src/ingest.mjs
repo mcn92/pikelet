@@ -948,17 +948,16 @@ function stripMarkdown(text) {
 
 // Named entities beyond the load-bearing five (nbsp/amp/lt/gt/quot) that
 // crawled docs and Sphinx output emit routinely — smart punctuation and a
-// handful of common symbols. &amp; must decode last (its own replacement,
-// '&', would otherwise get re-matched by every rule after it).
+// handful of common symbols.
 const NAMED_ENTITIES = {
-  nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'",
+  amp: '&', nbsp: ' ', lt: '<', gt: '>', quot: '"', apos: "'",
   mdash: '—', ndash: '–', hellip: '…',
   lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
   copy: '©', reg: '®', trade: '™',
   eacute: 'é', egrave: 'è', agrave: 'à', uuml: 'ü',
   ouml: 'ö', auml: 'ä', ntilde: 'ñ', ccedil: 'ç',
 };
-const NAMED_ENTITY_RE = new RegExp(`&(${Object.keys(NAMED_ENTITIES).join('|')});`, 'g');
+const CHARACTER_REFERENCE_RE = new RegExp(`&(?:#[xX]([0-9a-fA-F]+)|#(\\d+)|(${Object.keys(NAMED_ENTITIES).join('|')}));`, 'g');
 
 // A numeric reference to NUL, a surrogate or a value past U+10FFFF decodes
 // to U+FFFD, as the HTML parsing rules say. String.fromCodePoint would throw,
@@ -968,12 +967,13 @@ function codePointText(cp) {
   return String.fromCodePoint(cp);
 }
 
+// One pass over the text, so what a reference decodes to is never decoded
+// again: a page documenting HTML writes `&#38;amp;` to show `&amp;`.
 function decodeEntities(text) {
-  return String(text || '')
-    .replace(NAMED_ENTITY_RE, (_, name) => NAMED_ENTITIES[name])
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => codePointText(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => codePointText(Number(dec)))
-    .replace(/&amp;/g, '&');
+  return String(text || '').replace(CHARACTER_REFERENCE_RE, (_, hex, dec, name) => {
+    if (name) return NAMED_ENTITIES[name];
+    return codePointText(hex ? Number.parseInt(hex, 16) : Number(dec));
+  });
 }
 
 function normalizeText(text) {
