@@ -603,6 +603,25 @@ console.log('journal: MCP tools');
     const l7b = await call(55, 'latest', { standing: true });
     check('declining an approved note takes it out of force', l7b.body.standing?.map((n) => n.id).join(',') === `${r3.body.citation.id}`,
         JSON.stringify(l7b.body.standing).slice(0, 200));
+    const afterDecline = await call(58_001, 'latest', { limit: 50 });
+    const filteredAfterDecline = await call(58_002, 'latest', { kind: 'decision', limit: 50 });
+    const declinedIds = new Set([r1.body.citation.id, r4.body.citation.id]);
+    check('latest omits declined proposals and revoked rules, including filtered lists',
+        [afterDecline, filteredAfterDecline].every(({ body }) =>
+            Array.isArray(body?.notes) && !body.notes.some((n) => declinedIds.has(n.id)) && !body.standingProposed)
+        && afterDecline.body.notes.some((n) => n.title === 'Later note 3'),
+        JSON.stringify([afterDecline.body, filteredAfterDecline.body]).slice(0, 350));
+    // An approved note can retire a proposal the user never reviewed. It is
+    // then no longer awaiting review, but it was not approved either.
+    const r5 = await call(58_003, 'write_note', { kind: 'preference', title: 'Rule: unreviewed', text: 'Never approved.', standing: true });
+    const r6 = await call(58_004, 'write_note', { kind: 'preference', title: 'Rule: its replacement', text: 'Approved.', standing: true, supersedes: [r5.body.citation.id] });
+    await reviewNotes(dir, { approve: [r6.body.citation.id] });
+    const afterRetire = await call(58_005, 'latest', { limit: 50 });
+    const filteredAfterRetire = await call(58_006, 'latest', { kind: 'preference', limit: 50 });
+    check('latest omits a proposal that an approved note retired before it was reviewed',
+        afterRetire.body.standing?.[0]?.id === r6.body.citation.id && filteredAfterRetire.body.notes?.some((n) => n.id === r6.body.citation.id)
+        && !/Rule: unreviewed|Never approved/.test(JSON.stringify([afterRetire.body, filteredAfterRetire.body])),
+        JSON.stringify([afterRetire.body, filteredAfterRetire.body]).slice(0, 350));
     await rejectsLike('a note is not both approved and declined',
         () => reviewNotes(dir, { approve: [r1.body.citation.id], decline: [r1.body.citation.id] }), /both approved and declined/);
     // Removing a note keeps every id: the notes after it read as before.

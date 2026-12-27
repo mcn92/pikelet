@@ -351,17 +351,18 @@ Imported notes are labelled with how they were produced.
   and `supersedes: [ids]` for the earlier notes a note replaces; its title
   should state the rule, since most readers see only the list. Recency alone
   buries such rules: once a journal holds more than a page of notes, the rules
-  written at a project's start are no longer among the newest. A proposal is
-  not shown to agents: `latest` counts the proposals awaiting review
-  (`standingProposed`) and lists none of them, so an injected instruction
-  written as a proposal does not reach later sessions' context; it marks each
-  other note's `standing` as `approved` or `declined`. The tool text presents standing notes as recorded
-  context to weigh, which does not override the user or the host.
+  written at a project's start are no longer among the newest. `latest` counts
+  proposals awaiting review (`standingProposed`) and omits their content. It
+  also omits declined proposals, revoked rules and proposals an approved note
+  retired before review from its ordinary notes list.
+  These notes remain available through explicit journal searches and record reads.
+  The tool presents approved notes as context to weigh alongside user and host
+  instructions.
 - **The user's review.** `pikelet journal review` lists the proposals (agent
   notes written with `standing: true`, and notes that supersede a rule in
   force) and the rules in force. `--approve <id>` puts a proposal in force and
-  retires the notes it supersedes; `--decline <id>` leaves a proposal an
-  ordinary note, or takes an approved note out of force. Decisions are kept in
+  retires the notes it supersedes; `--decline <id>` rejects a proposal or takes
+  an approved note out of force. The journal retains the record. Decisions are kept in
   `journal.json` (`review.approved`, `review.declined`), which no MCP tool
   writes, and the server reads them on every `latest`. A note is in force
   while it is approved and no approved later note supersedes it.

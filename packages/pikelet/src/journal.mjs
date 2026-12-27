@@ -603,9 +603,10 @@ export async function journalReview(nameOrPath) {
  * proposal until the user approves it (`pikelet journal review --approve`);
  * an approved one is in force until the user removes or declines it, or
  * approves a later note that lists it in `supersedes`. Returns the first
- * `limit` in force, how many are in force, and the proposals awaiting review:
- * unreviewed standing notes, and unreviewed notes that would retire one in
- * force.
+ * `limit` in force, how many are in force, the proposals awaiting review
+ * (unreviewed standing notes, and unreviewed notes that would retire one in
+ * force), and the ids of every standing note the user has not approved, which
+ * includes a proposal retired unreviewed by an approved note.
  */
 export async function standingNotes(chain, { limit = STANDING_LIMIT, review = NO_REVIEW } = {}) {
   const info = chain.info();
@@ -623,7 +624,8 @@ export async function standingNotes(chain, { limit = STANDING_LIMIT, review = NO
   const inForceIds = new Set(inForce.map((r) => r.id));
   const proposed = notes.filter((r) => !review.approved.has(r.id) && !review.declined.has(r.id) && !retired.has(r.id)
     && (r.note.standing || (r.note.supersedes || []).some((old) => old < r.id && inForceIds.has(old))));
-  return { notes: inForce.slice(0, limit), total: inForce.length, proposed };
+  const unapproved = notes.filter((r) => r.note.standing && !review.approved.has(r.id)).map((r) => r.id);
+  return { notes: inForce.slice(0, limit), total: inForce.length, proposed, unapproved };
 }
 
 /**

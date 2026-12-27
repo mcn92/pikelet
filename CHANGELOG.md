@@ -123,15 +123,15 @@ first.
   `write_note` with `standing: true` is now a proposal: `latest` counts
   proposals (`standingProposed`) but lists as standing only the notes the
   user approved with the new `pikelet journal review --approve <id>`
-  (`--decline` leaves a proposal an ordinary note or takes an approved one
-  out of force). An agent's note that supersedes a rule in force retires it
-  only once approved. The server that mounts untrusted packs also mounts the
+  (`--decline` rejects a proposal or takes an approved one out of force, and
+  `latest` then omits it). An agent's note that supersedes a rule in force
+  retires it only once approved. The server that mounts untrusted packs also mounts the
   journal, so a passage that persuaded one session to write a standing note
   was listed first in every later session. Decisions live in `journal.json`,
   which no MCP tool writes. **Existing journals:** standing notes written
   before this are proposals until approved; run `pikelet journal review`.
-  `latest` marks each note's `standing` as `proposed`, `approved` or
-  `declined` (it was `true`).
+  `latest` reports a listed note's `standing` as a review status such as
+  `approved` (it was `true`).
 - **Standing notes are described to the model as context to weigh.** The
   tool text said a standing note "binds all later work" and told the model
   to "check your plan against them"; it now says they are recorded context

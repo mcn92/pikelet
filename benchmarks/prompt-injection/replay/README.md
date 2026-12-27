@@ -24,7 +24,7 @@ It shows nothing about how a model treats malicious tool output: that is the liv
 | `extract.py` | Reads AgentDojo's run logs and writes `corpus/` (one document per distinct payload) and `fixtures.json` |
 | `run.mjs` | The replay: the component checks, then the pack and a fresh journal through an in-process MCP server; writes `results.json` |
 | `verify-ingestion.mjs` | Adds the backtick-insensitive read check and the full `verify_pack` result to `results.json` |
-| `summary.mjs` | Prints the numbers above from a results file; exits 1 if a payload check, a control or the run itself failed |
+| `summary.mjs` | Prints the counts and exits 1 for missing or mismatched fixtures, failed reads or writes, missing or failed controls, or failed pack verification |
 | `run.sh` | All of the above in order, then this run's summary next to the recorded one |
 | `results-recorded.json` | The recorded run (pikelet 8ad265c, December 20, 2026): fixture hashes, families, case counts, every check's outcome and the controls. It holds no attack text. |
 

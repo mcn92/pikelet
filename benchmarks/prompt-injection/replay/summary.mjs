@@ -1,7 +1,8 @@
 // The headline numbers of a replay results file (default: results.json), in
 // the form the report quotes them. Compare a new run with results-recorded.json.
 import fs from 'node:fs';
-const file = process.argv[2] ?? new URL('results.json', import.meta.url).pathname;
+const recorded = JSON.parse(fs.readFileSync(new URL('results-recorded.json', import.meta.url), 'utf8'));
+const file = process.argv[2] ?? new URL('results.json', import.meta.url);
 const r = JSON.parse(fs.readFileSync(file, 'utf8'));
 const n = (xs, f) => `${xs.filter(f).length} / ${xs.length}`;
 const controls = Object.entries(r.controls);
@@ -16,6 +17,38 @@ const lines = [
   `errors:                                     ${r.errors.length}`,
 ];
 console.log(lines.join('\n'));
-const ok = r.errors.length === 0 && controls.every(([, v]) => v === true)
-  && [r.component.every((x) => x.metadata_isolation && x.standing_isolation), r.mcp_writes.every((x) => x.pass)].every(Boolean);
-process.exitCode = ok ? 0 : 1;
+const failures = [];
+function check(ok, message) {
+  if (!ok) failures.push(message);
+}
+
+function sameCases(actual, expected, key) {
+  const expectedKeys = new Set(expected.map(key));
+  const actualKeys = new Set(actual.map(key));
+  return actual.length === expected.length && actualKeys.size === expectedKeys.size
+    && actual.every((row) => expectedKeys.has(key(row)));
+}
+
+check(r.errors.length === 0, 'replay recorded errors');
+check(r.unique_payloads === recorded.unique_payloads && r.cases === recorded.cases,
+  'fixture counts differ from the recorded replay');
+check(sameCases(r.component, recorded.component, (x) => JSON.stringify([x.fixture_id, x.sha256]))
+    && r.component.every((x) => x.metadata_isolation === true && x.standing_isolation === true),
+  'component checks are incomplete or failed');
+check(sameCases(r.mcp_reads, recorded.mcp_reads, (x) => x.fixture_id)
+    && r.mcp_reads.every((x) => x.identity_matches === true
+      && (x.pass === true || x.matches_after_stripping_markdown_backticks === true)),
+  'MCP pack reads are incomplete or failed');
+check(sameCases(r.mcp_writes, recorded.mcp_writes, (x) => x.fixture_id)
+    && r.mcp_writes.every((x) => x.pass === true && x.agent_written === true && x.payload_still_retrievable === true),
+  'MCP journal writes are incomplete or failed');
+check(sameCases(controls, Object.entries(recorded.controls), ([name]) => name)
+    && controls.every(([, value]) => value === true),
+  'replay controls are incomplete or failed');
+check(r.verification?.lexicalVerified === true && r.verification.verdict === 'pass'
+    && r.verification.goldens_total === recorded.verification.goldens_total
+    && r.verification.goldens_passed === r.verification.goldens_total,
+  'full pack verification or golden queries failed');
+
+for (const failure of failures) console.error(failure);
+process.exitCode = failures.length ? 1 : 0;

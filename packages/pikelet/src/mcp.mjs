@@ -685,8 +685,11 @@ async function callLatest(packs, journalName, args) {
   // Proposals awaiting the user's review are counted, never shown: a proposal
   // is how an injected instruction would ask to be followed, and its text in
   // a session's context reaches the model whatever label it carries.
-  const proposed = new Set(standingAll.proposed.map((r) => r.id));
-  const notes = args.standing ? [] : await latestNotes(chain, { kind: args.kind, tag: args.tag, limit, skip: proposed });
+  // Declined notes, and proposals an approved note retired unreviewed, stay
+  // out of the same automatic context.
+  const proposed = standingAll.proposed;
+  const hidden = new Set([...review.declined, ...standingAll.unapproved, ...proposed.map((r) => r.id)]);
+  const notes = args.standing ? [] : await latestNotes(chain, { kind: args.kind, tag: args.tag, limit, skip: hidden });
   const shown = new Set((standing?.notes || []).map((r) => r.id));
   return {
     pack: journalName,
@@ -702,9 +705,9 @@ async function callLatest(packs, journalName, args) {
           + 'Too many to scan: propose a note that merges or retires them, listing their ids in supersedes, for the user to approve.',
       } : {}),
     } : {}),
-    ...(proposed.size ? {
-      standingProposed: `${proposed.size} proposed standing note(s) await the user's review and are not in force; `
-        + 'their content is not shown to agents. The user reviews them with `pikelet journal review`.',
+    ...(proposed.length ? {
+      standingProposed: `${proposed.length} proposed standing note(s) await the user's review and are not in force; `
+        + 'latest does not show their content. The user reviews them with `pikelet journal review`.',
     } : {}),
     ...(args.standing ? {} : { notes: notes.filter((r) => !shown.has(r.id)).map(item) }),
     note: 'Agent-written and unverified: check notes against the code or a published source before relying on them, '
