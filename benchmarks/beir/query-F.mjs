@@ -13,13 +13,12 @@
 // Writes: work/<dataset>/run-F.json
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { createInterface } from 'node:readline';
-import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { buildLexicalSegment } from 'pikelet-wasm/complete/builder';
 import { openLexicalIndex } from '../../packages/pikelet-wasm/complete/lexical.mjs';
+import { provenance } from './provenance.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataset = process.argv[2];
@@ -40,18 +39,12 @@ for (const p of [corpusIdsPath, recordsPath]) {
   }
 }
 
-async function readJsonl(filePath) {
-  const rows = [];
-  const rl = createInterface({ input: createReadStream(filePath), crlfDelay: Infinity });
-  for await (const line of rl) {
-    const t = line.trim();
-    if (t) rows.push(JSON.parse(t));
-  }
-  return rows;
-}
+// Split on \n only: readline also breaks on U+2028 and U+2029, which JSON
+// strings may hold unescaped (FiQA's do).
+const readJsonl = (file) => readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l));
 
 const corpusIds = JSON.parse(readFileSync(corpusIdsPath, 'utf8')).ids; // row -> beirId
-const records = await readJsonl(recordsPath); // pikeletRow order, matches corpusIds order
+const records = readJsonl(recordsPath); // pikeletRow order, matches corpusIds order
 
 function testQueryIds() {
   const text = readFileSync(path.join(cacheDir, 'qrels', 'test.tsv'), 'utf8');
@@ -63,16 +56,7 @@ function testQueryIds() {
   return ids;
 }
 const testIds = testQueryIds();
-const testQueries = [];
-{
-  const rl = createInterface({ input: createReadStream(path.join(cacheDir, 'queries.jsonl')), crlfDelay: Infinity });
-  for await (const line of rl) {
-    const t = line.trim();
-    if (!t) continue;
-    const q = JSON.parse(t);
-    if (testIds.has(q._id)) testQueries.push(q);
-  }
-}
+const testQueries = readJsonl(path.join(cacheDir, 'queries.jsonl')).filter((q) => testIds.has(q._id));
 
 console.error(`building lexical (BM25) index over ${records.length} records...`);
 const lexicalSegment = buildLexicalSegment(records.map((r) => r.text || ''));
@@ -100,6 +84,11 @@ const out = {
   dataset,
   configuration: 'F',
   description: 'BM25 lexical only (retrieval: lexical)',
+  ...await provenance({
+    inputs: [corpusIdsPath, recordsPath, path.join(cacheDir, 'queries.jsonl'), path.join(cacheDir, 'qrels', 'test.tsv')],
+    packHash: null,
+    settings: { k: K },
+  }),
   system: {
     node: process.version,
     platform: process.platform,

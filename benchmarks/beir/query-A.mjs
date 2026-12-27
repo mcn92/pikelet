@@ -15,6 +15,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
+import { provenance } from './provenance.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataset = process.argv[2];
@@ -110,6 +111,11 @@ const out = {
   dataset,
   configuration: 'A',
   description: 'upstream MiniLM float32 / exhaustive',
+  ...await provenance({
+    inputs: [...['corpus', 'queries'].flatMap((p) => [`vectors-${p}-float32.f32`, `vectors-${p}-float32.ids.json`]).map((f) => path.join(workDir, f)), path.join(cacheDir, 'qrels', 'test.tsv')],
+    packHash: null,
+    settings: { k: K },
+  }),
   system: {
     node: process.version,
     platform: process.platform,

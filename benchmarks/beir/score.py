@@ -7,6 +7,11 @@ No LLM judging: qrels are the ground truth. Like BEIR's
 EvaluateRetrieval.evaluate (ignore_identical_ids=True, its default), a hit
 whose document id equals the query id is dropped before scoring.
 
+A run is scored only if it can be reproduced and is complete: it must record
+its code revision, configuration, pack hash and input hashes (provenance.mjs),
+and hold every query in the qrels test split. Otherwise nothing is written and
+the exit status is 1.
+
 Usage:
     python3.11 benchmarks/beir/score.py scifact A
     -> reads benchmarks/beir/work/scifact/run-A.json
@@ -53,21 +58,33 @@ def load_run(dataset: str, configuration: str) -> dict:
 
 MEASURES = {"ndcg_cut.10", "recall.10", "recall.100"}
 
+# What provenance.mjs records in every run. pack_hash is null for the
+# configurations that search no artifact, but the key must be there.
+PROVENANCE = ("pikelet_commit", "pikelet_dirty", "config_snapshot", "pack_hash", "input_sha256")
+
+
+def check_run(raw: dict, qrel_ids: set, run_ids: set) -> None:
+    absent = [key for key in PROVENANCE if key not in raw]
+    if absent:
+        sys.exit(f"ERROR: the run does not record {', '.join(absent)}; run its query script again")
+    missing = sorted(qrel_ids - run_ids)
+    if missing:
+        sys.exit(f"ERROR: {len(missing)} of {len(qrel_ids)} qrels queries are missing from the run: "
+                 f"{', '.join(missing[:10])}{', ...' if len(missing) > 10 else ''}")
+
 
 def score(dataset: str, configuration: str) -> dict:
     qrels = load_qrels(dataset)
     run, raw = load_run(dataset, configuration)
 
-    # Only score queries that have both qrels and results (should be identical
-    # sets if query.mjs ran every test-split query — mismatches are reported).
     qrel_ids = set(qrels.keys())
     run_ids = set(run.keys())
-    missing_from_run = qrel_ids - run_ids
+    check_run(raw, qrel_ids, run_ids)
     extra_in_run = run_ids - qrel_ids
-    if missing_from_run:
-        print(f"WARNING: {len(missing_from_run)} qrels queries missing from run", file=sys.stderr)
     if extra_in_run:
         print(f"WARNING: {len(extra_in_run)} run queries not in qrels test split (ignored)", file=sys.stderr)
+    if raw["pikelet_dirty"]:
+        print("WARNING: the run was made with uncommitted changes; pikelet_commit alone does not reproduce it", file=sys.stderr)
 
     evaluator = pytrec_eval.RelevanceEvaluator(qrels, MEASURES)
     per_query = evaluator.evaluate(run)
@@ -86,12 +103,10 @@ def score(dataset: str, configuration: str) -> dict:
         "dataset": dataset,
         "configuration": configuration,
         "num_queries_scored": n,
-        "num_queries_missing": len(missing_from_run),
+        "num_queries_missing": 0,
         "metrics": agg,
         "system": raw.get("system", {}),
-        "config_snapshot": raw.get("config_snapshot"),
-        "pikelet_commit": raw.get("pikelet_commit"),
-        "pack_hash": raw.get("pack_hash"),
+        **{key: raw[key] for key in PROVENANCE},
     }
     return result
 

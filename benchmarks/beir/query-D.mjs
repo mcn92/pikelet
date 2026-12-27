@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import Pikelet from 'pikelet-wasm/hnsw';
+import { provenance } from './provenance.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataset = process.argv[2];
@@ -140,8 +141,13 @@ const p99 = latencies[Math.min(latencies.length - 1, Math.floor(latencies.length
 const out = {
   benchmark: 'BEIR',
   dataset,
-  configuration: 'D',
+  configuration: runLabel,
   description: 'Pikelet encoder / affine-u8 HNSW',
+  ...await provenance({
+    inputs: [corpusVecPath, corpusIdsPath, queryVecPath, queryIdsPath, path.join(cacheDir, 'qrels', 'test.tsv')],
+    packHash: null,
+    settings: { k: K, vectors: VARIANT, efSearch: config.efSearch },
+  }),
   system: {
     node: process.version,
     platform: process.platform,

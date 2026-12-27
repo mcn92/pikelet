@@ -21,10 +21,11 @@ not been run:
 - **D** Pikelet encoder + affine-u8 sketch artifact (dense only — the real
   `PikeletSketchArtifact`/HNSW-equivalent search, but vector-only)
 - **E** Pikelet encoder + affine-u8 sketch artifact + BM25, hybrid RRF — **the
-  production default**, same fusion math as `complete/index.mjs` exactly
-  (weighted RRF: `rrfK` 60, `lexicalWeight` 0.5, `guardMargin` 0.05; BM25
-  candidates within a factor of 1.5 of the top lexical score join the exact
-  rerank as `extraCandidates` before fusion runs)
+  production default**. The benchmark builds a real pack and ranks through
+  the reader's own `query()` (`hybrid-run.mjs`), so keyword candidates (the
+  top 24 BM25 hits), fusion and phrase pinning are whatever the reader
+  serves. **The E, H and I-hybrid rows below predate that**; see the note
+  under the table
 - **F** BM25 lexical only (`retrieval: 'lexical'`)
 - **G** Arctic-XS encoder (Snowflake/snowflake-arctic-embed-xs, CLS pooling)
   + affine-u8 sketch artifact, dense only — directly parallel to D, isolating
@@ -64,9 +65,10 @@ benchmarks/beir/
   query-B.mjs              config B: brute-force cosine over Pikelet-encoder float32 vectors
   query-C.mjs              config C: Pikelet-encoder vectors + exhaustive affine-u8 search
   query-D.mjs              config D: Pikelet-encoder vectors + real sketch artifact search (dense only)
-  query-E.mjs              config E: sketch artifact + BM25, hybrid RRF (production default) — builds an
-                           in-memory lexical index (complete/builder.mjs buildLexicalSegment) and a real
-                           PikeletSketchArtifact from index.export(), fuses exactly as complete/index.mjs does
+  query-E.mjs              config E: sketch artifact + BM25, hybrid RRF (production default)
+  hybrid-run.mjs           what E and H run: assembles work/<dataset>/pack-<config>.pikelet from the cached
+                           vectors and ranks through the shipped reader's query()
+  provenance.mjs           what every run records about itself (see "Reproducing a score")
   query-F.mjs              config F: BM25 lexical only (retrieval: 'lexical')
   encode-workers-ai.mjs    config I: BGE-small-en-v1.5 through the CLI's u8 kernel and pinned
                            blob (PINNED_ENCODERS) -> vectors-{corpus,queries}-workersai.f32.
@@ -155,6 +157,23 @@ python3.11 benchmarks/beir/score.py <dataset> H
 node benchmarks/beir/conformance/test-quantization.mjs   # golden-vector proof quantize.mjs == the real engine, run once
 ```
 
+## Reproducing a score
+
+Every `query-*.mjs` records in its run, and `score.py` copies into
+`results/`:
+
+- `pikelet_commit`, and `pikelet_dirty`: true when tracked code under
+  `packages/` or here differed from that commit (scoring then warns);
+- `config_snapshot`: `config.json` as it was, the script, its arguments and
+  the settings it resolved (depths, fusion, encoder);
+- `pack_hash`: the identity of the pack searched (E, H), the sha256 of the
+  sketch artifact (G), or null for a configuration that searches neither;
+- `input_sha256`: the vectors, records, queries and qrels it read.
+
+`score.py` writes nothing and exits 1 when a run lacks any of these or is
+missing a query of the qrels test split. The result files committed before
+2026-12-26 were scored without them: their three provenance fields are null.
+
 ## Results so far
 
 | Dataset | Config | nDCG@10 | Recall@10 | Recall@100 | median ms/query |
@@ -203,6 +222,12 @@ node benchmarks/beir/conformance/test-quantization.mjs   # golden-vector proof q
 | FiQA | F BM25 lexical only | 0.2319 | 0.2905 | 0.5201 | 9.5 |
 | FiQA | G / H Arctic-XS | — | not encoded | | |
 | TREC-COVID | not run | — | — | — | — |
+
+**The hybrid rows (E, E-oldrule, H, I hybrid) do not describe the current
+reader.** They were scored by a copy of the retrieval rule that admitted only
+BM25 hits within a factor of 1.5 of the best one and never pinned an exact
+phrase. The reader has since dropped that cutoff, and always pinned phrases.
+Until the rows are re-run, compare them only with each other.
 
 **The ArguAna rows were rescored on 2026-10-09** with `score.py` dropping a
 hit whose id is the query's own, as BEIR's official evaluation does
@@ -318,7 +343,7 @@ This ladder does not yet include a
 dataset where the two rankings meaningfully disagree at the top (that would
 be the interesting case to add next — a corpus with real known-item/keyword
 lookups, closer to what surfaced the calibration-side lexical blind spot;
-see `LEXICAL_CUTOFF` and `fuseCandidates()` in
+see `LEXICAL_CANDIDATES` and `fuseCandidates()` in
 `packages/pikelet-wasm/complete/retrieve.mjs` and `complete/fusion.mjs`).
 
 **`config.json`'s `hybridWeight: 0.35` field is still stale/unused dead

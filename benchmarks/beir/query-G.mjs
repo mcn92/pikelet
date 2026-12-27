@@ -21,6 +21,7 @@ import { performance } from 'node:perf_hooks';
 import Pikelet from 'pikelet-wasm/hnsw';
 import { buildSketchArtifactBytes } from '../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js';
 import { PikeletSketchArtifact } from '../../packages/pikelet-wasm/src/artifact/pikelet-artifact.js';
+import { provenance, sha256Bytes } from './provenance.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataset = process.argv[2];
@@ -132,6 +133,11 @@ const out = {
   dataset,
   configuration,
   description: `Arctic-XS encoder / affine-u8 sketch artifact (dense only)${noPrefix ? ' — NO QUERY PREFIX (ablation)' : ' — query prefix applied'}`,
+  ...await provenance({
+    inputs: [corpusVecPath, corpusIdsPath, queryVecPath, queryIdsPath, path.join(cacheDir, 'qrels', 'test.tsv')],
+    packHash: sha256Bytes(sketchBytes),
+    settings: { k: K, rerank: config.candidateCount, prefix: !noPrefix },
+  }),
   system: {
     node: process.version,
     platform: process.platform,
