@@ -10,13 +10,47 @@
     "recall_at_100": 0.9772403982930299
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "median_ms": 7.802955999999995,
-    "p95_ms": 10.765532000000348,
+    "median_ms": 5.537685000000238,
+    "p95_ms": 6.341261999999915,
+    "p99_ms": 7.305027999999766,
     "num_queries": 1406
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-A.mjs",
+    "args": [
+      "arguana"
+    ],
+    "k": 100
+  },
+  "pack_hash": null,
+  "input_sha256": {
+    "cache/arguana/qrels/test.tsv": "0c47b481fa8b47fb9ca5e74bc8a017bdea14518c0e4a5d21345291180b3aca76",
+    "work/arguana/vectors-corpus-float32.f32": "e7ebb2790930e982b97ea21c436e9420cf6fe6c233aff1acc6853e5b4b968018",
+    "work/arguana/vectors-corpus-float32.ids.json": "27c223943894412877bab2ddd52d523d26a5914e4d2a563e48e50855579418a7",
+    "work/arguana/vectors-queries-float32.f32": "13dc9283a136149d7a4dab6524f773cf73c77fbd673e788efa0af19515c434c2",
+    "work/arguana/vectors-queries-float32.ids.json": "65dae5f40e88fe4575d83640adefd6e04dfbe414667eeadbdab47d4d7862990d"
+  }
 }

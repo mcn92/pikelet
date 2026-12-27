@@ -10,13 +10,46 @@
     "recall_at_100": 0.9324324324324325
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "median_ms": 6.047117000000071,
-    "p95_ms": 8.665479000000232,
+    "median_ms": 6.266252999999779,
+    "p95_ms": 8.810742000000573,
+    "p99_ms": 10.566712999998344,
     "num_queries": 1406
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-F.mjs",
+    "args": [
+      "arguana"
+    ],
+    "k": 100
+  },
+  "pack_hash": null,
+  "input_sha256": {
+    "cache/arguana/qrels/test.tsv": "0c47b481fa8b47fb9ca5e74bc8a017bdea14518c0e4a5d21345291180b3aca76",
+    "cache/arguana/queries.jsonl": "f8b7c903f95d9a2d291de3915a8fac25085e9db679f19f59fea4145bfd1df618",
+    "work/arguana/records.jsonl": "8008d0b41e05dfc108614b3df5e465a87004a8123a26b8c1aa275c6c8136ae64",
+    "work/arguana/vectors-corpus-float32.ids.json": "27c223943894412877bab2ddd52d523d26a5914e4d2a563e48e50855579418a7"
+  }
 }

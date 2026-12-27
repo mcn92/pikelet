@@ -5,27 +5,72 @@
   "num_queries_scored": 323,
   "num_queries_missing": 0,
   "metrics": {
-    "ndcg_at_10": 0.3568938572743132,
-    "recall_at_10": 0.16819076009632514,
-    "recall_at_100": 0.317214686710097
+    "ndcg_at_10": 0.35682790211521126,
+    "recall_at_10": 0.17037865108539874,
+    "recall_at_100": 0.324425834204634
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "build_ms": 807.8818879999999,
+    "build_ms": 994.7526780000001,
     "rerank": 256,
     "fusion": {
       "rrfK": 60,
-      "lexicalWeight": 0.5,
+      "lexicalWeight": 0.25,
       "guardMargin": 0.05
     },
-    "rrf_k": 60,
-    "lexical_cutoff": 1.5,
-    "median_ms": 5.120138000000225,
-    "p95_ms": 17.272640000000138,
+    "resident_scan": "js",
+    "median_ms": 9.86149000000023,
+    "p95_ms": 15.242232000000513,
+    "p99_ms": 41.125344999999925,
     "num_queries": 323
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-E.mjs",
+    "args": [
+      "nfcorpus",
+      "--vectors",
+      "workersai"
+    ],
+    "k": 100,
+    "rerank": 256,
+    "fusion": {
+      "rrfK": 60,
+      "lexicalWeight": 0.25,
+      "guardMargin": 0.05
+    },
+    "encoder": "BAAI/bge-small-en-v1.5",
+    "vectors": "workersai"
+  },
+  "pack_hash": "3a922405eaca26d36c8697f4f1bc475b7d56882ba355c2b9bb62f608f9610b9f",
+  "input_sha256": {
+    "cache/nfcorpus/qrels/test.tsv": "f8fba6ef3d4dd9c3a242a8ba4ae38276fc3622fce7dcbae764766d564542fd2a",
+    "cache/nfcorpus/queries.jsonl": "d024e6621b84925d485ae473d316a0c3af31c62c8068a59fb29d22f7613aef2a",
+    "work/nfcorpus/records.jsonl": "ab923cbea4072c0ff86a47c90026c442cde3215a626eaf9ba32c46becbb1e9b6",
+    "work/nfcorpus/vectors-corpus-float32.ids.json": "2954146e7b3be804540fc4fc8971e41e9c8483d5ff9eafa36bf2fdc01fb14f0a",
+    "work/nfcorpus/vectors-corpus-workersai.f32": "6883ce3a664acce4a6a02dc8d82f65bfd9aac59e60833d319fe0c88f9fbac18d",
+    "work/nfcorpus/vectors-queries-workersai.f32": "fcaedab261e035ef3b6773b83ce7773e1d1479db3d9528a36e7a73f0b97e51f1",
+    "work/nfcorpus/vectors-queries-workersai.ids.json": "445deaa0574bc0688122cc8552db56b3190aa0924babea33e12b7296f8680f01"
+  }
 }

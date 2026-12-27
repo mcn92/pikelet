@@ -24,8 +24,7 @@ not been run:
   production default**. The benchmark builds a real pack and ranks through
   the reader's own `query()` (`hybrid-run.mjs`), so keyword candidates (the
   top 24 BM25 hits), fusion and phrase pinning are whatever the reader
-  serves. **The E, H and I-hybrid rows below predate that**; see the note
-  under the table
+  serves
 - **F** BM25 lexical only (`retrieval: 'lexical'`)
 - **G** Arctic-XS encoder (Snowflake/snowflake-arctic-embed-xs, CLS pooling)
   + affine-u8 sketch artifact, dense only — directly parallel to D, isolating
@@ -171,63 +170,85 @@ Every `query-*.mjs` records in its run, and `score.py` copies into
 - `input_sha256`: the vectors, records, queries and qrels it read.
 
 `score.py` writes nothing and exits 1 when a run lacks any of these or is
-missing a query of the qrels test split. The result files committed before
-2026-12-26 were scored without them: their three provenance fields are null.
+missing a query of the qrels test split. All 42 files in `results/` were run
+from commit d10b2c6 with no local changes.
 
 ## Results so far
 
 | Dataset | Config | nDCG@10 | Recall@10 | Recall@100 | median ms/query |
 |---|---|---|---|---|---|
-| SciFact (300q) | A upstream float exhaustive | 0.6451 | 0.7833 | 0.9250 | 3.6 |
-| SciFact | B Pikelet encoder / float exhaustive | 0.6554 | 0.8086 | 0.9317 | 3.7 |
-| SciFact | C Pikelet encoder / affine-u8 exhaustive | 0.6560 | 0.8086 | 0.9317 | 3.7 |
-| SciFact | D Pikelet encoder / affine-u8, dense only | 0.6562 | 0.8086 | 0.9317 | 0.2 |
-| SciFact | **E MiniLM / hybrid (production default)** | **0.7011** | **0.8466** | 0.9400 | 7.6 |
+| SciFact (300q) | A upstream float exhaustive | 0.6451 | 0.7833 | 0.9250 | 3.4 |
+| SciFact | B Pikelet encoder / float exhaustive | 0.6554 | 0.8086 | 0.9317 | 2.5 |
+| SciFact | C Pikelet encoder / affine-u8 exhaustive | 0.6560 | 0.8086 | 0.9317 | 3.5 |
+| SciFact | D Pikelet encoder / affine-u8, dense only | 0.6562 | 0.8086 | 0.9317 | 0.1 |
+| SciFact | **E MiniLM / hybrid (production default)** | **0.6949** | **0.8381** | 0.9583 | 11.9 |
 | SciFact | F BM25 lexical only | 0.6591 | 0.7816 | 0.8726 | 0.7 |
-| SciFact | G Arctic-XS / dense only | 0.6427 | 0.7700 | 0.8620 | 7.8 |
-| SciFact | G-noprefix (Arctic-XS, no query prefix) | 0.4791 | 0.6154 | 0.7363 | 7.7 |
-| SciFact | H Arctic-XS / hybrid | 0.6879 | 0.8077 | 0.9103 | 8.4 |
-| SciFact | I BGE-small / float exhaustive | 0.7040 | 0.8229 | 0.9467 | 3.8 |
-| SciFact | I BGE-small / affine-u8 exhaustive | 0.7051 | 0.8262 | 0.9467 | 3.7 |
-| SciFact | I BGE-small / affine-u8, dense only | 0.7044 | 0.8246 | 0.9400 | 0.2 |
-| SciFact | **I BGE-small / hybrid** | **0.7298** | **0.8496** | 0.9417 | 8.2 |
-| NFCorpus (323q) | A upstream float exhaustive | 0.3159 | 0.1550 | 0.3115 | 2.6 |
-| NFCorpus | B Pikelet encoder / float exhaustive | 0.3173 | 0.1562 | 0.3088 | 2.8 |
-| NFCorpus | C Pikelet encoder / affine-u8 exhaustive | 0.3174 | 0.1563 | 0.3089 | 2.8 |
-| NFCorpus | D Pikelet encoder / affine-u8, dense only | 0.3164 | 0.1572 | 0.3080 | 0.2 |
-| NFCorpus | **E MiniLM / hybrid (production default)** | **0.3391** | 0.1655 | 0.3100 | 4.9 |
+| SciFact | G Arctic-XS / dense only | 0.6427 | 0.7700 | 0.8620 | 5.7 |
+| SciFact | G-noprefix (Arctic-XS, no query prefix) | 0.4791 | 0.6154 | 0.7363 | 5.6 |
+| SciFact | H Arctic-XS / hybrid | 0.6860 | 0.8156 | 0.9277 | 11.7 |
+| SciFact | I BGE-small / float exhaustive | 0.7040 | 0.8229 | 0.9467 | 2.5 |
+| SciFact | I BGE-small / affine-u8 exhaustive | 0.7051 | 0.8262 | 0.9467 | 3.6 |
+| SciFact | I BGE-small / affine-u8, dense only | 0.7044 | 0.8246 | 0.9400 | 0.1 |
+| SciFact | **I BGE-small / hybrid** | **0.7294** | **0.8546** | 0.9583 | 11.7 |
+| NFCorpus (323q) | A upstream float exhaustive | 0.3159 | 0.1550 | 0.3115 | 2.4 |
+| NFCorpus | B Pikelet encoder / float exhaustive | 0.3173 | 0.1562 | 0.3088 | 1.8 |
+| NFCorpus | C Pikelet encoder / affine-u8 exhaustive | 0.3174 | 0.1563 | 0.3089 | 2.5 |
+| NFCorpus | D Pikelet encoder / affine-u8, dense only | 0.3164 | 0.1572 | 0.3080 | 0.1 |
+| NFCorpus | **E MiniLM / hybrid (production default)** | **0.3447** | 0.1665 | 0.3222 | 9.7 |
 | NFCorpus | F BM25 lexical only | 0.3063 | 0.1435 | 0.2337 | 0.1 |
-| NFCorpus | G Arctic-XS / dense only | 0.3085 | 0.1462 | 0.2607 | 5.9 |
-| NFCorpus | G-noprefix (Arctic-XS, no query prefix) | 0.1546 | 0.0777 | 0.1818 | 5.5 |
-| NFCorpus | H Arctic-XS / hybrid | 0.3283 | 0.1558 | 0.2729 | 5.6 |
-| NFCorpus | I BGE-small / float exhaustive | 0.3425 | 0.1625 | 0.3190 | 2.4 |
-| NFCorpus | I BGE-small / affine-u8 exhaustive | 0.3432 | 0.1622 | 0.3183 | 2.4 |
-| NFCorpus | I BGE-small / affine-u8, dense only | 0.3438 | 0.1627 | 0.3195 | 0.2 |
-| NFCorpus | **I BGE-small / hybrid** | **0.3569** | **0.1682** | 0.3172 | 5.1 |
-| ArguAna (1406q) | A upstream float exhaustive | 0.5017 | 0.7909 | 0.9772 | 7.8 |
-| ArguAna | B Pikelet encoder / float exhaustive | 0.4875 | 0.7824 | 0.9772 | 6.1 |
-| ArguAna | C Pikelet encoder / affine-u8 exhaustive | 0.4889 | 0.7831 | 0.9772 | 6.3 |
+| NFCorpus | G Arctic-XS / dense only | 0.3085 | 0.1462 | 0.2607 | 4.0 |
+| NFCorpus | G-noprefix (Arctic-XS, no query prefix) | 0.1546 | 0.0777 | 0.1818 | 4.0 |
+| NFCorpus | H Arctic-XS / hybrid | 0.3307 | 0.1551 | 0.2836 | 9.7 |
+| NFCorpus | I BGE-small / float exhaustive | 0.3425 | 0.1625 | 0.3190 | 1.8 |
+| NFCorpus | I BGE-small / affine-u8 exhaustive | 0.3432 | 0.1622 | 0.3183 | 2.5 |
+| NFCorpus | I BGE-small / affine-u8, dense only | 0.3438 | 0.1627 | 0.3195 | 0.1 |
+| NFCorpus | **I BGE-small / hybrid** | **0.3568** | **0.1704** | 0.3244 | 9.9 |
+| ArguAna (1406q) | A upstream float exhaustive | 0.5017 | 0.7909 | 0.9772 | 5.5 |
+| ArguAna | B Pikelet encoder / float exhaustive | 0.4875 | 0.7824 | 0.9772 | 4.0 |
+| ArguAna | C Pikelet encoder / affine-u8 exhaustive | 0.4889 | 0.7831 | 0.9772 | 5.8 |
 | ArguAna | D Pikelet encoder / affine-u8, dense only | 0.4889 | 0.7831 | 0.9772 | 0.1 |
-| ArguAna | **E MiniLM / hybrid (production default)** | **0.4907** | 0.7809 | 0.9772 | 16.7 |
-| ArguAna | F BM25 lexical only | 0.4351 | 0.7098 | 0.9324 | 6.0 |
-| ArguAna | G Arctic-XS / dense only | 0.5166 | 0.7845 | 0.9566 | 10.5 |
-| ArguAna | G-noprefix (Arctic-XS, no query prefix) | 0.5217 | 0.7817 | 0.9381 | 10.4 |
-| ArguAna | **H Arctic-XS / hybrid** | **0.5188** | 0.7838 | 0.9566 | 17.5 |
-| FiQA (648q) | A upstream float exhaustive | 0.3687 | 0.4413 | 0.7061 | 55.1 |
-| FiQA | B Pikelet encoder / float exhaustive | 0.3608 | 0.4313 | 0.7067 | 40.0 |
-| FiQA | C Pikelet encoder / affine-u8 exhaustive | 0.3618 | 0.4329 | 0.7073 | 40.1 |
-| FiQA | D Pikelet encoder / affine-u8, dense only | 0.3569 | 0.4268 | 0.6993 | 0.4 |
-| FiQA | **E MiniLM / hybrid (production default)** | **0.3737** | **0.4482** | 0.7105 | 88.9 |
-| FiQA | E-oldrule (equal-weight RRF, no guard — the rule before 2026-09-23) | 0.3102 | 0.3554 | 0.7105 | 79.3 |
-| FiQA | F BM25 lexical only | 0.2319 | 0.2905 | 0.5201 | 9.5 |
+| ArguAna | **E MiniLM / hybrid (production default)** | **0.5023** | 0.7824 | 0.9829 | 9.7 |
+| ArguAna | F BM25 lexical only | 0.4351 | 0.7098 | 0.9324 | 6.3 |
+| ArguAna | G Arctic-XS / dense only | 0.5166 | 0.7845 | 0.9566 | 9.3 |
+| ArguAna | G-noprefix (Arctic-XS, no query prefix) | 0.5217 | 0.7817 | 0.9381 | 9.3 |
+| ArguAna | **H Arctic-XS / hybrid** | **0.5241** | 0.7902 | 0.9751 | 10.1 |
+| FiQA (648q) | A upstream float exhaustive | 0.3687 | 0.4413 | 0.7061 | 35.4 |
+| FiQA | B Pikelet encoder / float exhaustive | 0.3608 | 0.4313 | 0.7067 | 26.2 |
+| FiQA | C Pikelet encoder / affine-u8 exhaustive | 0.3618 | 0.4329 | 0.7073 | 38.0 |
+| FiQA | D Pikelet encoder / affine-u8, dense only | 0.3569 | 0.4268 | 0.6993 | 0.2 |
+| FiQA | **E MiniLM / hybrid (production default)** | **0.3739** | **0.4499** | 0.7067 | 20.1 |
+| FiQA | E-oldrule (equal-weight RRF, no guard — the rule before 2026-09-23) | 0.3126 | 0.3566 | 0.7067 | 20.3 |
+| FiQA | F BM25 lexical only | 0.2319 | 0.2905 | 0.5201 | 7.9 |
 | FiQA | G / H Arctic-XS | — | not encoded | | |
 | TREC-COVID | not run | — | — | — | — |
 
-**The hybrid rows (E, E-oldrule, H, I hybrid) do not describe the current
-reader.** They were scored by a copy of the retrieval rule that admitted only
-BM25 hits within a factor of 1.5 of the best one and never pinned an exact
-phrase. The reader has since dropped that cutoff, and always pinned phrases.
-Until the rows are re-run, compare them only with each other.
+**Every row was re-run on 2026-12-26** at commit d10b2c6. The hybrid rows (E,
+E-oldrule, H, I hybrid) now rank through the reader's own `query()`. Before,
+a copy of the retrieval rule scored them, which admitted only BM25 hits
+within a factor of 1.5 of the best one and never pinned an exact phrase. The
+I hybrid rows also use the reader's fusion default for BGE-small,
+`lexicalWeight` 0.25, where the copy used 0.5. nDCG@10 before and after:
+
+| Dataset | Config | Before | Now |
+|---|---|---|---|
+| SciFact | E | 0.7011 | 0.6949 |
+| SciFact | H | 0.6879 | 0.6860 |
+| SciFact | I hybrid | 0.7298 | 0.7294 |
+| NFCorpus | E | 0.3391 | 0.3447 |
+| NFCorpus | H | 0.3283 | 0.3307 |
+| NFCorpus | I hybrid | 0.3569 | 0.3568 |
+| ArguAna | E | 0.4907 | 0.5023 |
+| ArguAna | H | 0.5188 | 0.5241 |
+| FiQA | E | 0.3737 | 0.3739 |
+| FiQA | E-oldrule | 0.3102 | 0.3126 |
+
+Recall@100 rose on every hybrid row except FiQA's two (0.7105 to 0.7067). The
+other 32 rows scored exactly as before.
+
+**Latencies are not comparable with earlier versions of this table.** A hybrid
+query now includes everything the reader does, reading its 100 result records
+from the pack among it, where the old scripts timed the search and fusion
+alone. The runs went one at a time with the packs on a local ext4 disk.
 
 **The ArguAna rows were rescored on 2026-10-09** with `score.py` dropping a
 hit whose id is the query's own, as BEIR's official evaluation does
@@ -246,11 +267,11 @@ Until 2026-09-23 the E and H rows were scored in vector-distance order:
 `score.py` ranks by the run's `score` field, and `query-E.mjs`/`query-H.mjs`
 wrote `1 - distance` like the dense-only configurations, so their rows
 equalled D/G within the top-100 set. Both scripts now write the fused rank
-as the score. The E rows above are re-measured that way with the current
+as the score. The E rows were re-measured that way with the current
 fusion defaults (`FUSION_DEFAULTS` in `pikelet-wasm`: lexical rank
 weight 0.5, vector-margin guard 0.05); under the previous equal-weight RRF
 the fused-rank numbers were SciFact 0.6941 / 0.8267, NFCorpus 0.3345 /
-0.1565, ArguAna 0.3494 / 0.7368. The H rows are re-measured the same way.
+0.1565, ArguAna 0.3494 / 0.7368. The H rows were re-measured the same way.
 
 `encode-pikelet.mjs` declared `maxTokens: 128` until 2026-09-24, so every
 B-F row measured before then was encoded with 128-token windows and
@@ -272,18 +293,15 @@ survive the correction. Recall@100 dipped
 0.6-1.0 points on the two long-document sets while recall@10 rose. Corpus
 encoding costs 5-15% more (one long pass instead of several short ones).
 FiQA was encoded after the change and is the one dataset the rule was never
-tuned or re-scored against: `E-oldrule` replays the same vectors and BM25
-hits under the previous rule (`node benchmarks/beir/query-E.mjs fiqa
+tuned or re-scored against: `E-oldrule` ranks the same vectors with the
+previous fusion weights (`node benchmarks/beir/query-E.mjs fiqa
 --fusion '{"lexicalWeight":1,"guardMargin":0}' --label oldrule`), where
-hybrid scored below dense-only D; the shipped rule is 6.3 nDCG points above
-it and 1.7 above D. The E latencies in the table were measured with the raw
-sketch reader's JS scan, before `query-E.mjs` staged the WASM scanner. It now
-applies the complete reader's rule (the engine's SIMD scan from 1 Mi sketch
-cells), and the rankings are identical either way. Remeasured on 2026-11-28
-with that and the batched rerank-row hashing in the sketch reader,
-the median is 8.3 ms on ArguAna (was 16.7) and 14.1 ms on FiQA (was 88.9).
-SciFact and NFCorpus stay under the threshold and on the JS scan. `--js-scan`
-reproduces the old path.
+hybrid scores below dense-only D; the shipped weights are 6.1 nDCG points
+above it and 1.7 above D. It runs on the current reader, so it has the old
+weights but not the old BM25 cutoff. The reader uses the engine's SIMD sketch
+scan from 1 Mi sketch cells, which ArguAna and FiQA reach; SciFact and
+NFCorpus stay on the JS scan (`system.resident_scan` in each result).
+`--js-scan` keeps every dataset on it; the ranking is the same.
 
 All three completed datasets independently validate the pipeline against
 published literature: SciFact nDCG@10 ~0.64-0.65, NFCorpus ~0.31-0.32,
@@ -307,21 +325,20 @@ generalize the "quantization is free" framing past what's actually
 measured; ArguAna is evidence against an unqualified version of that claim.
 
 Latency: exhaustive search (A/B/C) runs a few ms/query at these corpus
-sizes; the dense-only sketch artifact (D) runs at 0.1-0.2ms/query, 20-70x
-faster, at equal or near-equal measured quality on every dataset run so
-far. Hybrid (E/H) costs a few ms more than dense-only per query — the BM25
-lookup plus a wider exact-rerank candidate set — still well under exhaustive
-search's cost and nowhere near a latency-sensitive regime at these corpus
-sizes.
+sizes, and 26-38ms on FiQA; dense-only search (D) runs at 0.1-0.2ms/query,
+15-165x faster, at equal or near-equal measured quality on every dataset run
+so far. Hybrid through the reader (E/H) takes 10-20ms per query at k=100,
+record reads included. That is more than exhaustive search over vectors alone
+on the three smaller corpora and less on FiQA.
 
 ### Hybrid RRF vs. dense only (E vs. D): a real gain since the 2026-09-23 fusion change
 
 **This section's original premise no longer holds.** It was written when E
 reproduced D almost exactly, and that is what the old heading claimed.
-Against the runs on disk, E now *beats* D by **+0.0449** on SciFact and
-**+0.0227** on NFCorpus, and gains +0.0018 on ArguAna. Hybrid fusion is
-not a no-op on this suite; it is the largest single gain on the ladder
-outside the encoder step.
+Against the runs on disk, E now *beats* D by **+0.0386** on SciFact,
+**+0.0282** on NFCorpus, +0.0134 on ArguAna and +0.0171 on FiQA. Hybrid
+fusion is not a no-op on this suite; it is the largest single gain on the
+ladder outside the encoder step.
 
 What changed is the fusion rule, not the data. These E rows were scored with
 `rrfK: 60, lexicalWeight: 0.5, guardMargin: 0.05` (recorded in each run's
@@ -329,15 +346,14 @@ What changed is the fusion rule, not the data. These E rows were scored with
 The text below described the older unweighted RRF, where an
 `LEXICAL_CUTOFF=1.5` gate admitted few enough BM25 hits that the vector
 ranking usually survived untouched. Under the weighted rule the lexical
-ranking carries real weight and the guard margin, not the cutoff, is what
-protects a strong vector hit.
+ranking carries real weight and the guard margin is what protects a strong
+vector hit; the cutoff has since been removed.
 
-ArguAna's near-tie is still explained the old way: its "queries" are full
-argument passages, so BM25 and the vector ranking largely agree and there is
-little for fusion to reorder. F (lexical-only) vs. D is no longer uniformly
-negative either — F beats D by +0.0029 on SciFact, and trails it by 0.0101
-on NFCorpus and 0.0538 on ArguAna — so "BM25 alone is a weak signal on this
-suite" holds on two of three datasets, not all three.
+ArguAna's gain was +0.0018 when the benchmark's copy of the rule scored it.
+F (lexical-only) vs. D is no longer uniformly negative either — F beats D by
++0.0029 on SciFact, and trails it by 0.0101 on NFCorpus, 0.0538 on ArguAna
+and 0.1249 on FiQA — so "BM25 alone is a weak signal on this suite" holds on
+three of four datasets, not all four.
 
 This ladder does not yet include a
 dataset where the two rankings meaningfully disagree at the top (that would
@@ -391,18 +407,18 @@ scored runs on disk. The G/H rows were written before the E rows were rescored
 in vector order (see the note under the table) and before the 512-token
 re-encode, so this section had been comparing Arctic-XS against MiniLM numbers
 that no longer appeared anywhere in the table — SciFact hybrid was cited as
-0.6500 where the run scores 0.7011. The verdict below is unchanged; the margins
-are not.
+0.6500 where the run then scored 0.7011. The hybrid margins below are from the
+2026-12-26 runs. The verdict is unchanged throughout.
 
 - **SciFact**: Arctic-XS trails MiniLM on every metric, dense (0.6427 vs.
-  0.6562, -0.0135) and hybrid (0.6879 vs. 0.7011, -0.0132).
+  0.6562, -0.0135) and hybrid (0.6860 vs. 0.6949, -0.0089).
 - **NFCorpus**: Arctic-XS trails MiniLM on every metric, dense (0.3085 vs.
-  0.3164, -0.0079) and hybrid (0.3283 vs. 0.3391, -0.0108) — though the two
+  0.3164, -0.0079) and hybrid (0.3307 vs. 0.3447, -0.0140) — though the two
   are close enough here that the gap could plausibly narrow or flip with a
   larger query sample.
 - **ArguAna**: Arctic-XS **beats** MiniLM, dense (0.5166 vs. 0.4889,
-  +0.0277) and hybrid (0.5188 vs. 0.4907, +0.0281 — close to dense here,
-  since hybrid is a near-no-op on ArguAna for either encoder). ArguAna is
+  +0.0277) and hybrid (0.5241 vs. 0.5023, +0.0218), though not on hybrid
+  Recall@100 (0.9751 vs. 0.9829). ArguAna is
   also the one dataset in the existing A→B row where MiniLM's own
   quantization shows a real, measured cost (-0.0142) — the dataset
   chosen specifically to stress semantic discrimination is the one place a

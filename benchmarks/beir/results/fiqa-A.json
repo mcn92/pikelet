@@ -10,13 +10,47 @@
     "recall_at_100": 0.7060569574458465
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "median_ms": 55.05977300000086,
-    "p95_ms": 76.34522100000004,
+    "median_ms": 35.398778000002494,
+    "p95_ms": 36.249332000000095,
+    "p99_ms": 37.84773099999984,
     "num_queries": 648
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-A.mjs",
+    "args": [
+      "fiqa"
+    ],
+    "k": 100
+  },
+  "pack_hash": null,
+  "input_sha256": {
+    "cache/fiqa/qrels/test.tsv": "6adc2a640dcdd22bb8b3858f89107adef2a7c3db20a63550dfa7a0f71e379e44",
+    "work/fiqa/vectors-corpus-float32.f32": "85f98caf9feb7854aac60161049c040547775a46c0c7d0c334c47cb859b3c66a",
+    "work/fiqa/vectors-corpus-float32.ids.json": "976f11c7d75bfd8a6af4b9483d05813748b306df32f5fb7286203fbf4f8fab15",
+    "work/fiqa/vectors-queries-float32.f32": "ec8291d53d1f4b1e57385ca7ee7b69d366232de4b375bf0bb1a1810c8705b8f4",
+    "work/fiqa/vectors-queries-float32.ids.json": "f033c5e18e1fbb10a814141e1c2d98783a728762e2b8227b3ab1218013149f28"
+  }
 }

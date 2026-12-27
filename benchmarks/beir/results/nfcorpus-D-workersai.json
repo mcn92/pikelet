@@ -10,15 +10,53 @@
     "recall_at_100": 0.3195210446463199
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "build_ms": 758.542768,
+    "build_ms": 700.6735580000001,
     "ef_search": 64,
-    "median_ms": 0.15136200000006284,
-    "p95_ms": 0.21537199999988843,
+    "median_ms": 0.12738799999999628,
+    "p95_ms": 0.23885500000005777,
+    "p99_ms": 0.35089399999992565,
     "num_queries": 323
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-D.mjs",
+    "args": [
+      "nfcorpus",
+      "--vectors",
+      "workersai"
+    ],
+    "k": 100,
+    "vectors": "workersai",
+    "efSearch": 64
+  },
+  "pack_hash": null,
+  "input_sha256": {
+    "cache/nfcorpus/qrels/test.tsv": "f8fba6ef3d4dd9c3a242a8ba4ae38276fc3622fce7dcbae764766d564542fd2a",
+    "work/nfcorpus/vectors-corpus-float32.ids.json": "2954146e7b3be804540fc4fc8971e41e9c8483d5ff9eafa36bf2fdc01fb14f0a",
+    "work/nfcorpus/vectors-corpus-workersai.f32": "6883ce3a664acce4a6a02dc8d82f65bfd9aac59e60833d319fe0c88f9fbac18d",
+    "work/nfcorpus/vectors-queries-workersai.f32": "fcaedab261e035ef3b6773b83ce7773e1d1479db3d9528a36e7a73f0b97e51f1",
+    "work/nfcorpus/vectors-queries-workersai.ids.json": "445deaa0574bc0688122cc8552db56b3190aa0924babea33e12b7296f8680f01"
+  }
 }

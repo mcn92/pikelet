@@ -35,18 +35,18 @@ Corpus mapping and evaluation config were frozen before the runs. Official BEIR 
 
 | Dataset  | Config                                     |    nDCG@10 |  Recall@10 | Recall@100 | median ms/q | p95 ms/q |
 | -------- | ------------------------------------------ | ---------: | ---------: | ---------: | ----------: | -------: |
-| SciFact  | A — upstream float exhaustive              |     0.6451 |     0.7833 |     0.9250 |         3.6 |      4.0 |
-| SciFact  | B — Pikelet encoder / float exhaustive     |     0.6554 |     0.8086 |     0.9317 |         3.7 |      4.4 |
-| SciFact  | C — Pikelet encoder / affine-u8 exhaustive |     0.6560 |     0.8086 |     0.9317 |         3.7 |      5.0 |
-| SciFact  | D — Pikelet encoder / affine-u8 HNSW       | **0.6562** | **0.8086** | **0.9317** |    **0.16** | **0.49** |
-| NFCorpus | A — upstream float exhaustive              |     0.3159 |     0.1550 |     0.3115 |         2.6 |      3.1 |
-| NFCorpus | B — Pikelet encoder / float exhaustive     |     0.3173 |     0.1562 |     0.3088 |         2.8 |      3.5 |
-| NFCorpus | C — Pikelet encoder / affine-u8 exhaustive |     0.3174 |     0.1563 |     0.3089 |         2.8 |      3.4 |
-| NFCorpus | D — Pikelet encoder / affine-u8 HNSW       | **0.3164** | **0.1572** | **0.3080** |    **0.17** | **0.26** |
-| ArguAna  | A — upstream float exhaustive              |     0.5017 |     0.7909 |     0.9772 |         7.8 |     10.8 |
-| ArguAna  | B — Pikelet encoder / float exhaustive     |     0.4875 |     0.7824 |     0.9772 |         6.1 |      7.2 |
-| ArguAna  | C — Pikelet encoder / affine-u8 exhaustive |     0.4889 |     0.7831 |     0.9772 |         6.3 |      7.4 |
-| ArguAna  | D — Pikelet encoder / affine-u8 HNSW       | **0.4889** | **0.7831** | **0.9772** |    **0.12** | **0.19** |
+| SciFact  | A — upstream float exhaustive              |     0.6451 |     0.7833 |     0.9250 |         3.4 |      3.7 |
+| SciFact  | B — Pikelet encoder / float exhaustive     |     0.6554 |     0.8086 |     0.9317 |         2.5 |      2.9 |
+| SciFact  | C — Pikelet encoder / affine-u8 exhaustive |     0.6560 |     0.8086 |     0.9317 |         3.5 |      4.5 |
+| SciFact  | D — Pikelet encoder / affine-u8 HNSW       | **0.6562** | **0.8086** | **0.9317** |    **0.13** | **0.27** |
+| NFCorpus | A — upstream float exhaustive              |     0.3159 |     0.1550 |     0.3115 |         2.4 |      2.9 |
+| NFCorpus | B — Pikelet encoder / float exhaustive     |     0.3173 |     0.1562 |     0.3088 |         1.8 |      2.7 |
+| NFCorpus | C — Pikelet encoder / affine-u8 exhaustive |     0.3174 |     0.1563 |     0.3089 |         2.5 |      3.5 |
+| NFCorpus | D — Pikelet encoder / affine-u8 HNSW       | **0.3164** | **0.1572** | **0.3080** |    **0.12** | **0.22** |
+| ArguAna  | A — upstream float exhaustive              |     0.5017 |     0.7909 |     0.9772 |         5.5 |      6.3 |
+| ArguAna  | B — Pikelet encoder / float exhaustive     |     0.4875 |     0.7824 |     0.9772 |         4.0 |      5.1 |
+| ArguAna  | C — Pikelet encoder / affine-u8 exhaustive |     0.4889 |     0.7831 |     0.9772 |         5.8 |      7.0 |
+| ArguAna  | D — Pikelet encoder / affine-u8 HNSW       | **0.4889** | **0.7831** | **0.9772** |    **0.10** | **0.16** |
 
 The figures are the scored runs in `benchmarks/beir/results/` (512-token encoder window; ArguAna scored without a query's own document, as BEIR's official evaluation does). [`benchmarks/beir/README.md`](../benchmarks/beir/README.md) has the full ladder, including the hybrid configuration the reader actually serves.
 

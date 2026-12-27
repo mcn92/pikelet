@@ -5,22 +5,70 @@
   "num_queries_scored": 300,
   "num_queries_missing": 0,
   "metrics": {
-    "ndcg_at_10": 0.6879359610318427,
-    "recall_at_10": 0.8076666666666668,
-    "recall_at_100": 0.9103333333333334
+    "ndcg_at_10": 0.6859924060495574,
+    "recall_at_10": 0.8155555555555555,
+    "recall_at_100": 0.9276666666666668
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "build_ms": 1442.3144159999997,
+    "build_ms": 1607.5639310000001,
     "rerank": 256,
-    "rrf_k": 60,
-    "lexical_cutoff": 1.5,
-    "median_ms": 8.371782999999596,
-    "p95_ms": 24.11259599999994,
+    "fusion": {
+      "rrfK": 60,
+      "lexicalWeight": 0.5,
+      "guardMargin": 0.05
+    },
+    "resident_scan": "js",
+    "median_ms": 11.732385999999678,
+    "p95_ms": 17.782344000000194,
+    "p99_ms": 29.14807599999949,
     "num_queries": 300
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-H.mjs",
+    "args": [
+      "scifact"
+    ],
+    "k": 100,
+    "rerank": 256,
+    "fusion": {
+      "rrfK": 60,
+      "lexicalWeight": 0.5,
+      "guardMargin": 0.05
+    },
+    "encoder": "Snowflake/snowflake-arctic-embed-xs",
+    "vectors": "arctic"
+  },
+  "pack_hash": "f94dc967eadf230a999185359ba0f166cc1feab9fb61d756789588f0cd001e4c",
+  "input_sha256": {
+    "cache/scifact/qrels/test.tsv": "0864bb985e0ca2367ba217977e72004d549054b2b06666ed9d4825ac7c21284c",
+    "cache/scifact/queries.jsonl": "8ff84a7c903f722981cd8d595c022660140c51867b27608a6d4910db86080313",
+    "work/scifact/records.jsonl": "46c5ae42b5d16311307cb898ba9ff1185383e031158186e36c398c86adc264bf",
+    "work/scifact/vectors-corpus-arctic.f32": "c675eb96aee808bfafcaac13551bcaeaba5e0e873c45eddeb85bbad31bcb9c7c",
+    "work/scifact/vectors-corpus-float32.ids.json": "a6127d2541657f42c465c694fb540a15e3a66614e93d7d149fde93f1436a5dc4",
+    "work/scifact/vectors-queries-arctic.f32": "ecdb2b39d74abe0a71311852ce1443c32fc846873b88b7195314baaebf188bd6",
+    "work/scifact/vectors-queries-arctic.ids.json": "2733fdcf493bf39ed0789d4c71f3a52d044898b44e5b992b75c9e6462c90a58e"
+  }
 }

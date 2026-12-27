@@ -10,15 +10,51 @@
     "recall_at_100": 0.9566145092460882
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "build_ms": 2060.392652,
+    "build_ms": 1864.067393,
     "rerank": 256,
-    "median_ms": 10.482973000000129,
-    "p95_ms": 15.711234000000331,
+    "median_ms": 9.294683999998597,
+    "p95_ms": 10.054017999999814,
+    "p99_ms": 12.443700000000035,
     "num_queries": 1406
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-G.mjs",
+    "args": [
+      "arguana"
+    ],
+    "k": 100,
+    "rerank": 256,
+    "prefix": true
+  },
+  "pack_hash": "363d982bf99a614eee43c1c13805c11e42cb65146ef9021f92b9fdd3ba78799a",
+  "input_sha256": {
+    "cache/arguana/qrels/test.tsv": "0c47b481fa8b47fb9ca5e74bc8a017bdea14518c0e4a5d21345291180b3aca76",
+    "work/arguana/vectors-corpus-arctic.f32": "e4230a15bb57839d13034fb70673bdb7589556cad3f331b88fde60270aa1f3fe",
+    "work/arguana/vectors-corpus-float32.ids.json": "27c223943894412877bab2ddd52d523d26a5914e4d2a563e48e50855579418a7",
+    "work/arguana/vectors-queries-arctic.f32": "db95237ef920b36b9bf4d711198f80e4b76acec0fa62d9d3bbfbb8889c0f94c9",
+    "work/arguana/vectors-queries-arctic.ids.json": "0323f0b179a812ec1375736cf460dc40295fddbd6e9e7f95f2c2ef9e924d1b59"
+  }
 }

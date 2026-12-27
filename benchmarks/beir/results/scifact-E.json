@@ -5,27 +5,70 @@
   "num_queries_scored": 300,
   "num_queries_missing": 0,
   "metrics": {
-    "ndcg_at_10": 0.7010992921372271,
-    "recall_at_10": 0.8465555555555555,
-    "recall_at_100": 0.94
+    "ndcg_at_10": 0.6948559451663409,
+    "recall_at_10": 0.8380555555555556,
+    "recall_at_100": 0.9583333333333334
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "build_ms": 1334.7825709999997,
+    "build_ms": 1553.841424,
     "rerank": 256,
     "fusion": {
       "rrfK": 60,
       "lexicalWeight": 0.5,
       "guardMargin": 0.05
     },
-    "rrf_k": 60,
-    "lexical_cutoff": 1.5,
-    "median_ms": 7.638726000000133,
-    "p95_ms": 27.743435000000318,
+    "resident_scan": "js",
+    "median_ms": 11.871044999999867,
+    "p95_ms": 16.50234199999977,
+    "p99_ms": 24.130812999999762,
     "num_queries": 300
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-E.mjs",
+    "args": [
+      "scifact"
+    ],
+    "k": 100,
+    "rerank": 256,
+    "fusion": {
+      "rrfK": 60,
+      "lexicalWeight": 0.5,
+      "guardMargin": 0.05
+    },
+    "encoder": "sentence-transformers/all-MiniLM-L6-v2",
+    "vectors": "pikelet"
+  },
+  "pack_hash": "5c8074cf322524c4004f9af02fa7cd9d6a33dff062c006f489d0614e97437b59",
+  "input_sha256": {
+    "cache/scifact/qrels/test.tsv": "0864bb985e0ca2367ba217977e72004d549054b2b06666ed9d4825ac7c21284c",
+    "cache/scifact/queries.jsonl": "8ff84a7c903f722981cd8d595c022660140c51867b27608a6d4910db86080313",
+    "work/scifact/records.jsonl": "46c5ae42b5d16311307cb898ba9ff1185383e031158186e36c398c86adc264bf",
+    "work/scifact/vectors-corpus-float32.ids.json": "a6127d2541657f42c465c694fb540a15e3a66614e93d7d149fde93f1436a5dc4",
+    "work/scifact/vectors-corpus-pikelet.f32": "381193f7b7fdef666431491cc38c01af4c6c7394d2d99bfb261d00d7f3cbdee4",
+    "work/scifact/vectors-queries-pikelet.f32": "24d91409a9e4e58ecf6279512e4448c56437427cb10ddd7564ee7cd8e3372dd5",
+    "work/scifact/vectors-queries-pikelet.ids.json": "2733fdcf493bf39ed0789d4c71f3a52d044898b44e5b992b75c9e6462c90a58e"
+  }
 }

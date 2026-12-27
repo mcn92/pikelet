@@ -10,13 +10,46 @@
     "recall_at_100": 0.23365613773926766
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "median_ms": 0.07164400000010573,
-    "p95_ms": 1.0196619999999257,
+    "median_ms": 0.052236999999990985,
+    "p95_ms": 0.7397179999999253,
+    "p99_ms": 1.3514379999999164,
     "num_queries": 323
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-F.mjs",
+    "args": [
+      "nfcorpus"
+    ],
+    "k": 100
+  },
+  "pack_hash": null,
+  "input_sha256": {
+    "cache/nfcorpus/qrels/test.tsv": "f8fba6ef3d4dd9c3a242a8ba4ae38276fc3622fce7dcbae764766d564542fd2a",
+    "cache/nfcorpus/queries.jsonl": "d024e6621b84925d485ae473d316a0c3af31c62c8068a59fb29d22f7613aef2a",
+    "work/nfcorpus/records.jsonl": "ab923cbea4072c0ff86a47c90026c442cde3215a626eaf9ba32c46becbb1e9b6",
+    "work/nfcorpus/vectors-corpus-float32.ids.json": "2954146e7b3be804540fc4fc8971e41e9c8483d5ff9eafa36bf2fdc01fb14f0a"
+  }
 }

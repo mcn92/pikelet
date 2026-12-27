@@ -10,15 +10,51 @@
     "recall_at_100": 0.9772403982930299
   },
   "system": {
-    "node": "v20.20.2",
+    "node": "v24.24.0",
     "platform": "linux",
-    "build_ms": 1598.129767,
+    "build_ms": 1459.099115,
     "ef_search": 64,
-    "median_ms": 0.11799100000007456,
-    "p95_ms": 0.1893329999998059,
+    "median_ms": 0.09606899999994312,
+    "p95_ms": 0.1562509999998838,
+    "p99_ms": 0.24833300000000236,
     "num_queries": 1406
   },
-  "config_snapshot": null,
-  "pikelet_commit": null,
-  "pack_hash": null
+  "pikelet_commit": "d10b2c61604226ee37a982fa789f59457bf32725",
+  "pikelet_dirty": false,
+  "config_snapshot": {
+    "file": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa",
+        "arguana",
+        "trec-covid"
+      ],
+      "k": [
+        10,
+        100
+      ],
+      "efSearch": 64,
+      "candidateCount": 256,
+      "hybridWeight": 0.35,
+      "encoder": "pikelet-bundled-minilm",
+      "seed": 1337,
+      "notes": "Frozen before running results. Do not tune these values based on observed scores without recording both a 'default configuration' and a separately labeled 'BEIR-tuned configuration' result. hybridWeight is stale/unused: the shipped fusion's weight is fuseCandidates()'s lexicalWeight (FUSION_DEFAULTS in complete/fusion.mjs, 0.5, with guardMargin 0.05), not this field, and query-E.mjs/query-H.mjs correctly ignore it; each run records the fusion it used in system.fusion. See benchmarks/beir/README.md's 'Hybrid RRF vs. dense only' section."
+    },
+    "script": "query-D.mjs",
+    "args": [
+      "arguana"
+    ],
+    "k": 100,
+    "vectors": "pikelet",
+    "efSearch": 64
+  },
+  "pack_hash": null,
+  "input_sha256": {
+    "cache/arguana/qrels/test.tsv": "0c47b481fa8b47fb9ca5e74bc8a017bdea14518c0e4a5d21345291180b3aca76",
+    "work/arguana/vectors-corpus-float32.ids.json": "27c223943894412877bab2ddd52d523d26a5914e4d2a563e48e50855579418a7",
+    "work/arguana/vectors-corpus-pikelet.f32": "437b39c57371a6dcdb3f64dd2689e7e8ca24417d00a99d5646f0906be262fd45",
+    "work/arguana/vectors-queries-pikelet.f32": "4a40ca9dbfe3d9b6413fcaad3e58292c0c858b2c03423b61db651b43f4727355",
+    "work/arguana/vectors-queries-pikelet.ids.json": "0323f0b179a812ec1375736cf460dc40295fddbd6e9e7f95f2c2ef9e924d1b59"
+  }
 }
