@@ -40,21 +40,31 @@ export function fusionDefaultsFor(model) {
     return override ? Object.freeze({ ...FUSION_DEFAULTS, ...override }) : FUSION_DEFAULTS;
 }
 
+// The three parameters with defaults filled in, each checked to be a finite
+// number: a string would pass a bare range comparison and then concatenate
+// in `rrfK + rank`, changing the ranking without an error.
+export function resolveFusionOptions(options = {}) {
+    const rrfK = options.rrfK ?? FUSION_DEFAULTS.rrfK;
+    const lexicalWeight = options.lexicalWeight ?? FUSION_DEFAULTS.lexicalWeight;
+    const guardMargin = options.guardMargin ?? FUSION_DEFAULTS.guardMargin;
+    // Number.isFinite is false for anything that is not a number.
+    if (![rrfK, lexicalWeight, guardMargin].every(Number.isFinite)
+        || rrfK <= 0 || lexicalWeight < 0 || guardMargin < 0) {
+        throw new Error('fusion options must be finite numbers: rrfK > 0, lexicalWeight and guardMargin >= 0');
+    }
+    return { rrfK, lexicalWeight, guardMargin };
+}
+
 /**
  * @param {Array<{id: number, distance: number}>} vectorOrder hits sorted by
  *   exact distance ascending (the rerank output), including every lexical
  *   candidate.
- * @param {number[]} lexicalIds record ids in BM25 order (after the cutoff).
+ * @param {number[]} lexicalIds record ids in BM25 order.
  * @param {{rrfK?: number, lexicalWeight?: number, guardMargin?: number}} [options]
  * @returns the same hit objects in fused order.
  */
 export function fuseCandidates(vectorOrder, lexicalIds, options = {}) {
-    const rrfK = options.rrfK ?? FUSION_DEFAULTS.rrfK;
-    const lexicalWeight = options.lexicalWeight ?? FUSION_DEFAULTS.lexicalWeight;
-    const guardMargin = options.guardMargin ?? FUSION_DEFAULTS.guardMargin;
-    if (!(rrfK > 0) || !(lexicalWeight >= 0) || !(guardMargin >= 0)) {
-        throw new Error('fuseCandidates: rrfK must be > 0, lexicalWeight and guardMargin >= 0');
-    }
+    const { rrfK, lexicalWeight, guardMargin } = resolveFusionOptions(options);
     if (!lexicalIds.length) return vectorOrder.slice();
     const lexRank = new Map();
     lexicalIds.forEach((id, i) => { if (!lexRank.has(id)) lexRank.set(id, i); });

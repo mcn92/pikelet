@@ -1338,6 +1338,18 @@ console.log('\nD. lexical segment and hybrid retrieval');
         hybrid.results.some((r) => r.id === 17), JSON.stringify(hybrid.results.map((r) => r.id)));
     check('hybrid results carry finite vector distances',
         hybrid.results.length === 3 && hybrid.results.every((r) => Number.isFinite(r.distance)));
+    const lexicalHit = await search.query('record number 17', { k: 3, retrieval: 'lexical' });
+    check('a lexical query with matches is grounded', lexicalHit.results.length > 0 && !!lexicalHit.grounding);
+    const lexicalMiss = await search.query('zzqqxxvv', { k: 3, retrieval: 'lexical' });
+    check('a lexical query that matches nothing returns no results and no grounding',
+        lexicalMiss.results.length === 0 && !('grounding' in lexicalMiss), JSON.stringify(lexicalMiss));
+    // Checked before retrieval, so the mode and the query's matches do not
+    // decide whether a bad value is noticed.
+    for (const [retrieval, q] of [['hybrid', 'record number 17'], ['hybrid', 'zzqqxxvv'], ['vector', 'record number 17']]) {
+        let message = '';
+        try { await search.query(q, { retrieval, fusion: { rrfK: '60' } }); } catch (err) { message = err.message; }
+        check(`query() refuses a string rrfK (${retrieval}, "${q}")`, /fusion options must be finite numbers/.test(message), message);
+    }
     await search.close();
 
     // Record prefetch over a remote source (one declaring a coalescing gap):
@@ -1832,9 +1844,10 @@ console.log('\nD. lexical segment and hybrid retrieval');
         && ENCODER_FUSION_DEFAULTS['BAAI/bge-small-en-v1.5'].lexicalWeight === 0.25);
     check('MiniLM, an unknown model and no model get FUSION_DEFAULTS',
         ['sentence-transformers/all-MiniLM-L6-v2', 'some/other-model', undefined, null].every((m) => fusionDefaultsFor(m) === FUSION_DEFAULTS));
-    let threw = false;
-    try { fuseCandidates(pool, [13], { rrfK: 0 }); } catch { threw = true; }
-    check('invalid fusion options are rejected', threw);
+    const accepted = [{ rrfK: 0 }, { rrfK: '60' }, { rrfK: NaN }, { rrfK: Infinity }, { rrfK: 60n }, { lexicalWeight: '0.5' },
+        { lexicalWeight: -1 }, { lexicalWeight: Infinity }, { guardMargin: '0.05' }, { guardMargin: NaN }, { guardMargin: [0.05] }]
+        .filter((options) => { try { fuseCandidates(pool, [13], options); return true; } catch { return false; } });
+    check('fusion options that are not finite numbers in range are rejected', accepted.length === 0, `${accepted.length} accepted`);
 }
 
 // ---------------------------------------------------------------------------

@@ -10,16 +10,16 @@
 // that happens once: rank fusion, phrase pinning, record reads and
 // grounding.
 
-import { fuseCandidates } from './fusion.mjs';
+import { fuseCandidates, resolveFusionOptions } from './fusion.mjs';
 import { groundQuery, GROUNDING_PASSAGES } from './grounding.mjs';
 
-// Hybrid retrieval: BM25 candidates fetched from the lexical segment per
-// query; the fusion rule and its constants live in fusion.mjs.
+// Hybrid retrieval: the top LEXICAL_CANDIDATES BM25 hits from the lexical
+// segment join fusion, however far below the best hit they score. A long
+// query (an agent's, listing synonyms) often matches its evidence on one or
+// two terms while some other passage matches many, so a cutoff relative to
+// the best hit drops exactly the partial matches it needed. The fusion rule
+// and its constants live in fusion.mjs.
 export const LEXICAL_CANDIDATES = 24;
-// Only BM25 hits scoring at least top / LEXICAL_CUTOFF join fusion:
-// common terms give every matching document a near-tied score that carries
-// no ranking information.
-export const LEXICAL_CUTOFF = 1.5;
 // Records prefetched per side (lexical, vector) while a remote query's rows
 // are read: the grounding window.
 const PREFETCH_RECORDS = 5;
@@ -84,8 +84,7 @@ export async function retrieve({ tiers, text, vector, k, queryOptions = {}, moun
     // retrieval: 'hybrid' (default with a lexical segment) - BM25 top matches
     // join the exact rerank as extra candidates (recovering known items the
     // sketch's top-C missed), and the final order fuses distance and BM25 ranks
-    // (fuseCandidates, fusion.mjs); near-tied low BM25 scores are cut first
-    // (LEXICAL_CUTOFF).
+    // (fuseCandidates, fusion.mjs).
     // 'augmented' - lexical candidates join the rerank but order stays by pure
     // distance, for workloads scored against exact nearest neighbors.
     // 'vector' | 'lexical' - for measurement and debugging.
@@ -96,7 +95,9 @@ export async function retrieve({ tiers, text, vector, k, queryOptions = {}, moun
     if (queryOptions.fusion !== undefined && (queryOptions.fusion === null || typeof queryOptions.fusion !== 'object')) {
         throw new Error('query() fusion must be an object of rrfK, lexicalWeight and guardMargin');
     }
-    const fusion = queryOptions.fusion ? { ...packFusion, ...queryOptions.fusion } : packFusion;
+    // Checked here, not only where fusion runs, so a bad value fails every
+    // query and not just those with keyword matches.
+    const fusion = resolveFusionOptions(queryOptions.fusion ? { ...packFusion, ...queryOptions.fusion } : packFusion);
     const several = tiers.length > 1;
 
     // Global id -> its tier and the tier's own id.
@@ -117,8 +118,8 @@ export async function retrieve({ tiers, text, vector, k, queryOptions = {}, moun
     // corpus size and mean length are the chain's, so a term scores with one
     // idf everywhere (per-tier statistics would let layer records outrank
     // base records on the same term). With comparable scores, each tier's own
-    // top LEXICAL_CANDIDATES holds its share of the merged top, so the cutoff
-    // and cap are exact over the merged, live-only list. A deleted record is
+    // top LEXICAL_CANDIDATES holds its share of the merged top, so the cap
+    // is exact over the merged, live-only list. A deleted record is
     // excluded inside search(), so it never takes a slot before the cap.
     let lexicalHits = [];
     const lexTiers = tiers.map((t, j) => ({ t, j })).filter((x) => x.t.lexicalIndex);
@@ -140,9 +141,7 @@ export async function retrieve({ tiers, text, vector, k, queryOptions = {}, moun
             for (const h of hits) merged.push({ id: t.rowBase + h.id, localId: h.id, tier: j, score: h.score });
         }
         if (several) merged.sort((a, b) => (b.score - a.score) || (a.id - b.id));
-        lexicalHits = merged.length
-            ? merged.filter((h) => h.score >= merged[0].score / LEXICAL_CUTOFF).slice(0, LEXICAL_CANDIDATES)
-            : [];
+        lexicalHits = merged.slice(0, LEXICAL_CANDIDATES);
     }
 
     // The records this query will most likely show are read while the
@@ -280,8 +279,9 @@ export async function retrieve({ tiers, text, vector, k, queryOptions = {}, moun
     // Grounding: which query words the best of the top passages contains and
     // which none does, so a consumer can tell a topical match from an answer
     // (grounding.mjs), from the passages fusion ranks first; recordId names
-    // the graded passage.
-    const passageOrder = (fusedFull?.length ? fusedFull : searched).slice(0, GROUNDING_PASSAGES);
+    // the graded passage. A lexical query that matched nothing has an empty
+    // order and so no grounding: it must not cite a record it did not return.
+    const passageOrder = (fusedFull ?? searched).slice(0, GROUNDING_PASSAGES);
     const passageTexts = await Promise.all(passageOrder.map(async (hit) => (await hydrate(hit.id))?.text ?? ''));
     const graded = groundQuery(text, passageTexts);
     const grounding = graded ? { ...graded, recordId: passageOrder[graded.passageIndex]?.id ?? null } : null;

@@ -629,9 +629,10 @@ substitutions (the reference reader runs one implementation of them,
    across tiers; compute `idf` and `avgdl` from the global statistics of
    5.4; score each tier's postings with those global values, **skipping
    tombstoned docs as postings are scored**; map local doc ids to global
-   ids; merge; then apply the reader's existing relative cutoff
-   (`LEXICAL_CUTOFF`) and candidate cap (`LEXICAL_CANDIDATES`) to the
-   merged, live-only list.
+   ids; merge by descending score, equal scores by ascending global id;
+   then keep the top 24 (`LEXICAL_CANDIDATES`) of the merged, live-only
+   list. No score threshold applies: a hit joins however far below the
+   best one it scores.
 3. **Vector candidates**: run each search tier's sketch search
    concurrently with `fullRerankOutput`, that tier's `recommendedRerank`
    (or the caller's `rerank`, subject to 5.9's candidate budget), **the

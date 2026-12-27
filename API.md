@@ -133,7 +133,8 @@ Each result is the stored record plus `id` (the record id) and `distance`
 results also carry `layer`, and its query result carries the head's
 `identity`; `(identity, id)` is the citation of a result.
 
-`grounding`, present when the query has a gradable word, reports which of the
+`grounding`, present when the query has a gradable word and returned a
+result, reports which of the
 query's content words the best of the top five passages contains
 (`covered`) and lacks (`uncovered`), with that passage's `recordId`,
 `passageIndex` and `coverage` (0 to 1).

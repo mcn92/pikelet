@@ -69,6 +69,16 @@ first.
 
 ### Changed
 
+- **Keyword search no longer drops hits that score far below the best
+  one.** The top 24 BM25 hits all join rank fusion; before, only those
+  within a factor of 1.5 of the top score did, which dropped passages a
+  long query matched on one or two terms.
+- **Fusion options must be finite numbers,** checked on every query.
+  `rrfK: "60"` passed the old check and changed the ranking by string
+  concatenation.
+- **A query that returns no results carries no `grounding`.** With
+  `retrieval: 'lexical'` and no keyword match it cited a record from vector
+  search that was not in the results.
 - **Format 2 is frozen.** Every future Pikelet reader opens every format-2
   file: FORMAT.md defines format 2 (container 2, `pikelet-complete-v2` and
   `pikelet-layer-v1`, sketch 2, query-interpretation kinds 2 to 4, and the
