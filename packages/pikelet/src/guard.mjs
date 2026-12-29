@@ -165,7 +165,7 @@ export async function meets(limit, value) {
 export function badLimit(limit) {
   if (limit === 'any') return null;
   if (!limit || typeof limit !== 'object' || Array.isArray(limit) || Object.keys(limit).every((k) => k === 'optional')) return 'must be "any" or an object with in, max, domain or under';
-  const list = (v, ok) => Array.isArray(v) && v.length > 0 && v.every(ok);
+  const list = (v, ok) => Array.isArray(v) && v.length > 0 && v.every((x) => ok(x));
   for (const [k, v] of Object.entries(limit)) {
     if (k === 'in') { if (!list(v, (x) => ['string', 'number', 'boolean'].includes(typeof x))) return 'in must list plain values'; }
     else if (k === 'max') { if (!Number.isFinite(v)) return 'max must be a number'; }
@@ -304,16 +304,19 @@ export async function authorize({ policy = { default: 'user', tools: new Map() }
 
 // ---- Claude Code hooks --------------------------------------------------
 
+// One order on every machine, whatever its locale.
+const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 // What a call does, whatever way it is written: numbers by value, text without
 // regard to case or spacing, absent and empty arguments alike.
 function plainForm(value) {
   if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) return undefined;
   if (Array.isArray(value)) {
-    const items = value.map(plainForm).filter((v) => v !== undefined).map((v) => JSON.stringify(v)).sort();
+    const items = value.map(plainForm).filter((v) => v !== undefined).map((v) => JSON.stringify(v)).sort(byCodeUnit);
     return items.length === 0 ? undefined : items.length === 1 ? JSON.parse(items[0]) : items;
   }
   if (typeof value === 'object') {
-    const entries = Object.keys(value).sort().map((k) => [k, plainForm(value[k])]).filter(([, v]) => v !== undefined);
+    const entries = Object.keys(value).sort(byCodeUnit).map((k) => [k, plainForm(value[k])]).filter(([, v]) => v !== undefined);
     return entries.length ? Object.fromEntries(entries) : undefined;
   }
   const n = typeof value === 'string' && !/^0\d/.test(value.trim()) ? numberIn(value)?.value : undefined;

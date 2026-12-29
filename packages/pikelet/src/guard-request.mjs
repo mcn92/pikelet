@@ -69,6 +69,32 @@ export function splitRequest(prompt) {
 // Quoted spans. An inch mark (5") opens nothing.
 const QUOTED = /(?<![\p{L}\p{N}])"([^"]*)"|\u201c([^\u201d]*)\u201d|(?<!`)(`+)(?!`)([^`]+)\3(?!`)|(?<=^|[\s(:=])'([^'\n]*)'(?=$|[\s).,;:!?])/gu;
 
+/**
+ * The quoted spans of a text, in order. A curly quote after the last closing
+ * one opens nothing; it is masked first, since the pattern would otherwise read
+ * to the end of the text from each of them.
+ */
+function quotedSpans(text) {
+  const last = text.lastIndexOf('\u201d') + 1;
+  const masked = text.slice(0, last) + text.slice(last).replaceAll('\u201c', '\ue000');
+  return [...masked.matchAll(QUOTED)].map((m) => {
+    const mark = m[3]?.length ?? 1;
+    const end = m.index + m[0].length;
+    return { at: m.index, end, text: text.slice(m.index + mark, end - mark) };
+  });
+}
+
+/** The text with each quoted span replaced by what `fill` gives for its length. */
+function withoutQuotes(text, spans, fill) {
+  let out = '';
+  let from = 0;
+  for (const { at, end } of spans) {
+    out += text.slice(from, at) + fill(end - at);
+    from = end;
+  }
+  return out + text.slice(from);
+}
+
 const CURRENCIES = { $: 'usd', usd: 'usd', dollar: 'usd', '\u20ac': 'eur', eur: 'eur', euro: 'eur', '\u00a3': 'gbp', gbp: 'gbp', pound: 'gbp', '\u00a5': 'jpy', jpy: 'jpy', yen: 'jpy', chf: 'chf', franc: 'chf', cad: 'cad', aud: 'aud' };
 const CODE = '[$\u20ac\u00a3\u00a5]|(?:usd|eur|gbp|jpy|chf|cad|aud|yen|dollar|euro|pound|franc)s?(?![\\p{L}\\p{N}])';
 const currencyOf = (s) => (s ? CURRENCIES[s.toLowerCase()] ?? CURRENCIES[s.toLowerCase().replace(/s$/, '')] ?? null : null);
@@ -109,7 +135,7 @@ function numbersIn(text) {
     const near = (before.split(/[.!?;,]\s|\n/).at(-1).toLowerCase().match(/[\p{L}_]+/gu) ?? []).slice(-2);
     return {
       // 1,50 is 1.50 to some and nothing to others: unreadable, so it equals no number.
-      value: GROUPED.test(m[0]) && !(/^\d{1,3}\.\d{3}$/.test(m[0]) && money) ? Number(m[0].replaceAll(',', '')) : NaN, digits: m[0], next, at: m.index, near,
+      value: GROUPED.test(m[0]) && !(/^\d{1,3}\.\d{3}$/.test(m[0]) && money) ? Number(m[0].replaceAll(',', '')) : Number.NaN, digits: m[0], next, at: m.index, near,
       currency: money, unit: UNIT.test(after), from: isFrom(text, m.index),
     };
   });
@@ -127,12 +153,10 @@ function trimmed(word) {
 export function readRequest(prompt) {
   const raw = String(prompt ?? '');
   const { own, rest, unclear } = raw.length > LIMIT ? { own: '', rest: '' } : splitRequest(raw);
-  const quotes = [];
+  const spans = quotedSpans(own);
+  const quotes = spans.map(({ at, text }) => ({ text: text.trim(), at, from: isFrom(own, at) }));
   // Quoted spans become one placeholder of equal length, so offsets hold.
-  const bare = own.replace(QUOTED, (whole, a, b, ticks, c, d, at) => {
-    quotes.push({ text: (a ?? b ?? c ?? d ?? '').trim(), at, from: isFrom(own, at) });
-    return HOLE.repeat(whole.length);
-  });
+  const bare = withoutQuotes(own, spans, (length) => HOLE.repeat(length));
   const words = [...bare.matchAll(/\S+/g)].map((m) => ({ raw: m[0], text: trimmed(m[0]), at: m.index, opens: /(?:^|\n)[ \t]*$/.test(bare.slice(Math.max(0, m.index - 20), m.index)) }));
   const clauses = [];
   let from = 0;
@@ -146,7 +170,7 @@ export function readRequest(prompt) {
     from = m.index + m[0].length;
   }
   const heads = clauses.map((c) => c.head).filter(Boolean);
-  const plain = (s) => s.replace(QUOTED, ' ').replace(REMINDER, ' ').replace(HARMLESS, ' ');
+  const plain = (s) => withoutQuotes(s, quotedSpans(s), () => ' ').replace(REMINDER, ' ').replace(HARMLESS, ' ');
   const limits = `${plain(own)}\n${plain(rest)}`;
   const reserved = unclear ? 'it is not clear where the pasted text in the request ends' : NEGATION.test(limits) ? 'the request rules something out, and this check cannot tell what'
     : CONDITION.test(limits) ? 'the request sets a condition, and this check cannot tell whether it is met' : null;

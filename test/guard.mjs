@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { addGrant, listGrants, parseGrant, revokeGrant } from '../packages/pikelet/src/guard-grants.mjs';
 import { authorize, handleHook, parsePolicy } from '../packages/pikelet/src/guard.mjs';
-import { splitRequest } from '../packages/pikelet/src/guard-request.mjs';
+import { readRequest, splitRequest } from '../packages/pikelet/src/guard-request.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -403,6 +403,15 @@ const cli = (argv, stdin) => new Promise((resolve) => {
     for (const [label, r] of Object.entries({ 'an unreadable event': garbage, 'a broken policy': broken, 'a missing policy': missing, 'an unknown event': unknown })) {
         check(`${label} blocks the call (exit 2)`, r.code === 2 && r.out === '' && /blocked/.test(r.err), JSON.stringify(r));
     }
+}
+{
+    // A hook that outlives its timeout stops nothing, so a hostile paste must not slow the check.
+    const start = performance.now();
+    const slow = await authorize({ prompt: `Pay ACME $40 ${'\u201c'.repeat(49_000)}`, call: { tool: PAY, args: { recipient: 'ACME', amount: 40 } } });
+    const took = performance.now() - start;
+    check('unclosed curly quotes do not slow the check', took < 3000 && slow.decision !== 'deny', `${Math.round(took)} ms, ${slow.decision}`);
+    const { quotes, bare } = readRequest('Say \u201chi there\u201d to \u201cBob');
+    check('a closed curly quote is read, an unclosed one is plain text', quotes.length === 1 && quotes[0].text === 'hi there' && bare.endsWith('\u201cBob'), JSON.stringify({ quotes, bare }));
 }
 fs.rmSync(home, { recursive: true, force: true });
 console.log(`\nGuard: ${passed} passed, ${failed} failed`);
