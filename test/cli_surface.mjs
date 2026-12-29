@@ -49,9 +49,9 @@ const EXPERIMENTAL = {
 };
 const experimentalDoc = cliDoc.slice(cliDoc.indexOf('**Experimental:**'), cliDoc.indexOf('**`query --json`**'));
 for (const [command, flags] of Object.entries(COMMAND_FLAGS)) {
-  if (command === 'journal') {
-    check('journal is documented as experimental, with its flags',
-      /^\| `journal /m.test(experimentalDoc) && flags.every((f) => flagsIn(row(experimentalDoc, 'journal')).has(f)));
+  if (command === 'journal' || command === 'guard') {
+    check(`${command} is documented as experimental, with its flags`,
+      row(experimentalDoc, `${command} `) && flags.every((f) => flagsIn(row(experimentalDoc, `${command} `)).has(f)));
     continue;
   }
   const line = row(cliDoc, command === 'mcp' ? 'mcp [' : command);

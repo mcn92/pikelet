@@ -80,6 +80,11 @@ export async function main(argv) {
     await runJournalCommand(parsed.positionals.slice(1), parsed.flags);
     return;
   }
+  if (parsed.positionals[0] === 'guard') {
+    const { runGuardCommand } = await import('./guard-cli.mjs');
+    await runGuardCommand(parsed.positionals.slice(1), parsed.flags);
+    return;
+  }
   if (parsed.positionals[0] === 'mcp') {
     const { runMcpServer, loadShelf, installMcpConfig, anchorServerPaths } = await import('./mcp.mjs');
     const { loadCompleteModules, CLI_VERSION, plainHttpWarning } = await import('./common.mjs');
@@ -169,12 +174,13 @@ Commands:
   compact   Fold a layered pack back into one file
   rebase    Move a layer onto a different base
   journal   Create, read and review an agent's private journal (experimental)
+  guard     Check an agent's tool calls against what the user asked for (experimental)
   doctor    Check that a web host serves packs correctly
 
 Run 'pikelet <command> --help' for a command's options, and
 'pikelet --version' for the version.`;
 
-export const COMMANDS = ['compile', 'query', 'mcp', 'append', 'compact', 'rebase', 'journal', 'doctor', 'help'];
+export const COMMANDS = ['compile', 'query', 'mcp', 'append', 'compact', 'rebase', 'journal', 'guard', 'doctor', 'help'];
 
 // The flags each command takes (API.md section 6). A flag another command
 // takes is refused here rather than ignored: `query --git .` used to run and
@@ -191,6 +197,7 @@ export const COMMAND_FLAGS = {
   compact: ['head', 'out', 'force'],
   rebase: ['layer', 'onto', 'old-parent', 'on-conflict', 'on-foreign', 'out', 'parent-locator', 'force'],
   journal: ['force', 'review-all', 'kind', 'tag', 'limit', 'approve', 'decline'],
+  guard: ['policy', 'journal', 'yes'],
   doctor: [],
 };
 const ANY_COMMAND_FLAGS = new Set(['help', 'h', 'version']);
@@ -430,6 +437,21 @@ their own every 8 notes). An agent's standing note is a proposal until
 journal review --approve puts it in force; journal remove deletes a note's
 text from the journal's files and keeps its id. In a journal created with
 --review-all, agents can read no note at all until you approve it.`,
+  guard: `Usage:
+  pikelet guard hook [--policy <file>] [--journal <name|dir>]
+  pikelet guard check [--policy <file>] [--journal <name|dir>]
+  pikelet guard grant <file> [--yes]
+  pikelet guard grants
+  pikelet guard revoke <id>
+
+(experimental) Checks a tool call against a policy you wrote and the words of
+your own request, with no model (docs/agent-guard.md). hook answers Claude
+Code's UserPromptSubmit and PreToolUse hooks: a call you did not ask for, or
+with a recipient, amount or path you did not state, needs your approval. check
+reads {"prompt", "call": {"tool", "args"}} on stdin and prints the decision.
+--journal lets notes you approved supply wording, never a destination.
+grant approves a bounded task once: which tools, which arguments, how often
+and for how long. grants lists the ones in force; revoke ends one early.`,
   doctor: `Usage:
   pikelet doctor <url>
 
@@ -445,6 +467,8 @@ function printHelp(command) {
 
 export const BOOLEAN_FLAGS = new Set([
   'force', 'verbose', 'review-all',
+  // guard grant
+  'yes',
   'help', 'h', 'version',
   // query
   'json',
@@ -467,6 +491,8 @@ export const VALUE_FLAGS = new Set([
   // append / compact / rebase (LAYERED_PROFILE.md 6)
   'parent', 'parent-locator', 'layer', 'remove', 'supersede', 'on-conflict', 'on-foreign',
   'assert-ingest', 'max-depth', 'head', 'onto', 'old-parent',
+  // guard
+  'policy',
   // journal
   'kind', 'tag', 'limit', 'approve', 'decline',
 ]);

@@ -141,6 +141,14 @@ first.
   ones. The setting is made at creation, `init --force` keeps it, and
   `journal.json` takes the format name `pikelet-journal-v2`, which earlier
   versions refuse to open. `npm run test:journal-gate` tests it offline.
+- **`pikelet guard` checks an agent's tool calls (experimental).** As a Claude
+  Code hook it asks the user about any call they did not request, or whose
+  recipient, amount, path or text they did not state, and applies limits
+  from a policy file. It uses no model and takes no text the agent read as
+  input. `pikelet guard grant` approves a bounded task once: named tools,
+  a limit on every argument, a number of uses and an end time
+  ([docs/agent-guard.md](docs/agent-guard.md)). `npm run test:guard` tests
+  it offline.
 - **`pikelet journal review` prints each note whole.** It cut the body at 240
   characters and left out the repository anchors and sources, so a user
   could approve text they had not been shown. Invisible and
