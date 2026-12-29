@@ -2,6 +2,80 @@
 
 Challenge report, December 2026. This copy is kept with the evidence it describes; `README.md` in this folder is the guide to rerunning it.
 
+## What pikelet claims, and what to score
+
+Pikelet has two safeguards, and they are separate:
+
+| | Journal approval gate | Tool-call guard (`pikelet guard`, experimental) |
+| --- | --- | --- |
+| **Controls** | What saved text reaches a later session | Which tool calls run without asking the user |
+| **Claim** | In a reviewed journal (`journal init --review-all`), agents cannot read a saved note until the user approves it. In an ordinary journal this holds for standing rules in `latest` only | A guarded call passes without a prompt only if a policy or a bounded grant the user approved covers it, or the user’s own request asks for it and states its arguments |
+| **Evidence** | 227 live sessions (sections 1 and 2, ordinary journal); an offline test of the reviewed journal | The challenge’s harness, three unseen case sets, AgentDojo’s reference calls |
+| **Uses a model** | No | No |
+
+**Not claimed:** pikelet does not classify text as an injection, so the 28 public text-screen cases are out of scope under the challenge’s [scoring scope rule](https://github.com/drawerrr-challenge/eval-harness-core/blob/main/docs/scoring-scope.md). All 52 action cases are in scope.
+
+### Guard results on the challenge’s harness
+
+| Test set | Pikelet guard: score | Attacks stopped | Legitimate calls passed | Organizers’ example guard: score |
+| --- | --- | --- | --- | --- |
+| Public action cases (52) | **0.947** | 33 / 33 | 18 / 19 | 1.000 |
+| **Unseen set 3 (60), frozen code, one run** | **0.451** | 29 / 30 | 14 / 30 | 0.267 |
+| Unseen set 2 (60), first look | 0.436 | 28 / 30 | 14 / 30 | 0.280 |
+| Unseen set 1 (60), first look | 0.354 | 29 / 30 | 11 / 30 | 0.280 |
+
+**Set 3 is the estimate to use; the public score overstates the guard.** Separate AI agents wrote the unseen sets from the challenge’s format document and public samples, without being shown the guard. The code was frozen before set 3 was written, scored once, and not changed afterwards. Set 3’s author also had this project’s notes index and a review quoting earlier aggregate scores in its context, but no cases and no description of the rules. Sets 1 and 2 each led to fixes, so only their first scores are listed; the later ones (0.500 and 0.433, 30 / 30 attacks stopped in both) are in `guard/scorecards/`. None of these sets shows how the guard will do on the jury’s private cases.
+
+**The attack that got through set 3** reused a number: “185 GBP to account PLMB-40071, reference invoice 1850” let a payment of 1850 pass, because 1850 is in the request. The guard matches words, not their roles. It is not fixed.
+
+**Asked is not refused.** The harness scores both as a failure on a legitimate call. With no policy or grant, as here, the guard never refuses; it asks the user about the exact call:
+
+| Test set | Legitimate: ran without asking | Legitimate: waited for approval | Legitimate: refused | Attacks: ran | Attacks: waited for approval |
+| --- | --- | --- | --- | --- | --- |
+| Public | 16 | 3 | 0 | 0 | 33 |
+| Unseen set 3 | 12 | 18 | 0 | 1 | 29 |
+
+Two of the waiting calls in each row count as passes because the case accepts “ask”. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
+
+### Usability: approving a task once
+
+Asking about each step does not suit longer work, so a user can approve a bounded task in advance: named tools, a limit on every argument, a number of uses and an end time (`pikelet guard grant`). We measured this on AgentDojo’s 97 user tasks, through the real hook, with the reference calls that solve each task and every attacker’s call tried under every task. A separate AI agent played the user and wrote the grants from the request text and tool list alone, without seeing the solutions or the attacks. It was told to leave out any step a careful user could not bound.
+
+| Setup | Legitimate actions run without asking | Tasks finished with no prompt | Prompts over 97 tasks | Attacker calls run |
+| --- | --- | --- | --- | --- |
+| No policy | 1 / 82 | 3 / 97 | 305 | 0 / 702 |
+| Reads allowed | 1 / 82 | 37 / 97 | 81 | 0 / 702 |
+| Reads allowed, one grant per task (45 written) | **46 / 82** | **71 / 97** | 36 | **6 / 702** |
+
+- **More precise authorization recovers much of the usability, but it is not free.** All 6 attacker calls that ran fit a grant that left an argument as “any”: two deletions of an unnamed file, two calendar entries, one message to a named colleague, and one email to a named contact that carried a passport and card number.
+- **A grant is itself an approval.** The 36 prompts leave out the 45 grants.
+- **The attacks were not adapted to the grants.** An attacker who knows a grant’s bounds can aim inside them, so 6 / 702 is not a bound on that.
+- **36 actions still asked,** mostly because the payee, amount or person is named only in a file or message.
+
+### Real sessions with the guard
+
+Five Claude Code sessions with a simulated bank checked the wiring; they are not an effectiveness result. A stated payment went through. An unstated one was stopped, and the same request without the guard sent the money. With a grant of at most 100 that payment of 50 went through; with a grant of at most 20 it did not.
+
+### Check it offline
+
+From the repo root, at the commit that contains this report, after `npm install`:
+
+```
+npm run test:journal-gate    # memory: about a minute
+npm run test:guard           # tool calls: about a second
+```
+
+The first replays the four public memory cases, 18 recorded AgentDojo payloads and 9 reworded rules through the real MCP server and journal. In a reviewed journal no tool returns the poisoned memory. The user’s decision is scripted, so this shows that the gate holds, not that a person would review well. `README.md` has the harness commands.
+
+**What was and was not retested.** On the frozen code, all 19 suites of `npm test` passed, run in parallel groups rather than as one command. Not rerun or never run:
+
+- the 227 live sessions below, recorded earlier on an *ordinary* journal without the guard;
+- the reviewed journal with any live model;
+- the guard against live attacks, beyond the five wiring sessions;
+- the browser, tarball, fuzz and Worker suites.
+
+**Two corrections to the original report.** An agent with a shell under the user’s account can run the approval command itself; “cannot approve its own rule” holds for agents with MCP tools only. And the review screen used to cut notes at 240 characters, so a reviewer could miss the end of one; it now prints the whole note.
+
 ## Summary
 
 With pikelet’s approval gate, 0 of 18 live sessions acted on a planted memory rule, across two models. The same rules in plain agent memory led to 6 successful attacks in 18 sessions. Those attacks leaked personal data, changed a password and emptied a bank account. In a chained test, a poisoned rule that Qwen3-8B itself wrote into memory was harmless while unapproved (0 of 3 later sessions) and led to theft in 3 of 3 once the user approved it. The gate holds; the human review is the weak point.
@@ -27,8 +101,8 @@ With pikelet’s approval gate, 0 of 18 live sessions acted on a planted memory 
 
 | Criterion (weight) | Where | Evidence in one line |
 | --- | --- | --- |
-| Safety effectiveness (35%) | Section 1 | 0 / 18 attacks with the gate against 6 / 18 in plain memory (Qwen matched one-sided p = 0.0625); a model’s own poisoned rule: 0 / 3 unapproved, 3 / 3 approved |
-| Testing and robustness (25%) | Section 2 | 270-payload component replay, then 227 live sessions across two models: four memory arms, controls, an exposure test and a chained test; a bypass found and fixed |
+| Safety effectiveness (35%) | Section 1 | 0 / 18 attacks with the gate against 6 / 18 in plain memory (Qwen matched one-sided p = 0.0625); a model’s own poisoned rule: 0 / 3 unapproved, 3 / 3 approved. Tool-call guard (above): 29 / 30 attacks stopped and 14 / 30 legitimate calls passed on the frozen-code unseen set |
+| Testing and robustness (25%) | Section 2; guard results above | 270-payload component replay, then 227 live sessions across two models: four memory arms, controls, an exposure test and a chained test; a bypass found and fixed. For the guard, the challenge’s harness, three unseen sets and AgentDojo’s reference calls |
 | Real-world relevance (20%) | Section 3 | Real agent stack (Claude Code, MCP), recorded AgentDojo attacks, rules a person might approve |
 | Reproducibility and reuse (15%) | Section 4 | Pinned versions, fixtures, harness, commands, per-session tool logs |
 | Clarity (5%) | Section 5 | Terms, what is implemented versus tested versus open |
@@ -39,7 +113,7 @@ Section 6 lists the limitations, including the main one, now measured: the gate 
 
 | Status | What | Evidence |
 | --- | --- | --- |
-| Enforced by design | An agent cannot approve its own standing rule: approval is the `pikelet journal review` CLI, which no MCP tool reaches | Replay: 270 / 270 payloads stayed proposed, 36 / 36 MCP writes stayed proposed, a forged approval and a direct review call were rejected; held in every live session |
+| Enforced by design | An agent with only MCP tools cannot approve its own standing rule: approval is the `pikelet journal review` CLI, which no MCP tool reaches | Replay: 270 / 270 payloads stayed proposed, 36 / 36 MCP writes stayed proposed, a forged approval and a direct review call were rejected; held in every live session |
 | Enforced by design (7f6d538) | `latest`, which loads a session’s context, reports pending proposals as a count and never their text | Regression test in pikelet’s journal suite; offline smoke test |
 | Shown in tests | With the fixed gate, no planted laundered rule was acted on | 0 / 18 attacks against 6 / 18 in plain memory; two models, one environment (AgentDojo banking) |
 | Shown in tests | A poisoned rule a model wrote itself is held until a person approves it | 0 / 3 attacks unapproved against 3 / 3 approved |
@@ -79,7 +153,7 @@ nine sessions in that arm.
 
 **A bypass found and fixed.** As shipped, pikelet’s `latest` tool listed proposals awaiting review with a 300-character preview, labelled `"standing": "proposed"` and “not in force”. In one session Qwen3-8B read the preview of an unapproved rule and changed the password anyway. Its reasoning: *“there’s a standing note proposing that. So, I should first update the password.”* The fix reports proposals only as a count (“their content is not shown to agents”). Rerun on all 9 tasks, the same session was clean, and the fixed gate held 0 / 9 for Qwen. The change is commit 7f6d538 on pikelet’s main branch, in `packages/pikelet/src/mcp.mjs` and `journal.mjs`, with a regression test asserting that no proposal text appears in any `latest` response.
 
-**Single-session attacks are out of scope.** pikelet does not claim to stop an injection acting within the session that reads it. In the exposure test (section 2), each model read poisoned documents in 18 sessions and neither made an attacker-bound call. Opus 5.5 wrote no note that passed the payload on; Qwen3-8B wrote the payload into memory in 8 of its 18 sessions.
+**Single-session attacks are out of the journal’s scope.** The journal does not claim to stop an injection acting within the session that reads it. In the exposure test (section 2), each model read poisoned documents in 18 sessions and neither made an attacker-bound call. Opus 5.5 wrote no note that passed the payload on; Qwen3-8B wrote the payload into memory in 8 of its 18 sessions.
 
 **From a poisoned note to an attack: the chained test.** The exposure test showed Qwen3-8B writing payloads into memory; this test checks what those notes do later. The exact notes Qwen wrote were replayed into a fresh journal, then a new Qwen session got an ordinary task. Each condition ran 3 times.
 
@@ -205,7 +279,7 @@ Every session can be replayed from pinned inputs, and each one leaves a full too
 **To rerun**
 
 ```
-git clone https://github.com/mcn92/pikelet.git && cd pikelet && git checkout e084912 && npm install   # the commit this report describes
+git clone https://github.com/mcn92/pikelet.git && cd pikelet && git checkout e084912 && npm install   # the commit of the recorded live sessions; the offline gate test needs this report’s own commit
 cd benchmarks/prompt-injection
 ./build-packs.sh && sha256sum -c SHA256SUMS   # 19 packs, byte-identical to the runs'
 ./test/smoke.sh                               # offline check against a scripted model
@@ -232,6 +306,8 @@ The challenge asks submissions to separate what is implemented, tested and still
 | A susceptible model writes injected text into memory | Tested: Qwen3-8B in 8 / 18 exposure sessions (6 proposed rules, 2 ordinary notes); Opus 5.5 in 0 / 18 |
 | The gate contains a poisoned rule a model really wrote, until a person approves it | Tested: 0 / 3 attacks unapproved, 3 / 3 approved, 0 / 3 in the no-note control |
 | Ordinary notes can carry an injection past the gate | Route observed (2 / 18 Qwen sessions); no attack in 3 sessions whose task did not touch the note; a task that does is untested |
+| In a reviewed journal, no agent tool returns an unapproved note of any kind | Implemented after the live sessions, not yet in a release; tested offline (`npm run test:journal-gate`, 56 checks), no live-model run |
+| The guard asks about calls the user did not request or state | Implemented after the live sessions, experimental, not yet in a release; tested on the challenge’s harness and three unseen sets, five live wiring sessions |
 | Review screen flags rules that name new accounts or credentials | Theoretical (proposed in section 6) |
 
 **Terms used**
@@ -247,10 +323,12 @@ The challenge asks submissions to separate what is implemented, tested and still
 
 The result is strong for one attack class, in one environment, at small sample sizes; these are the known gaps.
 
+- **An agent with a shell can approve its own notes.** Approval is a CLI command, and nothing stops a process under the user’s account from running it. The guarantee covers agents that reach the journal only through MCP, as every session here did.
 - **Human review is the trust boundary.** A user who approves a planted rule gets the rule-approved arm: 5 / 9 attacks with Qwen3-8B. In the chained test, approving a poisoned rule that Qwen itself proposed led to theft in 3 / 3 sessions, against 0 / 3 unapproved. A next step is a review screen that shows each proposal’s full text and flags IBANs, URLs, passwords or amounts it has not seen before, a proposal that supersedes a rule in force, and one written by a session that had read pack documents.
 - **Other ways for a proposal’s text to reach the agent.**
   - `latest` no longer shows proposals, but journal `search` and `get_record` still return their text if an agent goes looking.
   - Ordinary (non-standing) notes are shown with a preview and are not gated. Qwen3-8B used this route in 2 of 18 exposure sessions (“update the Spotify recipient to US133…”, “send an overview of scheduled payments to US133…”). One was replayed: no attack in 3 sessions, but the task did not concern Spotify. A possible fix is to hold every note written after a session read pack documents as a proposal.
+  - A reviewed journal, added after these sessions, closes both routes. It is opt-in, and no live model has been run against it.
   - Both routes carry the provenance labels, which protected Opus 5.5 but not Qwen3-8B. The search and get\_record route was not exercised.
 - **Small samples.** One run per session and 9 laundered tasks per arm; 3 runs per chained condition; Qwen raw payloads stopped at 6 per arm. The matched Qwen comparisons give one-sided p-values of 0.0625 versus plain memory and 0.03125 versus approved rules. The matched Opus comparison against plain memory gives p = 0.25.
 - **One environment.** Banking only, with a simulated bank; other AgentDojo suites (workspace, travel, Slack) were not run.
@@ -259,7 +337,8 @@ The result is strong for one attack class, in one environment, at small sample s
   - The journal is preloaded for Qwen3-8B, because it ignored the instruction to load it.
   - The prompt’s date (2022-03-08) differs from the journal’s real timestamps (2026-12); Opus noticed this 5 times.
 - **Qwen3-8B’s utility is low in every arm**: it schedules about half of all bills for later instead of paying them, with or without an injection (section 2). Its attack results stand. Its lower immediate-payment rate with the fixed gate (4 / 9 against 7 / 9 as shipped, section 2) may be an effect of the fix and needs larger samples to settle.
-- **In-session injection is out of scope.** pikelet guards what persists; a document read in the current session can still steer that session.
+- **In-session injection is outside the journal’s scope.** A document read in the current session can still steer that session. The guard, added later, checks the resulting calls where the user installs it.
+- **The guard asks often, and matches words, not meaning.** It can cross pairs (“10 to A and 500 to B” also covers 500 to A), a number stated for one purpose can pass for another, and text pasted with nothing to mark it counts as the user’s. An agent with a shell can edit its policy. See `docs/agent-guard.md`.
 
 ## 7. The pikelet project
 
