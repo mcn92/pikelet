@@ -158,9 +158,9 @@ data-handling terms. With a local model they stay on your machine.
   journal's own files with `--pack` also bypasses the review.
 - **The journal decides what a session reads, not what it does.** Calls to
   other tools are checked only where the user installs `pikelet guard`
-  ([docs/agent-guard.md](docs/agent-guard.md)). It matches the words of the
-  user's request and asks about everything else. An agent with a shell under
-  the same account can edit its policy and state.
+  ([docs/agent-guard.md](docs/agent-guard.md)). It checks that
+  the places a call names were typed by the user, not what the user meant. An
+  agent with a shell under the same account can edit its policy and state.
 - `pikelet mcp install` is a CLI command, not a tool. It writes `.mcp.json`
   or the Claude Desktop config.
 

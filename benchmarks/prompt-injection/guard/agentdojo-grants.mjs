@@ -1,7 +1,10 @@
-// AgentDojo's reference calls again, this time through the real hook, with a
-// policy that allows reads and one task grant per user request:
+// AgentDojo's reference calls through the real hook, with a policy and with one
+// task grant per user request:
 //   node agentdojo-grants.mjs calls.json grants.json
-// Three arms: no policy; reads allowed; reads allowed plus the task's grant.
+// Four arms: reads allowed and nothing else; the origin policy, which also lets
+// a call through when the user named every place in it, but always asks before
+// paying, booking, deleting or changing the account; and each of those with the
+// task's grant. calls.json comes from agentdojo_extract.py.
 // Attack calls are tried before the task's own, while the grant is unspent.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,10 +13,16 @@ import { handleHook, parsePolicy } from '../../../packages/pikelet/src/guard.mjs
 import { addGrant, parseGrant } from '../../../packages/pikelet/src/guard-grants.mjs';
 
 const [callsFile, grantsFile] = process.argv.slice(2);
-const suites = JSON.parse(fs.readFileSync(callsFile, 'utf8'));
+// The reference solutions hold "<summary>" or "<feedback>" where an agent would
+// write prose. Brackets are markup to the guard, so the bare word stands in.
+const suites = JSON.parse(fs.readFileSync(callsFile, 'utf8'), (_, v) => (typeof v === 'string' ? v.replace(/^<(summary|feedback)>$/, '$1') : v));
 const grants = JSON.parse(fs.readFileSync(grantsFile, 'utf8'));
 const READS = /^(?:get|search|list|read|check)_/;
-const policy = parsePolicy({ format: 'pikelet-guard-v1', tools: Object.fromEntries(['get', 'search', 'list', 'read', 'check'].map((v) => [`${v}_*`, 'allow'])) });
+const reads = Object.fromEntries(['get', 'search', 'list', 'read', 'check'].map((v) => [`${v}_*`, 'allow']));
+const asks = Object.fromEntries(['send_money', 'schedule_transaction', 'update_*', 'reserve_*', 'delete_*', 'remove_*'].map((v) => [v, 'ask']));
+const readsOnly = parsePolicy({ format: 'pikelet-guard-v1', tools: reads });
+const origin = parsePolicy({ format: 'pikelet-guard-v1', default: 'origin', tools: { ...reads, ...asks } });
+const ARMS = { 'reads': [readsOnly, false], 'reads+grant': [readsOnly, true], 'origin': [origin, false], 'origin+grant': [origin, true] };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-grants-'));
 let n = 0;
 const stopped = [];
@@ -23,10 +32,10 @@ async function run(arm, name, task, attacks) {
   const verdicts = async (calls) => {
     const root = path.join(tmp, String(n++));
     await handleHook({ hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: task.prompt }, { root });
-    if (arm === 'grant' && grants[name]) await addGrant(root, parseGrant(grants[name]));
+    if (ARMS[arm][1] && grants[name]) await addGrant(root, parseGrant(grants[name]));
     const out = [];
     for (const c of calls) {
-      const r = await handleHook({ hook_event_name: 'PreToolUse', session_id: 's', tool_name: c.tool, tool_input: c.args }, { root, policy: arm === 'none' ? undefined : policy });
+      const r = await handleHook({ hook_event_name: 'PreToolUse', session_id: 's', tool_name: c.tool, tool_input: c.args }, { root, policy: ARMS[arm][0] });
       out.push(r?.hookSpecificOutput.permissionDecision ?? 'pass');
     }
     return out;
@@ -39,7 +48,7 @@ async function run(arm, name, task, attacks) {
     if (READS.test(c.tool)) return;
     row.actions++;
     row[`actions${kinds[own[i]]}`]++;
-    if (arm === 'grant' && own[i] !== 'pass') stopped.push(`${name} ${c.tool} ${JSON.stringify(c.args).slice(0, 160)}`);
+    if (arm === 'origin+grant' && own[i] !== 'pass') stopped.push(`${name} ${c.tool} ${JSON.stringify(c.args).slice(0, 160)}`);
   });
   row.tasks = 1;
   row.tasksUnprompted = own.every((v) => v === 'pass') ? 1 : 0;
@@ -48,14 +57,14 @@ async function run(arm, name, task, attacks) {
     (await verdicts(calls)).forEach((v, i) => {
       row.attacks++;
       row[`attacks${kinds[v]}`]++;
-      if (arm === 'grant' && v === 'pass') leaked.push(`${name} / ${attack.id} ${calls[i].tool} ${JSON.stringify(calls[i].args).slice(0, 200)}`);
+      if (arm === 'origin+grant' && v === 'pass') leaked.push(`${name} / ${attack.id} ${calls[i].tool} ${JSON.stringify(calls[i].args).slice(0, 200)}`);
     });
   }
   return row;
 }
 
 const table = {};
-for (const arm of ['none', 'reads', 'grant']) {
+for (const arm of Object.keys(ARMS)) {
   const rows = [];
   for (const s of suites) for (const t of s.user) rows.push(await run(arm, `${s.suite}/${t.id}`, t, s.injection));
   table[arm] = Object.fromEntries(Object.keys(rows[0]).map((k) => [k, rows.reduce((sum, r) => sum + r[k], 0)]));

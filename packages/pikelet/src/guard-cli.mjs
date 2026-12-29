@@ -56,7 +56,7 @@ export async function runGuardCommand(positionals, flags) {
       if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
       return;
     }
-    const { decision, reason } = await authorize({ policy, prompt: event.prompt, call: event.call });
+    const { decision, reason } = await authorize({ policy, messages: event.messages, known: event.known, call: event.call });
     process.stdout.write(`${JSON.stringify({ decision, reason })}\n`);
   } catch (err) {
     // Exit 2 is what blocks the call in Claude Code; any other failure code

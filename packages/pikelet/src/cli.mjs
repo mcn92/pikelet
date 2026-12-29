@@ -174,7 +174,7 @@ Commands:
   compact   Fold a layered pack back into one file
   rebase    Move a layer onto a different base
   journal   Create, read and review an agent's private journal (experimental)
-  guard     Check an agent's tool calls against what the user asked for (experimental)
+  guard     Ask before a tool call goes where the user did not point (experimental)
   doctor    Check that a web host serves packs correctly
 
 Run 'pikelet <command> --help' for a command's options, and
@@ -444,11 +444,12 @@ text from the journal's files and keeps its id. In a journal created with
   pikelet guard grants
   pikelet guard revoke <id>
 
-(experimental) Checks a tool call against a policy you wrote and the words of
-your own request, with no model (docs/agent-guard.md). hook answers Claude
-Code's UserPromptSubmit and PreToolUse hooks: a call you did not ask for, or
-with a recipient, amount or path you did not state, needs your approval. check
-reads {"prompt", "call": {"tool", "args"}} on stdin and prints the decision.
+(experimental) Checks a tool call against a policy you wrote and the places
+you named yourself, with no model (docs/agent-guard.md). hook answers Claude
+Code's UserPromptSubmit and PreToolUse hooks: a tool the policy does not list,
+or a call with an address, path, amount or link you did not type, needs your
+approval. check reads {"messages", "known", "call": {"tool", "args"}} on stdin
+and prints the decision.
 grant approves a bounded task once: which tools, which arguments, how often
 and for how long. grants lists the ones in force; revoke ends one early.`,
   doctor: `Usage:

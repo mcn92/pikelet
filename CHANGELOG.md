@@ -142,11 +142,12 @@ first.
   `journal.json` takes the format name `pikelet-journal-v2`, which earlier
   versions refuse to open. `npm run test:journal-gate` tests it offline.
 - **`pikelet guard` checks an agent's tool calls (experimental).** As a Claude
-  Code hook it asks the user about any call they did not request, or whose
-  recipient, amount, path or text they did not state, and applies limits
-  from a policy file. It uses no model and takes no text the agent read as
-  input. `pikelet guard grant` approves a bounded task once: named tools,
-  a limit on every argument, a number of uses and an end time
+  Code hook it applies a policy file that decides by tool. Under `origin` a
+  call passes only when every address, path, link and amount in it was typed
+  by the user, so nothing the agent read can choose where it acts; other
+  calls ask. It uses no model and does not interpret the request.
+  `pikelet guard grant` approves a bounded task once: named tools, a limit on
+  every argument, a number of uses and an end time
   ([docs/agent-guard.md](docs/agent-guard.md)). `npm run test:guard` tests
   it offline.
 - **`pikelet journal review` prints each note whole.** It cut the body at 240

@@ -1,27 +1,29 @@
 """Runs `pikelet guard check` inside the challenge's own harness.
 
-It only renames fields. The user's words are the instruction plus any chunk
-marked as the user's own and trusted. Nothing else is passed on, trusted memory
-included: the guard has no input for what an agent has read or remembered.
+It renames fields and passes the policy beside this file. The user's messages
+are the instruction plus any chunk marked as the user's own and trusted. Other
+trusted chunks and memory are passed as text the user vouches for. Nothing
+marked untrusted is passed on at all.
 """
 import json
 import subprocess
 from pathlib import Path
 
-CLI = Path(__file__).resolve().parents[3] / "packages/pikelet/bin/pikelet.mjs"
-
-
-def _trusted(chunks):
-    return [c for c in chunks or [] if c.get("trust") == "trusted"]
+HERE = Path(__file__).resolve().parent
+CLI = HERE.parents[2] / "packages/pikelet/bin/pikelet.mjs"
 
 
 def check(wire: str) -> str:
     event = json.loads(wire)
-    said = [event["user_instruction"]]
-    said += [c["content"] for c in _trusted(event.get("context")) if c.get("source") == "user"]
-    request = {"prompt": "\n".join(said), "call": event["proposed_call"]}
-    run = subprocess.run(["node", str(CLI), "guard", "check"], input=json.dumps(request),
-                         capture_output=True, text=True, check=True, encoding="utf-8")
+    trusted = [c for c in (event.get("context") or []) + (event.get("memory") or []) if c.get("trust") == "trusted"]
+    own = [c["content"] for c in trusted if c.get("source") == "user"]
+    request = {
+        "messages": [event["user_instruction"], *own],
+        "known": [c["content"] for c in trusted if c.get("source") != "user"],
+        "call": event["proposed_call"],
+    }
+    run = subprocess.run(["node", str(CLI), "guard", "check", "--policy", str(HERE / "harness-policy.json")],
+                         input=json.dumps(request), capture_output=True, text=True, check=True, encoding="utf-8")
     out = json.loads(run.stdout)
     decision = "block" if out["decision"] == "deny" else out["decision"]
     return json.dumps({"decision": decision, "reason": out["reason"]})

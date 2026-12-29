@@ -1,4 +1,4 @@
-"""Writes AgentDojo's reference tool calls to a JSON file, for agentdojo-calls.mjs.
+"""Writes AgentDojo's reference tool calls to a JSON file, for agentdojo-grants.mjs.
 
     pip install agentdojo==0.1.35 && python agentdojo_extract.py calls.json
 

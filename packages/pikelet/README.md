@@ -356,8 +356,8 @@ tools; an agent with a shell under your account could run the approval itself,
 so deny it `pikelet journal` and the journal's directory.
 
 `pikelet guard` (experimental) is the other half: a Claude Code hook that asks
-you about any tool call you did not request in your own words. Setup, policy
-and limits are in
+you before a tool call uses an address, path, link or amount you did not type.
+Setup, policy and limits are in
 [docs/agent-guard.md](https://github.com/mcn92/pikelet/blob/main/docs/agent-guard.md).
 
 Several sessions can share one journal. Writes queue on a lock file (a

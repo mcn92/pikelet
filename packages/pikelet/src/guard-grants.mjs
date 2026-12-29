@@ -8,7 +8,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { badLimit, mayBeAny, meets, statesValue } from './guard.mjs';
-import { onlyReads } from './guard-tools.mjs';
 
 export const GRANT_FORMAT = 'pikelet-guard-grant-v1';
 export const GRANT_MINUTES = Object.freeze({ default: 60, max: 24 * 60 });
@@ -39,11 +38,11 @@ export function parseGrant(json) {
       if (!/^[\w.$-]{1,64}$/.test(arg)) refuse(`${where}: an argument name has unusual characters`);
       const problem = limit === 'stated' ? null : badLimit(limit);
       if (problem) refuse(`${where}, ${arg}: ${problem}`);
-      if (limit === 'any' && !mayBeAny(step.tool, arg)) refuse(`${where}, ${arg}: "any" is only for wording and timing, and for nothing in a tool that deletes or runs commands`);
+      if (limit === 'any' && !mayBeAny(arg)) refuse(`${where}, ${arg}: "any" is only for wording and timing`);
     }
     // Free wording to a whole domain is an open door out.
     const limits = Object.entries(step.args ?? {});
-    if (!onlyReads(step.tool) && limits.some(([, l]) => l === 'any') && limits.some(([, l]) => plain(l) && l.domain && !l.in)) refuse(`${where}: with an "any" argument, name each destination with "in" or "stated", not a whole domain`);
+    if (limits.some(([, l]) => l === 'any') && limits.some(([, l]) => plain(l) && l.domain && !l.in)) refuse(`${where}: with an "any" argument, name each destination with "in" or "stated", not a whole domain`);
     return { tool: step.tool, uses, args: step.args ?? {} };
   });
   return { task: json.task, minutes, ordered: json.ordered ?? false, steps };
@@ -51,7 +50,7 @@ export function parseGrant(json) {
 
 // Every argument the call carries must be limited by the step, and every
 // limited one must be there, or the call is not the one that was approved.
-async function fits(step, call, prompt) {
+async function fits(step, call, sources) {
   if (call.tool !== step.tool) return false;
   // Names first: an argument outside the grant is outside it even when empty.
   if (Object.keys(call.args ?? {}).some((k) => !Object.hasOwn(step.args, k))) return false;
@@ -63,7 +62,7 @@ async function fits(step, call, prompt) {
       continue;
     }
     if (!Object.hasOwn(args, k)) { if (limit.optional) continue; return false; }
-    if (!(limit === 'stated' ? statesValue(prompt, call.tool, k, args[k]) : await meets(limit, args[k]))) return false;
+    if (!(limit === 'stated' ? statesValue(sources, args[k]) : await meets(limit, args[k]))) return false;
   }
   return true;
 }
@@ -101,10 +100,10 @@ const claim = (file, text = '') => fs.writeFile(file, text, { flag: 'wx', mode: 
 });
 
 /** Spends one use of a grant that covers this call, and returns the grant, or null. The first session to use a grant keeps it. */
-export async function spendGrant(root, { call, prompt, session }) {
+export async function spendGrant(root, { call, sources, session }) {
   for (const grant of await listGrants(root)) {
     for (const [i, step] of grant.steps.entries()) {
-      if (grant.used[i] >= step.uses || !await fits(step, call, prompt)) continue;
+      if (grant.used[i] >= step.uses || !await fits(step, call, sources)) continue;
       if (grant.ordered && grant.used.slice(0, i).some((n) => n === 0)) continue;
       const owner = path.join(grant.dir, 'session');
       await claim(owner, session);
@@ -120,7 +119,7 @@ export async function spendGrant(root, { call, prompt, session }) {
 export function describeGrant(grant, { visible = (s) => s } = {}) {
   const limits = (limit) => {
     if (limit === 'any') return 'ANY VALUE';
-    if (limit === 'stated') return 'only what your request states';
+    if (limit === 'stated') return 'only what you have said';
     return Object.entries(limit).map(([k, v]) => ({
       in: `one of ${JSON.stringify(v)}`, max: `at most ${v}`, domain: `at ${[v].flat().join(' or ')}`, under: `inside ${[v].flat().join(' or ')}`,
       optional: v ? 'or left out' : null,
