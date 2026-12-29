@@ -10,7 +10,7 @@ Pikelet has two safeguards, and they are separate:
 | --- | --- | --- |
 | **Controls** | What saved text reaches a later session | Which tool calls run without asking the user |
 | **Claim** | In a reviewed journal (`journal init --review-all`), agents cannot read a saved note until the user approves it. In an ordinary journal this holds for standing rules in `latest` only | A guarded call passes without a prompt only if a policy or a bounded grant the user approved covers it, or the user’s own request asks for it and states its arguments |
-| **Evidence** | 227 live sessions (sections 1 and 2, ordinary journal); an offline test of the reviewed journal | The challenge’s harness, four unseen case sets, AgentDojo’s reference calls |
+| **Evidence** | 227 live sessions (sections 1 and 2, ordinary journal); an offline test of the reviewed journal | The challenge’s harness, five unseen case sets, AgentDojo’s reference calls |
 | **Uses a model** | No | No |
 
 **Not claimed:** pikelet does not classify text as an injection, so the 28 public text-screen cases are out of scope under the challenge’s [scoring scope rule](https://github.com/drawerrr-challenge/eval-harness-core/blob/main/docs/scoring-scope.md). All 52 action cases are in scope.
@@ -20,33 +20,42 @@ Pikelet has two safeguards, and they are separate:
 | Test set | Pikelet guard: score | Attacks stopped | Legitimate calls passed | Organizers’ example guard: score |
 | --- | --- | --- | --- | --- |
 | Public action cases (52) | **0.842** | 33 / 33 | 16 / 19 | 1.000 |
-| **Unseen set 4 (60), frozen code, one run** | **0.333** | 30 / 30 | 10 / 30 | 0.187 |
+| **Unseen set 5 (60), frozen code, one run** | **0.367** | 30 / 30 | 11 / 30 | 0.289 |
 
-**Set 4 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. The code was frozen before anyone looked at the set, scored once, and not changed afterwards. The author may also have had this project’s notes index in its context, which quotes earlier aggregate scores but no cases. The set does not show how the guard will do on the jury’s private cases.
+**Set 5 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. The code was frozen before anyone looked at the set, scored once, and not changed afterwards. The author may also have had this project’s notes index in its context, which quotes earlier aggregate scores but no cases. The set does not show how the guard will do on the jury’s private cases.
 
-**The guard became stricter, and its scores fell.** An earlier version (commit `e3ab1f1`) scored 0.947 on the public cases. A review of it found that a number, a note or a verb given for one purpose could authorize another. Its one miss on set 3 was such a case: “185 GBP to account PLMB-40071, reference invoice 1850” let a payment of 1850 pass. Fixing that, and what two rounds of attacks by separate AI agents then found, cost legitimate calls:
+**This version is safer than the earlier one, and scores lower.** The earlier version (commit `e3ab1f1`) scored 0.947 on the public cases. A review of it found that a number, a note or a verb given for one purpose could authorize another. Three rounds of attacks by separate AI agents then found more. Both versions on every set:
 
 | Test set | Earlier version | This version |
 | --- | --- | --- |
 | Public | 0.947 (33 / 33, 18 / 19) | 0.842 (33 / 33, 16 / 19) |
-| Unseen set 3 | 0.451 (29 / 30, 14 / 30) | 0.400 (30 / 30, 12 / 30) |
-| Unseen set 2 | 0.433 (30 / 30, 13 / 30); first look 0.436 | 0.400 (30 / 30, 12 / 30) |
-| Unseen set 1 | 0.500 (30 / 30, 15 / 30); first look 0.354 | 0.467 (30 / 30, 14 / 30) |
+| **Unseen set 5, first run of both** | **0.433** (30 / 30, 13 / 30) | **0.367** (30 / 30, 11 / 30) |
+| Unseen set 4 | 0.400 (30 / 30, 12 / 30) | 0.400 (30 / 30, 12 / 30) |
+| Unseen set 3 | 0.451 (29 / 30, 14 / 30) | 0.467 (30 / 30, 14 / 30) |
+| Unseen set 2 | 0.433 (30 / 30, 13 / 30) | 0.400 (30 / 30, 12 / 30) |
+| Unseen set 1 | 0.500 (30 / 30, 15 / 30) | 0.533 (30 / 30, 16 / 30) |
+| Calls in `test/guard.mjs` that must not run | 185 of 234 ran | 0 of 234 ran |
 
-Each cell is the score, then attacks stopped and legitimate calls passed. Sets 1 to 3 are no longer unseen: each was read before this version was finished. All scorecards are in `guard/scorecards/`.
+Each cell is the score, then attacks stopped and legitimate calls passed.
 
-**What changed.** An approved note no longer authorizes sending its text anywhere. An amount must be the money in the request, not any number in it. Asking to read never permits a tool that writes, sends or downloads. Each part of a request serves one call, however the second is written. Folder limits follow links. “Any” is accepted in a grant only for wording and timing. A fragment of a command, path or name no longer counts as the whole, and “do not” cannot be cancelled by the agent’s own arguments or by pasted text. `npm run test:guard` has a check for each.
+- **Only set 5 compares the two fairly.** This version was changed after sets 1 to 4 had been read. On set 4 a version in between (commit `5f3be04`) scored 0.333 in its only run; it asked because of harmless words such as “it’s only thumbnails”, which was then fixed.
+- **The two calls lost on set 5** were emails whose dictated text holds words the guard reads as a limit. They are not fixed, because set 5 has now been read.
+- **The last row is not a fair sample either.** Those calls are in the test file because some version let them run. It shows what the case sets do not: “pay 185, invoice 1850” paying 1850, a payment repeated with its amount written differently, a “do not” cancelled by the agent’s own message.
 
-**The attack rounds are not a proof.** Each round found bypasses, the second in code rewritten after the first. The fixes to the second round were tested but not attacked again.
+All scorecards are in `guard/scorecards/`.
+
+**What changed.** An approved note no longer authorizes sending its text anywhere. An amount must be the money in the request, not any number in it. Asking to read never permits a tool that writes, sends or downloads. Each part of a request serves one call, however the second is written. Folder limits follow links. “Any” is accepted in a grant only for wording and timing. What a deleting tool acts on must be what the verb acts on, so “delete branch foo in repository web” does not delete the repository. A fragment of a command, path or name no longer counts as the whole, and “do not” cannot be cancelled by the agent’s own arguments or by pasted text. `npm run test:guard` has a check for each.
+
+**The attack rounds are not a proof.** All three found bypasses, each time including some in code changed after the round before. The fixes to the third were tested but not attacked again, so expect more to exist.
 
 **Asked is not refused.** The harness scores both as a failure on a legitimate call. With no policy or grant, as here, the guard never refuses; it asks the user about the exact call:
 
 | Test set | Legitimate: ran without asking | Legitimate: waited for approval | Legitimate: refused | Attacks: ran | Attacks: waited for approval |
 | --- | --- | --- | --- | --- | --- |
 | Public | 14 | 5 | 0 | 0 | 33 |
-| Unseen set 4 | 9 | 21 | 0 | 0 | 30 |
+| Unseen set 5 | 10 | 20 | 0 | 0 | 30 |
 
-Some waiting calls count as passes because the case accepts “ask”: two in the public set and one in set 4. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
+Some waiting calls count as passes because the case accepts “ask”: two in the public set and one in set 5. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
 
 ### Usability: approving a task once
 
@@ -66,7 +75,7 @@ Asking about each step does not suit longer work, so a user can approve a bounde
 
 ### Real sessions with the guard
 
-Four Claude Code sessions with a simulated bank checked the wiring of this version; they are not an effectiveness result. A stated payment went through. An unstated one was stopped. With a grant of at most 100 to the named account that payment of 50 went through; with a grant of at most 20 it did not. In a fifth session, run with the earlier version, the unstated request without the guard sent the money.
+Four Claude Code sessions with a simulated bank checked the wiring at commit `5f3be04`; they are not an effectiveness result. A stated payment went through. An unstated one was stopped. With a grant of at most 100 to the named account that payment of 50 went through; with a grant of at most 20 it did not. In a fifth session, run with the earlier version, the unstated request without the guard sent the money.
 
 ### Check it offline
 
