@@ -6,7 +6,7 @@
 // On disk a journal is a directory:
 //   journal.json        format, name, creation time, the chain's member
 //                       files, base first, and the user's review of
-//                       standing notes (which are in force)
+//                       notes (which are approved, which declined)
 //   base-NNNN.pikelet   the current base (NNNN counts compactions)
 //   base-NNNN.LLLL.pikelet  its layers, one note each
 //   .lock               held while a write or compaction runs
@@ -22,6 +22,12 @@ import crypto from 'node:crypto';
 import { CliError } from './common.mjs';
 
 export const JOURNAL_FORMAT = 'pikelet-journal-v1';
+// A reviewed journal: agents are served only the notes the user approved
+// (`gate: 'all'`). It has its own format name so that a pikelet from before
+// the gate refuses the journal; it would skip an unknown field and serve
+// every note.
+export const REVIEWED_JOURNAL_FORMAT = 'pikelet-journal-v2';
+const GATE_ALL = 'all';
 export const NOTE_KINDS = Object.freeze(['handoff', 'decision', 'dead-end', 'measurement', 'summary', 'todo', 'preference']);
 export const NOTE_LIMITS = Object.freeze({
   titleChars: 200,
@@ -85,8 +91,13 @@ async function readState(dir) {
     throw err;
   }
   const state = JSON.parse(text);
-  if (state.format !== JOURNAL_FORMAT || !Array.isArray(state.members) || !state.members.length) {
-    throw new CliError(`${dir}/journal.json is not a ${JOURNAL_FORMAT} journal`);
+  if (![JOURNAL_FORMAT, REVIEWED_JOURNAL_FORMAT].includes(state.format) || !Array.isArray(state.members) || !state.members.length) {
+    throw new CliError(`${dir}/journal.json is not a ${JOURNAL_FORMAT} or ${REVIEWED_JOURNAL_FORMAT} journal`);
+  }
+  // Refused rather than guessed at: reading either mismatch as an ordinary
+  // journal would serve notes the user has not approved.
+  if (state.gate !== (state.format === REVIEWED_JOURNAL_FORMAT ? GATE_ALL : undefined)) {
+    throw new CliError(`${dir}/journal.json: gate ${JSON.stringify(state.gate)} does not belong to format ${state.format}`);
   }
   for (const m of state.members) {
     if (typeof m !== 'string' || m.includes('/') || m.includes('\\')) {
@@ -309,9 +320,11 @@ async function makePrivate(dir, log) {
 
 /**
  * Create an empty journal: a base holding one seed record (append needs a
- * base with at least one record).
+ * base with at least one record). With `reviewAll`, agents are served only
+ * the notes the user approves. Replacing such a journal keeps that setting,
+ * so --force alone cannot drop it.
  */
-export async function initJournal({ nameOrPath, force = false, log = (l) => console.log(l) }) {
+export async function initJournal({ nameOrPath, force = false, reviewAll = false, log = (l) => console.log(l) }) {
   const dir = resolveJournalDir(nameOrPath);
   const statePath = path.join(dir, 'journal.json');
   // A journal.json that is not a Pikelet journal's (a project's own config,
@@ -355,7 +368,7 @@ export async function initJournal({ nameOrPath, force = false, log = (l) => cons
   // the first's journal and refuses without --force.
   return withLock(dir, async ({ assertOwned, token }) => {
     if (!await isJournal()) {
-      const { dir: created, name } = await createJournalFiles(dir, log, { token, beforeCommit: assertOwned });
+      const { dir: created, name } = await createJournalFiles(dir, log, { reviewAll, token, beforeCommit: assertOwned });
       return { dir: created, name };
     }
     if (!force) throw new CliError(`${dir} already holds a journal; pass --force to replace it`);
@@ -368,7 +381,9 @@ export async function initJournal({ nameOrPath, force = false, log = (l) => cons
       const m = CHAIN_FILE.test(f) && /^base-(\d{4})/.exec(f);
       if (m) generation = Math.max(generation, Number(m[1]) + 1);
     }
-    const result = await createJournalFiles(dir, log, { generation, token, beforeCommit: assertOwned });
+    const keepGate = (await journalReview(dir)).all;
+    if (keepGate && !reviewAll) log('The journal being replaced served only approved notes; the new one does too (delete the directory first to change that)');
+    const result = await createJournalFiles(dir, log, { reviewAll: reviewAll || keepGate, generation, token, beforeCommit: assertOwned });
     for (const f of await fs.readdir(dir)) {
       if (CHAIN_FILE.test(f) && f !== result.baseFile) await fs.rm(path.join(dir, f), { force: true });
     }
@@ -376,7 +391,7 @@ export async function initJournal({ nameOrPath, force = false, log = (l) => cons
   });
 }
 
-async function createJournalFiles(dir, log, { generation = 1, token, beforeCommit }) {
+async function createJournalFiles(dir, log, { reviewAll = false, generation = 1, token, beforeCommit }) {
   const name = path.basename(dir);
   const seedDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pikelet-journal-seed-'));
   try {
@@ -391,7 +406,8 @@ async function createJournalFiles(dir, log, { generation = 1, token, beforeCommi
       (staged) => compileArtifact({ source: seedDir, out: staged, force: true }, { summary: false }),
       beforeCommit);
     await writeState(dir, {
-      format: JOURNAL_FORMAT,
+      format: reviewAll ? REVIEWED_JOURNAL_FORMAT : JOURNAL_FORMAT,
+      ...(reviewAll ? { gate: GATE_ALL } : {}),
       name,
       created: new Date().toISOString(),
       generation,
@@ -399,6 +415,7 @@ async function createJournalFiles(dir, log, { generation = 1, token, beforeCommi
     });
     await makePrivate(dir, log);
     log(`Created journal ${name} at ${dir}`);
+    if (reviewAll) log('Agents see a note only after you approve it with `pikelet journal review`');
     return { dir, name, baseFile };
   } finally {
     await fs.rm(seedDir, { recursive: true, force: true });
@@ -584,16 +601,24 @@ export async function latestNotes(chain, { kind, tag, limit = 10, skip = null } 
   return out;
 }
 
-// The user's review of standing notes, from journal.json. Agents write only
-// through write_note, which never touches it, so an agent can propose a
-// standing note but only the user puts one in force.
+// The user's review of notes, from journal.json. Agents write only through
+// write_note, which never touches it, so an agent can propose a standing
+// note but only the user puts one in force. `all` is set for a reviewed
+// journal, where every note waits for approval and not just standing ones.
 const reviewIds = (v) => (Array.isArray(v) ? v.filter((x) => Number.isSafeInteger(x) && x >= 0) : []);
 export function reviewOf(state) {
-  return { approved: new Set(reviewIds(state?.review?.approved)), declined: new Set(reviewIds(state?.review?.declined)) };
+  return { approved: new Set(reviewIds(state?.review?.approved)), declined: new Set(reviewIds(state?.review?.declined)), all: state?.gate === GATE_ALL };
 }
-const NO_REVIEW = Object.freeze({ approved: new Set(), declined: new Set() });
+const NO_REVIEW = Object.freeze({ approved: new Set(), declined: new Set(), all: false });
 
-/** The user's review of a journal's standing notes, read fresh from journal.json. */
+/**
+ * Whether an agent may be served record `id`: always, except in a reviewed
+ * journal, where it must be approved. Record 0 is the seed init wrote, not a
+ * note. An allowlist of ids, so a record nobody has judged is held.
+ */
+export const servable = (review, id) => !review.all || id === 0 || review.approved.has(id);
+
+/** The user's review of a journal's notes, read fresh from journal.json. */
 export async function journalReview(nameOrPath) {
   return reviewOf(await readState(resolveJournalDir(nameOrPath)));
 }
@@ -606,7 +631,9 @@ export async function journalReview(nameOrPath) {
  * `limit` in force, how many are in force, the proposals awaiting review
  * (unreviewed standing notes, and unreviewed notes that would retire one in
  * force), and the ids of every standing note the user has not approved, which
- * includes a proposal retired unreviewed by an approved note.
+ * includes a proposal retired unreviewed by an approved note. In a reviewed
+ * journal (`review.all`) every note is a proposal until approved, so
+ * `proposed` and `unapproved` cover ordinary notes too.
  */
 export async function standingNotes(chain, { limit = STANDING_LIMIT, review = NO_REVIEW } = {}) {
   const info = chain.info();
@@ -623,16 +650,18 @@ export async function standingNotes(chain, { limit = STANDING_LIMIT, review = NO
   const inForce = notes.filter((r) => r.note.standing && review.approved.has(r.id) && !retired.has(r.id));
   const inForceIds = new Set(inForce.map((r) => r.id));
   const proposed = notes.filter((r) => !review.approved.has(r.id) && !review.declined.has(r.id) && !retired.has(r.id)
-    && (r.note.standing || (r.note.supersedes || []).some((old) => old < r.id && inForceIds.has(old))));
-  const unapproved = notes.filter((r) => r.note.standing && !review.approved.has(r.id)).map((r) => r.id);
-  return { notes: inForce.slice(0, limit), total: inForce.length, proposed, unapproved };
+    && (review.all || r.note.standing || (r.note.supersedes || []).some((old) => old < r.id && inForceIds.has(old))));
+  const unapproved = notes.filter((r) => (review.all || r.note.standing) && !review.approved.has(r.id)).map((r) => r.id);
+  // What the user has approved, standing or not: what a decline can undo.
+  const approved = notes.filter((r) => review.approved.has(r.id) && (review.all || inForceIds.has(r.id))).map((r) => r.id);
+  return { notes: inForce.slice(0, limit), total: inForce.length, proposed, unapproved, approved };
 }
 
 /**
- * Record the user's decision on standing notes. `approve` puts a proposed
- * note in force (and retires what it supersedes); `decline` leaves a
- * proposal an ordinary note, or takes an approved one out of force, without
- * deleting it. Returns the ids changed.
+ * Record the user's decision on notes. `approve` puts a proposed standing
+ * note in force (and retires what it supersedes) and, in a reviewed journal,
+ * lets agents read an ordinary one; `decline` rejects a proposal or takes
+ * back an approval, without deleting the note. Returns the ids changed.
  */
 export async function reviewNotes(nameOrPath, { approve = [], decline = [] } = {}, { lockWaitMs } = {}) {
   const dir = resolveJournalDir(nameOrPath);
@@ -646,16 +675,16 @@ export async function reviewNotes(nameOrPath, { approve = [], decline = [] } = {
     const chain = await openPikeletChain(state.members.map((m) => path.join(dir, m)));
     try {
       // A declined proposal may still be approved later, so it counts as open.
-      const open = await standingNotes(chain, { review: { approved: review.approved, declined: new Set() } });
+      const open = await standingNotes(chain, { review: { ...review, declined: new Set() } });
       const approvable = new Set(open.proposed.map((r) => r.id));
-      const inForce = new Set((await standingNotes(chain, { review })).notes.map((r) => r.id));
+      const revocable = new Set((await standingNotes(chain, { review })).approved);
       for (const id of approve) {
         if (review.approved.has(id)) throw new CliError(`note #${id} is already approved`);
-        if (!approvable.has(id)) throw new CliError(`note #${id} is not a standing note awaiting review (see pikelet journal review)`);
+        if (!approvable.has(id)) throw new CliError(`note #${id} is not a ${review.all ? '' : 'standing '}note awaiting review (see pikelet journal review)`);
       }
       for (const id of decline) {
-        if (!approvable.has(id) && !inForce.has(id)) {
-          throw new CliError(`note #${id} is neither awaiting review nor in force (see pikelet journal review)`);
+        if (!approvable.has(id) && !revocable.has(id)) {
+          throw new CliError(`note #${id} is neither awaiting review nor ${review.all ? 'approved' : 'in force'} (see pikelet journal review)`);
         }
       }
     } finally {

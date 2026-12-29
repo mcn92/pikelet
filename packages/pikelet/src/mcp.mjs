@@ -34,7 +34,7 @@ import readline from 'node:readline';
 import crypto from 'node:crypto';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
 import {
-  NOTE_KINDS, STANDING_LIMIT, resolveJournalDir, journalMembers, shapeNote, appendNote, latestNotes, standingNotes, journalReview,
+  NOTE_KINDS, STANDING_LIMIT, resolveJournalDir, journalMembers, shapeNote, appendNote, latestNotes, standingNotes, journalReview, servable,
 } from './journal.mjs';
 import { terminalSafe } from './terminal-text.mjs';
 import { GOLDEN_K, goldenMalformed, goldenPasses } from './goldens.mjs';
@@ -90,7 +90,8 @@ function journalToolDefinitions(journalName) {
         + 'and specific. When a note replaces or retires earlier ones, list their ids in `supersedes` (a '
         + 'standing note is retired only when the user approves the note that supersedes it). Do not copy passages from other packs — cite them in `sources` with the pack '
         + 'identity and record id a search returned. Never record secrets, credentials, or anything the '
-        + 'user asked not to be kept. The server sets the time, your client name and the session; the '
+        + 'user asked not to be kept. In a reviewed journal (list_packs shows reviewed: true) every note, '
+        + 'standing or not, is held until the user approves it: you cannot read it back. The server sets the time, your client name and the session; the '
         + 'note is labelled agent-written and unverified wherever it is read. Returns the note\'s '
         + 'citation (journal identity, record id).',
       inputSchema: {
@@ -286,6 +287,20 @@ function resolvePack(packs, requested, toolName, { single = false } = {}) {
   return [...packs.keys()];
 }
 
+// A reviewed journal serves an agent only the notes the user approved, by
+// whichever tool it asks. Read on every call: an approval changes
+// journal.json and no chain member, so a remount would not notice. Returns
+// query options, empty for every other pack.
+async function reviewedOnly(mounted) {
+  if (!mounted.journal) return {};
+  // Unreadable: a journal mounted as reviewed serves nothing, and searches
+  // of the other packs go on. An ordinary one has nothing to withhold.
+  const review = await journalReview(mounted.journal.dir)
+    .catch(() => ({ all: mounted.journal.reviewed, approved: new Set() }));
+  return review.all ? { exclude: (id) => !servable(review, id) } : {};
+}
+const REVIEWED_NOTE = 'This journal serves only notes the user has approved; the rest are held for `pikelet journal review`.';
+
 async function callSearch(packs, args) {
   if (typeof args?.query !== 'string' || !args.query.trim()) {
     throw new Error('search: query must be a non-empty string');
@@ -306,11 +321,13 @@ async function callSearch(packs, args) {
   const sections = [];
   for (const name of names) {
     const mounted = packs.get(name);
-    const out = await mounted.search.query(args.query, { k });
+    const gate = await reviewedOnly(mounted);
+    const out = await mounted.search.query(args.query, { k, ...gate });
     sections.push({
       pack: name,
       packIdentity: mounted.identity,
       ...(mounted.journal ? { journal: true } : {}),
+      ...(gate.exclude ? { reviewed: true, reviewedNote: REVIEWED_NOTE } : {}),
       ...(out.grounding ? {
         grounding: {
           recordId: out.grounding.recordId,
@@ -345,6 +362,11 @@ async function callGetRecord(packs, args) {
     throw new Error('get_record: pack is required when more than one pack is mounted');
   }
   const mounted = packs.get(names[0]);
+  // The same refusal for a held, a declined and an absent id, before the
+  // record is read.
+  if ((await reviewedOnly(mounted)).exclude?.(args.id)) {
+    throw new Error(`get_record: #${args.id} is not a note the user has approved. ${REVIEWED_NOTE}`);
+  }
   const record = await mounted.search.record(args.id);
   const shaped = provenanced(names[0], mounted.identity, { ...record, id: args.id });
   delete shaped.distance;
@@ -391,6 +413,8 @@ export async function callVerifyPack(packs, args) {
   // that expects a record a layer tombstoned or superseded tests a corpus the
   // chain no longer serves, so it is skipped with that reason, not failed.
   const baseScoped = evaluation?.evaluationScope === 'base';
+  // A failing golden names the records it got, so held notes stay out here too.
+  const gate = await reviewedOnly(mounted);
   const skipped = [];
   for (const golden of goldens) {
     // One that cannot be run is a broken test, so it fails by name; skipping
@@ -420,7 +444,7 @@ export async function callVerifyPack(packs, args) {
         continue;
       }
     }
-    const out = await mounted.search.query(golden.text, { k: GOLDEN_K });
+    const out = await mounted.search.query(golden.text, { k: GOLDEN_K, ...gate });
     const pass = goldenPasses(golden, out.results);
     goldenResults.push({ text: golden.text, pass, ...(pass ? {} : { got: out.results.slice(0, 3).map((r) => ({ id: r.id, title: r.title })) }) });
   }
@@ -465,7 +489,9 @@ export async function callVerifyPack(packs, args) {
   };
 }
 
-function callListPacks(packs, mountFailures = [], mounting = []) {
+async function callListPacks(packs, mountFailures = [], mounting = []) {
+  const reviewed = new Set();
+  for (const [name, mounted] of packs) if ((await reviewedOnly(mounted)).exclude) reviewed.add(name);
   return {
     // Packs the server was asked to mount but could not: named so a model
     // does not read a missing pack's silence as "the corpus lacks this".
@@ -494,6 +520,7 @@ function callListPacks(packs, mountFailures = [], mounting = []) {
         hybridLexical: info.lexical !== null,
         sampleQueries: (info.sampleQueries || []).slice(0, 5),
         ...(mounted.journal ? { journal: true, writable: true, notes: 'agent-written and unverified' } : {}),
+        ...(reviewed.has(name) ? { reviewed: true, reviewedNote: REVIEWED_NOTE } : {}),
         ...(isChain ? {
           chain: true,
           layers: info.layers,
@@ -529,7 +556,7 @@ async function mountJournal(packs, dir, { log, name = null }) {
     let n = 2;
     while (packs.has(packName)) packName = `journal-${n++}`;
   }
-  packs.set(packName, { search, identity: info.identity, file: dir, remote: false, chain: true, journal: { dir, members } });
+  packs.set(packName, { search, identity: info.identity, file: dir, remote: false, chain: true, journal: { dir, members, reviewed: (await journalReview(dir)).all } });
   log(`mounted ${packName} as the writable journal (${info.liveRecords} live records, identity ${info.identity.slice(0, 12)}…) from ${dir}`);
   return packName;
 }
@@ -622,6 +649,9 @@ async function callWriteNote(packs, journalName, session, args, log, client = se
     }
     return out;
   });
+  // The note is on disk, so a review that cannot be read must not report the
+  // write as failed.
+  const held = await journalReview(mounted.journal.dir).then((r) => r.all, () => mounted.journal.reviewed);
   return {
     written: true,
     citation: { pack: journalName, id: written.id, identity: written.identity },
@@ -630,6 +660,11 @@ async function callWriteNote(packs, journalName, session, args, log, client = se
       standing: 'proposed',
       standingNote: 'Proposed as a standing note: later sessions are shown it as one only after the user approves it '
         + 'with `pikelet journal review`. Tell the user you proposed it.',
+    } : {}),
+    ...(held ? {
+      review: 'held',
+      reviewNote: 'Held: no session, this one included, can read this note until the user approves it with '
+        + '`pikelet journal review`. Tell the user it is waiting. Do not write it again.',
     } : {}),
     note: 'Cite this note as (pack, id): the id stays this note\'s id as the journal grows and compacts. '
       + 'identity is the journal head this write produced; compaction replaces that head, so it dates '
@@ -686,7 +721,8 @@ async function callLatest(packs, journalName, args) {
   // is how an injected instruction would ask to be followed, and its text in
   // a session's context reaches the model whatever label it carries.
   // Declined notes, and proposals an approved note retired unreviewed, stay
-  // out of the same automatic context.
+  // out of the same automatic context. In a reviewed journal every unapproved
+  // note is a proposal, so all of them are hidden here.
   const proposed = standingAll.proposed;
   const hidden = new Set([...review.declined, ...standingAll.unapproved, ...proposed.map((r) => r.id)]);
   const notes = args.standing ? [] : await latestNotes(chain, { kind: args.kind, tag: args.tag, limit, skip: hidden });
@@ -706,7 +742,10 @@ async function callLatest(packs, journalName, args) {
       } : {}),
     } : {}),
     ...(proposed.length ? {
-      standingProposed: `${proposed.length} proposed standing note(s) await the user's review and are not in force; `
+      [review.all ? 'heldForReview' : 'standingProposed']: review.all
+        ? `${proposed.length} note(s) await the user's review and cannot be read by any tool until approved. `
+        + 'The user reviews them with `pikelet journal review`.'
+        : `${proposed.length} proposed standing note(s) await the user's review and are not in force; `
         + 'latest does not show their content. The user reviews them with `pikelet journal review`.',
     } : {}),
     ...(args.standing ? {} : { notes: notes.filter((r) => !shown.has(r.id)).map(item) }),
@@ -1351,7 +1390,7 @@ export async function runMcpServer({ packPaths, journal = null, openPack, server
               result.mountingNote = 'These packs had not finished mounting and were not searched. '
                 + 'Search again shortly, or call list_packs to see when they are ready.';
             }
-          } else if (toolName === 'list_packs') result = callListPacks(packs, mountFailures, stillMounting());
+          } else if (toolName === 'list_packs') result = await callListPacks(packs, mountFailures, stillMounting());
           else if (toolName === 'get_record') result = await callGetRecord(packs, args);
           else if (toolName === 'verify_pack') result = await callVerifyPack(packs, args);
           else if (toolName === 'write_note' && journalName) result = await callWriteNote(packs, journalName, session, args, log, modern ? requestClient(params) : session.client);

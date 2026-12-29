@@ -190,7 +190,7 @@ export const COMMAND_FLAGS = {
     'include', 'exclude', 'max-pages'],
   compact: ['head', 'out', 'force'],
   rebase: ['layer', 'onto', 'old-parent', 'on-conflict', 'on-foreign', 'out', 'parent-locator', 'force'],
-  journal: ['force', 'kind', 'tag', 'limit', 'approve', 'decline'],
+  journal: ['force', 'review-all', 'kind', 'tag', 'limit', 'approve', 'decline'],
   doctor: [],
 };
 const ANY_COMMAND_FLAGS = new Set(['help', 'h', 'version']);
@@ -394,7 +394,8 @@ journal init creates one (one seed record), journal list prints its
 notes, journal compact folds its layers into one base (writes do this on
 their own every 8 notes). An agent's standing note is a proposal until
 journal review --approve puts it in force; journal remove deletes a note's
-text from the journal's files and keeps its id.`,
+text from the journal's files and keeps its id. In a journal created with
+--review-all, agents can read no note at all until you approve it.`,
   append: `Usage:
   pikelet append --parent <file|url> [--parent ...] [--source <path|url> ...]
                  [--remove <id> ...] [--supersede <id>=<path> ...] --out layer.pikelet
@@ -413,7 +414,7 @@ ${LAYER_TEXT}`,
 
 ${LAYER_TEXT}`,
   journal: `Usage:
-  pikelet journal init <name|dir> [--force]
+  pikelet journal init <name|dir> [--review-all] [--force]
   pikelet journal list <name|dir> [--kind <kind>] [--tag <tag>] [--limit <n>]
   pikelet journal review <name|dir> [--approve <id> ...] [--decline <id> ...]
   pikelet journal remove <name|dir> <id>
@@ -427,7 +428,8 @@ journal init creates one (one seed record), journal list prints its
 notes, journal compact folds its layers into one base (writes do this on
 their own every 8 notes). An agent's standing note is a proposal until
 journal review --approve puts it in force; journal remove deletes a note's
-text from the journal's files and keeps its id.`,
+text from the journal's files and keeps its id. In a journal created with
+--review-all, agents can read no note at all until you approve it.`,
   doctor: `Usage:
   pikelet doctor <url>
 
@@ -442,7 +444,7 @@ function printHelp(command) {
 }
 
 export const BOOLEAN_FLAGS = new Set([
-  'force', 'verbose',
+  'force', 'verbose', 'review-all',
   'help', 'h', 'version',
   // query
   'json',

@@ -132,6 +132,21 @@ first.
   before this are proposals until approved; run `pikelet journal review`.
   `latest` reports a listed note's `standing` as a review status such as
   `approved` (it was `true`).
+- **`pikelet journal init --review-all` creates a reviewed journal.** Agents
+  can read only the notes the user approved, ordinary ones included. In
+  other journals an agent's ordinary note reaches later sessions without
+  review, and `search` and `get_record` return proposals. In a reviewed one
+  `latest`, `search`, `get_record` and `verify_pack` all withhold them, and
+  held notes are left out before ranking, so they cannot crowd out approved
+  ones. The setting is made at creation, `init --force` keeps it, and
+  `journal.json` takes the format name `pikelet-journal-v2`, which earlier
+  versions refuse to open. `npm run test:journal-gate` tests it offline.
+- **`pikelet journal review` prints each note whole.** It cut the body at 240
+  characters and left out the repository anchors and sources, so a user
+  could approve text they had not been shown. Invisible and
+  direction-changing characters are printed as code points. A decline
+  message no longer says the note stays an ordinary note, and rules past the
+  newest 200 in force can now be declined.
 - **Standing notes are described to the model as context to weigh.** The
   tool text said a standing note "binds all later work" and told the model
   to "check your plan against them"; it now says they are recorded context

@@ -145,6 +145,19 @@ data-handling terms. With a local model they stay on your machine.
   vector from the journal's files (the record at its id becomes a stub, and
   the journal is compacted before the command returns); it does not erase
   copies made elsewhere, such as backups, or the bytes of deleted files.
+- **An ordinary journal gates standing notes only.** Its other notes reach
+  later sessions unreviewed, and `search` and `get_record` return proposals.
+  A journal created with `pikelet journal init --review-all` serves agents
+  only the notes the user approved, whichever tool asks. Choose it when
+  sessions that write the journal also read untrusted text.
+- **The review binds agents that have only MCP tools.** Approval is a CLI
+  command and a file the user can write. An agent with a shell or file tools
+  under the same account can run `pikelet journal review --approve`, edit
+  `journal.json` or read the journal's files. Deny it those commands and
+  paths in the host's permissions, or run it as another user. Mounting a
+  journal's own files with `--pack` also bypasses the review.
+- **The journal decides what a session reads, not what it does.** Pikelet does
+  not see or authorize calls to other tools.
 - `pikelet mcp install` is a CLI command, not a tool. It writes `.mcp.json`
   or the Claude Desktop config.
 

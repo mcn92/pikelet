@@ -331,6 +331,7 @@ npx pikelet journal init myproject          # ~/.pikelet/journals/myproject/
 npx pikelet mcp install --client claude-code --pack ./docs.pikelet --journal myproject
 npx pikelet journal list myproject          # read what the agents wrote
 npx pikelet journal review myproject        # approve or decline proposed standing notes
+npx pikelet journal init strict --review-all  # agents can read only the notes you approve
 ```
 
 With `--journal`, the server adds two tools. `write_note(kind, title,
@@ -346,6 +347,13 @@ with every standing note in force, so a project's ground rules do not
 scroll away. `pikelet journal remove <journal> <id>` deletes a note's text
 from the journal's files and leaves a stub at its id. Journal notes also come back from `search` and `get_record`,
 always marked `agentWritten` and unverified.
+
+Ordinary notes reach later sessions without review. If the sessions that
+write the journal also read untrusted text, create it with `--review-all`:
+then every note, handoffs included, is withheld from `latest`, `search` and
+`get_record` until you approve it. The review binds agents that have only MCP
+tools; an agent with a shell under your account could run the approval itself,
+so deny it `pikelet journal` and the journal's directory.
 
 Several sessions can share one journal. Writes queue on a lock file (a
 writer waits up to 30 s for another to finish), and a running server picks

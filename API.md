@@ -262,7 +262,7 @@ not take is refused, not ignored, even when another command takes it.
 | `compile --conversations <file\|folder>` | experimental: the record shape and the redaction rules may change |
 | `compile --sentence-windows <n>` | experimental |
 | `append --assert-ingest <file>` | experimental |
-| `journal init\|list\|review\|remove\|compact` with `--force`, `--kind`, `--tag`, `--limit`, `--approve`, `--decline` | experimental, with the journal format ([docs/agent-journal.md](docs/agent-journal.md)) |
+| `journal init\|list\|review\|remove\|compact` with `--force`, `--review-all`, `--kind`, `--tag`, `--limit`, `--approve`, `--decline` | experimental, with the journal format ([docs/agent-journal.md](docs/agent-journal.md)) |
 | `mcp --journal` and `mcp install --journal` | experimental |
 
 **`query --json`** prints the `search` tool's result (section 7) unchanged,
@@ -308,7 +308,8 @@ they apply, `tombstoned`, `layer`, `supersededBy`, `currentSuccessor`,
 `--journal`, the experimental tools `write_note` and `latest` are offered too
 ([docs/agent-journal.md](docs/agent-journal.md)), and the journal's fields
 in other results are experimental with them: `journal` and `journalNote` in
-`search`, and `journal`, `writable` and `notes` in `list_packs`.
+`search`, `journal`, `writable` and `notes` in `list_packs`, and `reviewed`
+and `reviewedNote` in both.
 
 A tool result's text is the JSON object above. New fields may appear in any
 release; a client should ignore those it does not know. Tool descriptions are

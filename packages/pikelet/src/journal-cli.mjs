@@ -20,9 +20,33 @@ function noteId(raw, what) {
   return Number(text);
 }
 
+// Characters a terminal shows as nothing or acts on: controls, and the
+// invisible and direction-changing ones a note could hide text with. A model
+// reads them, so the reviewer sees them, as their code points.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu;
+const visible = (text) => String(text).replace(/\r\n/g, '\n')
+  .replace(INVISIBLE, (c) => (c === '\n' || c === '\t' ? c : `\\u{${c.codePointAt(0).toString(16)}}`));
+
+// Everything an agent will be served once the note is approved, uncut: the
+// body, and the anchors and sources, which are the writer's text too. Every
+// line after the first is indented, so a body cannot pass for another note.
+function printForReview(r, status) {
+  const n = r.note;
+  const lines = [
+    `by ${n.authoredBy?.client ?? 'unknown'}${n.authoredBy?.clientVersion ? ` ${n.authoredBy.clientVersion}` : ''}`,
+    ...(n.tags?.length ? [`tags: ${n.tags.join(', ')}`] : []),
+    ...(n.supersedes?.length ? [`supersedes: ${n.supersedes.map((id) => `#${id}`).join(', ')}`] : []),
+    ...Object.entries(n.repo ?? {}).map(([key, v]) => `repo ${key}: ${[].concat(v).join(', ')}`),
+    ...(n.sources ?? []).map((s) => `source: ${s.pack ? `${s.pack} ` : ''}${s.identity} #${s.id}`),
+    ...String(r.text || '').split('\n').slice(1),
+  ];
+  printLine(`\n#${r.id}  ${n.created}  ${n.kind}${n.standing ? '  standing' : ''} (${status})  ${visible(r.title).replace(/\n/g, ' ')}`);
+  for (const line of visible(lines.join('\n')).split('\n')) printLine(`    ${line}`);
+}
+
 function printNote(r, standing) {
   const n = r.note;
-  printLine(`\n#${r.id}  ${n.created}  ${n.kind}${standing ? `  standing (${standing})` : ''}  ${r.title}`);
+  printLine(`\n#${r.id}  ${n.created}  ${n.kind}${standing ? `  ${r.note.standing ? 'standing ' : ''}(${standing})` : ''}  ${r.title}`);
   printLine(`    by ${n.authoredBy?.client ?? 'unknown'}${n.tags?.length ? `  tags: ${n.tags.join(', ')}` : ''}`
     + `${n.supersedes?.length ? `  supersedes: ${n.supersedes.map((id) => `#${id}`).join(', ')}` : ''}`);
   const body = String(r.text || '').split('\n').slice(1).join(' ');
@@ -41,7 +65,7 @@ export async function runJournalCommand(positionals, flags) {
       : `pikelet journal ${sub} takes one journal; got ${[target, ...rest].join(' ')}`);
   }
   if (sub === 'init') {
-    await initJournal({ nameOrPath: target, force: flags.force === true });
+    await initJournal({ nameOrPath: target, force: flags.force === true, reviewAll: flags['review-all'] === true });
     return;
   }
   if (sub === 'compact') {
@@ -59,8 +83,9 @@ export async function runJournalCommand(positionals, flags) {
     const decline = [].concat(flags.decline ?? []).map((v) => noteId(v, '--decline'));
     if (approve.length || decline.length) {
       await reviewNotes(target, { approve, decline });
-      for (const id of approve) printLine(`Approved #${id}: later sessions are shown it as a standing note.`);
-      for (const id of decline) printLine(`Declined #${id}: it stays in the journal as an ordinary note.`);
+      const { all } = await journalReview(target);
+      for (const id of approve) printLine(`Approved #${id}: ${all ? 'agents can now read it, and a standing note is listed first.' : 'later sessions are shown it as a standing note.'}`);
+      for (const id of decline) printLine(`Declined #${id}: it stays in the journal, ${all ? 'and agents cannot read it.' : 'and latest leaves it out.'}`);
       return;
     }
     const review = await journalReview(target);
@@ -68,16 +93,19 @@ export async function runJournalCommand(positionals, flags) {
     try {
       const standing = await standingNotes(chain, { review, limit: Number.MAX_SAFE_INTEGER });
       printLine(`${dir}: ${standing.total} standing note(s) in force, ${standing.proposed.length} awaiting review`);
+      if (review.all) printLine('Agents can read only the notes you approve.');
       if (standing.proposed.length) {
-        printLine('\nAwaiting review (an agent proposed these; none is shown to later sessions as standing until approved):');
-        for (const r of standing.proposed) printNote(r, r.note.standing ? 'proposed' : null);
+        printLine(review.all
+          ? '\nAwaiting review (an agent wrote these; no agent can read them until approved):'
+          : '\nAwaiting review (an agent proposed these; none is shown to later sessions as standing until approved):');
+        for (const r of standing.proposed) printForReview(r, 'proposed');
       }
       if (standing.notes.length) {
         printLine('\nIn force (listed first to every session that calls latest):');
-        for (const r of standing.notes) printNote(r, 'approved');
+        for (const r of standing.notes) printForReview(r, 'approved');
       }
       printLine('\npikelet journal review <journal> --approve <id> puts a proposal in force (and retires the notes it supersedes);'
-        + ' --decline <id> leaves it an ordinary note, or takes an approved one out of force;'
+        + ' --decline <id> rejects it, or takes back an approval;'
         + ' pikelet journal remove <journal> <id> deletes a note.');
     } finally {
       await chain.close();
@@ -97,7 +125,7 @@ export async function runJournalCommand(positionals, flags) {
     const info = chain.info();
     printLine(`${dir}: ${notes.length} note(s) shown, ${info.liveRecords - 1} in the journal, identity ${info.identity.slice(0, 12)}…`);
     for (const r of notes) {
-      const status = !r.note.standing ? null : review.approved.has(r.id) ? 'approved' : review.declined.has(r.id) ? 'declined' : 'proposed';
+      const status = !r.note.standing && !review.all ? null : review.approved.has(r.id) ? 'approved' : review.declined.has(r.id) ? 'declined' : 'proposed';
       printNote(r, status);
     }
   } finally {

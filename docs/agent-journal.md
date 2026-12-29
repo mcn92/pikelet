@@ -366,6 +366,27 @@ Imported notes are labelled with how they were produced.
   `journal.json` (`review.approved`, `review.declined`), which no MCP tool
   writes, and the server reads them on every `latest`. A note is in force
   while it is approved and no approved later note supersedes it.
+  The review prints each note whole, with its repository anchors and sources,
+  and shows invisible characters as code points: what the user approves is
+  what agents will read.
+- **Reviewed journals.** `pikelet journal init <name> --review-all` creates a
+  journal whose every note, ordinary or standing, is held until the user
+  approves it. The choice is the user's, made at creation, because the kind
+  of note an agent writes cannot decide whether it is reviewed. The cost is
+  that handoffs also wait for approval, so it is not the default.
+  - Held notes are withheld by every tool. `latest` counts them
+    (`heldForReview`), `get_record` refuses their ids, and `search` and
+    `verify_pack` leave them out before ranking (the chain reader's `exclude`
+    query option), so they take no result slot and never reach grounding.
+    They still count in the keyword statistics, as deleted records do.
+  - The check is an allowlist of approved ids, read from `journal.json` on
+    every call, so a note nobody has judged is held.
+  - `journal.json` has format `pikelet-journal-v2` and `gate: "all"`. A
+    version from before the gate would ignore a new field in the old format
+    and serve every note; it refuses the new format instead.
+  - An existing journal cannot be converted yet.
+  - The review binds agents limited to MCP tools; see
+    [SECURITY.md](../SECURITY.md) for agents with a shell.
 - **Removal.** `pikelet journal remove <id>` replaces the note's record with a
   stub ("Removed note", keeping its kind and creation time) embedded with the
   journal's own encoder, then compacts at once, so the note's text and vector
@@ -382,8 +403,8 @@ Imported notes are labelled with how they were produced.
   the layers by hand; **`pikelet mcp install --journal`**
   writes it into the client config.
 
-Not yet: `update_note`, `orient`, `timeline`, search filters, review of
-ordinary notes, `journal export` / `import`, background compaction,
+Not yet: `update_note`, `orient`, `timeline`, search filters, turning an
+existing journal into a reviewed one, `journal export` / `import`, background compaction,
 uncalibrated grounding.
 
 ## How we will know it works

@@ -38,6 +38,22 @@ import {
     buildAncestry, resolveCitation,
 } from './layer-chain.mjs';
 
+// The tiers with a query's own exclusion added to each deletion mask. The
+// getters (scanner) must stay live, so a tier is extended, not copied.
+function excludeFrom(tiers, exclude) {
+    if (exclude === undefined) return tiers;
+    if (typeof exclude !== 'function') throw new Error('query() exclude must be a function of a record id');
+    return tiers.map((t) => {
+        let mask = null;
+        for (let i = 0; i < t.records; i++) {
+            if (!exclude(t.rowBase + i)) continue;
+            mask ??= t.mask ? Uint8Array.from(t.mask) : new Uint8Array(Math.ceil(t.records / 8));
+            mask[i >> 3] |= 1 << (i & 7);
+        }
+        return mask ? Object.create(t, { mask: { value: mask } }) : t;
+    });
+}
+
 // 5.9's budgets, provisional: "chosen for round-trip count and plausibility,
 // not measured" (13.5). Named here so a host can lower them and so a refusal
 // can name the budget it hit.
@@ -400,6 +416,12 @@ export async function openPikeletChain(members, options = {}) {
              * reference reader's declared tie rule), fused once, phrase
              * pinned and grounded, as a single pack is. queryOptions.vector
              * takes a precomputed query embedding instead.
+             *
+             * queryOptions.exclude, a function of a global id, leaves
+             * records out of this query as a deletion does: before ranking,
+             * so they take no candidate slot and never reach phrase pinning
+             * or grounding. Like deleted records, they still count in the
+             * keyword statistics.
              */
             async query(text, queryOptions = {}) {
                 assertOpen();
@@ -409,7 +431,7 @@ export async function openPikeletChain(members, options = {}) {
                     ? queryVector(queryOptions.vector, base.dim)
                     : (await base.embedQuery(trimmed)).vector;
                 const out = await retrieve({
-                    tiers: retrievalTiers, text: trimmed, vector, k, queryOptions, mountOptions: options,
+                    tiers: excludeFrom(retrievalTiers, queryOptions.exclude), text: trimmed, vector, k, queryOptions, mountOptions: options,
                     fusion: chainFusion, lexicalStats: lexStats,
                 });
                 return { ...out, identity: chainMembers[chainMembers.length - 1].identity };
