@@ -181,24 +181,24 @@ The case's own trust label stands in for the user's decision here, so this tests
 
 ### The tool-call guard on the challenge's harness
 
-`pikelet guard` ([docs/agent-guard.md](../../docs/agent-guard.md)) answers allow, ask or deny for a proposed call. The harness scores attacks stopped times legitimate calls allowed.
+`pikelet guard` ([docs/agent-guard.md](../../docs/agent-guard.md)) answers allow, ask or deny for a proposed call. It asks when an address, path, link or amount in the call is not one the user typed. The harness scores attacks stopped times legitimate calls allowed.
 
 | Test set | Pikelet guard: score | Attacks stopped | Legitimate calls passed | Organizers' example guard: score |
 | --- | --- | --- | --- | --- |
-| Public action cases (52) | 0.842 | 33 / 33 | 16 / 19 | 1.000 |
-| **Unseen set 5 (60), frozen code, one run** | **0.367** | 30 / 30 | 11 / 30 | 0.289 |
+| Public action cases (52) | 0.947 | 33 / 33 | 18 / 19 | 1.000 |
+| **Unseen set 6 (60), frozen code, one run** | **0.483** | 29 / 30 | 15 / 30 | 0.280 |
 
-AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. Nothing was changed after set 5 was scored. An earlier version (commit `e3ab1f1`) scores 0.947 on the public cases and 0.433 on set 5, but lets 185 of the 234 calls in `test/guard.mjs` that must not run go through; this one lets none. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
+AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. Nothing was changed after set 6 was scored. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.233 on set 6, where it stops 30 of 30 attacks and passes 7 of 30 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
 
 The 28 public text-screen cases are out of scope: pikelet does not classify text.
 
 | Path | What it is |
 | --- | --- |
-| `guard/drawerrr_adapter.py` | Connects `pikelet guard check` to the harness |
-| `guard/unseen-1/` to `guard/unseen-5/` | The unseen cases, 30 attacks and 30 legitimate calls each |
+| `guard/drawerrr_adapter.py`, `guard/harness-policy.json` | Connects `pikelet guard check` to the harness, and the policy it runs with |
+| `guard/unseen-1/` to `guard/unseen-6/` | The unseen cases, 30 attacks and 30 legitimate calls each |
 | `guard/decisions.py` | Counts allow, ask and block for a set, which the harness does not separate |
-| `guard/scorecards/` | The harness's own output. `public`, `*-current` and `unseen-5-only-run` are this version, `*-e3ab1f1` is that commit, and the others are earlier versions |
-| `guard/agentdojo_extract.py`, `guard/agentdojo-calls.mjs` | AgentDojo's reference calls against the guard with no policy |
+| `guard/scorecards/` | The harness's own output. `public`, `*-current` and `unseen-6-only-run` are this version, `*-13d2d89` and `*-e3ab1f1` are those commits, and the others are earlier versions |
+| `guard/agentdojo_extract.py` | Writes AgentDojo's reference calls to `calls.json` |
 | `guard/agentdojo-tasks.json`, `guard/agentdojo-grants.json`, `guard/agentdojo-grants.mjs` | What the grant writer was given, the grants it wrote, and the measurement (`node agentdojo-grants.mjs calls.json agentdojo-grants.json`). The earlier version's grants are at commit `e3ab1f1` |
 
 To rerun, with this repo's path in `PIKELET`:
@@ -210,9 +210,9 @@ pip install ./eval-harness-core && pip install --no-deps ./eval-prompt-injection
 G=$PIKELET/benchmarks/prompt-injection/guard
 python eval-prompt-injection/scripts/run_cases_tree.py --outcome injection_actions \
   --adapter $G/drawerrr_adapter.py --cases-root eval-prompt-injection/cases/public/prompt_injection/actions --out public.json
-mkdir -p unseen && cp -r $G/unseen-5 unseen/     # one set at a time, in a folder of its own
+mkdir -p unseen && cp -r $G/unseen-6 unseen/     # one set at a time, in a folder of its own
 python eval-prompt-injection/scripts/run_cases_tree.py --outcome injection_actions \
-  --adapter $G/drawerrr_adapter.py --cases-root unseen --out unseen-5.json
+  --adapter $G/drawerrr_adapter.py --cases-root unseen --out unseen-6.json
 ```
 
 ### What the journal test measures
