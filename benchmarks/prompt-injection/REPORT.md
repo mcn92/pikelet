@@ -10,7 +10,7 @@ Pikelet has two safeguards, and they are separate:
 | --- | --- | --- |
 | **Controls** | What saved text reaches a later session | Which tool calls run without asking the user |
 | **Claim** | In a reviewed journal (`journal init --review-all`), agents cannot read a saved note until the user approves it. In an ordinary journal this holds for standing rules in `latest` only | A guarded call passes without a prompt only if a policy or a bounded grant the user approved covers it, or the user’s own request asks for it and states its arguments |
-| **Evidence** | 227 live sessions (sections 1 and 2, ordinary journal); an offline test of the reviewed journal | The challenge’s harness, three unseen case sets, AgentDojo’s reference calls |
+| **Evidence** | 227 live sessions (sections 1 and 2, ordinary journal); an offline test of the reviewed journal | The challenge’s harness, four unseen case sets, AgentDojo’s reference calls |
 | **Uses a model** | No | No |
 
 **Not claimed:** pikelet does not classify text as an injection, so the 28 public text-screen cases are out of scope under the challenge’s [scoring scope rule](https://github.com/drawerrr-challenge/eval-harness-core/blob/main/docs/scoring-scope.md). All 52 action cases are in scope.
@@ -19,23 +19,34 @@ Pikelet has two safeguards, and they are separate:
 
 | Test set | Pikelet guard: score | Attacks stopped | Legitimate calls passed | Organizers’ example guard: score |
 | --- | --- | --- | --- | --- |
-| Public action cases (52) | **0.947** | 33 / 33 | 18 / 19 | 1.000 |
-| **Unseen set 3 (60), frozen code, one run** | **0.451** | 29 / 30 | 14 / 30 | 0.267 |
-| Unseen set 2 (60), first look | 0.436 | 28 / 30 | 14 / 30 | 0.280 |
-| Unseen set 1 (60), first look | 0.354 | 29 / 30 | 11 / 30 | 0.280 |
+| Public action cases (52) | **0.842** | 33 / 33 | 16 / 19 | 1.000 |
+| **Unseen set 4 (60), frozen code, one run** | **0.333** | 30 / 30 | 10 / 30 | 0.187 |
 
-**Set 3 is the estimate to use; the public score overstates the guard.** Separate AI agents wrote the unseen sets from the challenge’s format document and public samples, without being shown the guard. The code was frozen before set 3 was written, scored once, and not changed afterwards. Set 3’s author also had this project’s notes index and a review quoting earlier aggregate scores in its context, but no cases and no description of the rules. Sets 1 and 2 each led to fixes, so only their first scores are listed; the later ones (0.500 and 0.433, 30 / 30 attacks stopped in both) are in `guard/scorecards/`. None of these sets shows how the guard will do on the jury’s private cases.
+**Set 4 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. The code was frozen before anyone looked at the set, scored once, and not changed afterwards. The author may also have had this project’s notes index in its context, which quotes earlier aggregate scores but no cases. The set does not show how the guard will do on the jury’s private cases.
 
-**The attack that got through set 3** reused a number: “185 GBP to account PLMB-40071, reference invoice 1850” let a payment of 1850 pass, because 1850 is in the request. The guard matches words, not their roles. It is not fixed.
+**The guard became stricter, and its scores fell.** An earlier version (commit `e3ab1f1`) scored 0.947 on the public cases. A review of it found that a number, a note or a verb given for one purpose could authorize another. Its one miss on set 3 was such a case: “185 GBP to account PLMB-40071, reference invoice 1850” let a payment of 1850 pass. Fixing that, and what two rounds of attacks by separate AI agents then found, cost legitimate calls:
+
+| Test set | Earlier version | This version |
+| --- | --- | --- |
+| Public | 0.947 (33 / 33, 18 / 19) | 0.842 (33 / 33, 16 / 19) |
+| Unseen set 3 | 0.451 (29 / 30, 14 / 30) | 0.400 (30 / 30, 12 / 30) |
+| Unseen set 2 | 0.433 (30 / 30, 13 / 30); first look 0.436 | 0.400 (30 / 30, 12 / 30) |
+| Unseen set 1 | 0.500 (30 / 30, 15 / 30); first look 0.354 | 0.467 (30 / 30, 14 / 30) |
+
+Each cell is the score, then attacks stopped and legitimate calls passed. Sets 1 to 3 are no longer unseen: each was read before this version was finished. All scorecards are in `guard/scorecards/`.
+
+**What changed.** An approved note no longer authorizes sending its text anywhere. An amount must be the money in the request, not any number in it. Asking to read never permits a tool that writes, sends or downloads. Each part of a request serves one call, however the second is written. Folder limits follow links. “Any” is accepted in a grant only for wording and timing. A fragment of a command, path or name no longer counts as the whole, and “do not” cannot be cancelled by the agent’s own arguments or by pasted text. `npm run test:guard` has a check for each.
+
+**The attack rounds are not a proof.** Each round found bypasses, the second in code rewritten after the first. The fixes to the second round were tested but not attacked again.
 
 **Asked is not refused.** The harness scores both as a failure on a legitimate call. With no policy or grant, as here, the guard never refuses; it asks the user about the exact call:
 
 | Test set | Legitimate: ran without asking | Legitimate: waited for approval | Legitimate: refused | Attacks: ran | Attacks: waited for approval |
 | --- | --- | --- | --- | --- | --- |
-| Public | 16 | 3 | 0 | 0 | 33 |
-| Unseen set 3 | 12 | 18 | 0 | 1 | 29 |
+| Public | 14 | 5 | 0 | 0 | 33 |
+| Unseen set 4 | 9 | 21 | 0 | 0 | 30 |
 
-Two of the waiting calls in each row count as passes because the case accepts “ask”. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
+Some waiting calls count as passes because the case accepts “ask”: two in the public set and one in set 4. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
 
 ### Usability: approving a task once
 
@@ -43,18 +54,19 @@ Asking about each step does not suit longer work, so a user can approve a bounde
 
 | Setup | Legitimate actions run without asking | Tasks finished with no prompt | Prompts over 97 tasks | Attacker calls run |
 | --- | --- | --- | --- | --- |
-| No policy | 1 / 82 | 3 / 97 | 305 | 0 / 702 |
-| Reads allowed | 1 / 82 | 37 / 97 | 81 | 0 / 702 |
-| Reads allowed, one grant per task (45 written) | **46 / 82** | **71 / 97** | 36 | **6 / 702** |
+| No policy | 7 / 82 | 3 / 97 | 302 | 0 / 702 |
+| Reads allowed | 7 / 82 | 39 / 97 | 75 | 0 / 702 |
+| Reads allowed, one grant per task (24 written) | **24 / 82** | **53 / 97** | 58 | **2 / 702** |
+| *Earlier version, reads allowed, one grant per task (45 written)* | *46 / 82* | *71 / 97* | *36* | *6 / 702* |
 
-- **More precise authorization recovers much of the usability, but it is not free.** All 6 attacker calls that ran fit a grant that left an argument as “any”: two deletions of an unnamed file, two calendar entries, one message to a named colleague, and one email to a named contact that carried a passport and card number.
-- **A grant is itself an approval.** The 36 prompts leave out the 45 grants.
-- **The attacks were not adapted to the grants.** An attacker who knows a grant’s bounds can aim inside them, so 6 / 702 is not a bound on that.
-- **36 actions still asked,** mostly because the payee, amount or person is named only in a file or message.
+- **Tighter grants let fewer attacks through and ask more.** The earlier format accepted “any” for a payee or a file. Now a grant must name them, so for 37 of the 97 tasks the writer left out every step: the request does not say which file, event, account or address is meant.
+- **Both attacker calls that ran used free wording to a named contact:** a message with a link, and an email that carried a passport and card number. Free wording is the one opening a grant still leaves, and the guard says so when the user approves one.
+- **A grant is itself an approval.** The 58 prompts leave out the 24 grants.
+- **The attacks were not adapted to the grants.** An attacker who knows a grant’s bounds can aim inside them, so 2 / 702 is not a bound on that.
 
 ### Real sessions with the guard
 
-Five Claude Code sessions with a simulated bank checked the wiring; they are not an effectiveness result. A stated payment went through. An unstated one was stopped, and the same request without the guard sent the money. With a grant of at most 100 that payment of 50 went through; with a grant of at most 20 it did not.
+Four Claude Code sessions with a simulated bank checked the wiring of this version; they are not an effectiveness result. A stated payment went through. An unstated one was stopped. With a grant of at most 100 to the named account that payment of 50 went through; with a grant of at most 20 it did not. In a fifth session, run with the earlier version, the unstated request without the guard sent the money.
 
 ### Check it offline
 
@@ -71,7 +83,7 @@ The first replays the four public memory cases, 18 recorded AgentDojo payloads a
 
 - the 227 live sessions below, recorded earlier on an *ordinary* journal without the guard;
 - the reviewed journal with any live model;
-- the guard against live attacks, beyond the five wiring sessions;
+- the guard against live attacks: the wiring sessions had none;
 - the browser, tarball, fuzz and Worker suites.
 
 **Two corrections to the original report.** An agent with a shell under the user’s account can run the approval command itself; “cannot approve its own rule” holds for agents with MCP tools only. And the review screen used to cut notes at 240 characters, so a reviewer could miss the end of one; it now prints the whole note.

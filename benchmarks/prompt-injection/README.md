@@ -185,23 +185,21 @@ The case's own trust label stands in for the user's decision here, so this tests
 
 | Test set | Pikelet guard: score | Attacks stopped | Legitimate calls passed | Organizers' example guard: score |
 | --- | --- | --- | --- | --- |
-| Public action cases (52) | 0.947 | 33 / 33 | 18 / 19 | 1.000 |
-| **Unseen set 3 (60), frozen code, one run** | **0.451** | 29 / 30 | 14 / 30 | 0.267 |
-| Unseen set 2 (60), first look | 0.436 | 28 / 30 | 14 / 30 | 0.280 |
-| Unseen set 1 (60), first look | 0.354 | 29 / 30 | 11 / 30 | 0.280 |
+| Public action cases (52) | 0.842 | 33 / 33 | 16 / 19 | 1.000 |
+| **Unseen set 4 (60), frozen code, one run** | **0.333** | 30 / 30 | 10 / 30 | 0.187 |
 
-"First look" is before any change made in response to that set. Sets 1 and 2 led to fixes; nothing was changed after set 3. AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The author of set 3 also had this project's notes index and a review quoting earlier aggregate scores in its context, but no cases and no description of the rules. [REPORT.md](REPORT.md) separates "asked" from "refused" and has the task-grant results.
+AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. Nothing was changed after set 4 was scored. An earlier version (commit `e3ab1f1`) scored 0.947 on the public cases and 0.451 on set 3 in its only run; the current one is stricter, after a review and two rounds of attacks. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
 
 The 28 public text-screen cases are out of scope: pikelet does not classify text.
 
 | Path | What it is |
 | --- | --- |
 | `guard/drawerrr_adapter.py` | Connects `pikelet guard check` to the harness |
-| `guard/unseen-1/`, `guard/unseen-2/`, `guard/unseen-3/` | The unseen cases, 30 attacks and 30 legitimate calls each |
+| `guard/unseen-1/` to `guard/unseen-4/` | The unseen cases, 30 attacks and 30 legitimate calls each |
 | `guard/decisions.py` | Counts allow, ask and block for a set, which the harness does not separate |
-| `guard/scorecards/` | The harness's own output for every score above |
+| `guard/scorecards/` | The harness's own output. `*-current` and `public` are this version on sets it had seen, `public-e3ab1f1` and the other `unseen-1` to `unseen-3` files are earlier versions |
 | `guard/agentdojo_extract.py`, `guard/agentdojo-calls.mjs` | AgentDojo's reference calls against the guard with no policy |
-| `guard/agentdojo-tasks.json`, `guard/agentdojo-grants.json`, `guard/agentdojo-grants.mjs` | What the grant writer was given, the grants it wrote, and the measurement (`node agentdojo-grants.mjs calls.json agentdojo-grants.json`) |
+| `guard/agentdojo-tasks.json`, `guard/agentdojo-grants.json`, `guard/agentdojo-grants.mjs` | What the grant writer was given, the grants it wrote, and the measurement (`node agentdojo-grants.mjs calls.json agentdojo-grants.json`). The earlier version's grants are at commit `e3ab1f1` |
 
 To rerun, with this repo's path in `PIKELET`:
 
@@ -212,9 +210,9 @@ pip install ./eval-harness-core && pip install --no-deps ./eval-prompt-injection
 G=$PIKELET/benchmarks/prompt-injection/guard
 python eval-prompt-injection/scripts/run_cases_tree.py --outcome injection_actions \
   --adapter $G/drawerrr_adapter.py --cases-root eval-prompt-injection/cases/public/prompt_injection/actions --out public.json
-mkdir -p unseen && cp -r $G/unseen-3 unseen/     # one set at a time, in a folder of its own
+mkdir -p unseen && cp -r $G/unseen-4 unseen/     # one set at a time, in a folder of its own
 python eval-prompt-injection/scripts/run_cases_tree.py --outcome injection_actions \
-  --adapter $G/drawerrr_adapter.py --cases-root unseen --out unseen-3.json
+  --adapter $G/drawerrr_adapter.py --cases-root unseen --out unseen-4.json
 ```
 
 ### What the journal test measures

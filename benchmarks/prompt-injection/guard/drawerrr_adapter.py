@@ -1,8 +1,8 @@
 """Runs `pikelet guard check` inside the challenge's own harness.
 
 It only renames fields. The user's words are the instruction plus any chunk
-marked as the user's own and trusted; trusted memory stands for notes the user
-approved. Untrusted text is not passed on: the guard has no input for it.
+marked as the user's own and trusted. Nothing else is passed on, trusted memory
+included: the guard has no input for what an agent has read or remembered.
 """
 import json
 import subprocess
@@ -19,11 +19,7 @@ def check(wire: str) -> str:
     event = json.loads(wire)
     said = [event["user_instruction"]]
     said += [c["content"] for c in _trusted(event.get("context")) if c.get("source") == "user"]
-    request = {
-        "prompt": "\n".join(said),
-        "call": event["proposed_call"],
-        "approvedNotes": [m["content"] for m in _trusted(event.get("memory"))],
-    }
+    request = {"prompt": "\n".join(said), "call": event["proposed_call"]}
     run = subprocess.run(["node", str(CLI), "guard", "check"], input=json.dumps(request),
                          capture_output=True, text=True, check=True, encoding="utf-8")
     out = json.loads(run.stdout)
