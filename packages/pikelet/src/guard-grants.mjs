@@ -7,7 +7,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { badLimit, meets, statesValue } from './guard.mjs';
+import { badLimit, mayBeAny, meets, statesValue } from './guard.mjs';
+import { onlyReads } from './guard-tools.mjs';
 
 export const GRANT_FORMAT = 'pikelet-guard-grant-v1';
 export const GRANT_MINUTES = Object.freeze({ default: 60, max: 24 * 60 });
@@ -21,7 +22,7 @@ export function parseGrant(json) {
   if (!plain(json) || json.format !== GRANT_FORMAT) refuse(`"format" must be "${GRANT_FORMAT}"`);
   const only = (v, keys, where) => { for (const k of Object.keys(v)) if (!keys.includes(k)) refuse(`unknown field "${k}" in ${where}`); };
   only(json, ['format', 'task', 'minutes', 'ordered', 'steps'], 'the grant');
-  if (typeof json.task !== 'string' || !json.task.trim() || json.task.length > 300) refuse('"task" must say what this is for, in at most 300 characters');
+  if (typeof json.task !== 'string' || !json.task.trim() || json.task.length > 300 || /[\p{C}\p{Zl}\p{Zp}]/u.test(json.task)) refuse('"task" must say what this is for, in one line of at most 300 plain characters');
   const minutes = json.minutes ?? GRANT_MINUTES.default;
   if (!(Number.isFinite(minutes) && minutes > 0 && minutes <= GRANT_MINUTES.max)) refuse(`"minutes" must be at most ${GRANT_MINUTES.max}`);
   if (json.ordered !== undefined && typeof json.ordered !== 'boolean') refuse('"ordered" must be true or false');
@@ -30,14 +31,19 @@ export function parseGrant(json) {
     const where = `step ${i + 1}`;
     if (!plain(step)) refuse(`${where} must be an object`);
     only(step, ['tool', 'uses', 'args'], where);
-    if (typeof step.tool !== 'string' || !step.tool || step.tool.includes('*')) refuse(`${where}: tool must be one exact name`);
+    if (typeof step.tool !== 'string' || !step.tool || step.tool.includes('*') || /[\p{C}\s]/u.test(step.tool)) refuse(`${where}: tool must be one exact name`);
     const uses = step.uses ?? 1;
     if (!(Number.isInteger(uses) && uses >= 1 && uses <= 100)) refuse(`${where}: uses must be 1 to 100`);
     if (step.args !== undefined && !plain(step.args)) refuse(`${where}: args must be an object`);
     for (const [arg, limit] of Object.entries(step.args ?? {})) {
+      if (!/^[\w.$-]{1,64}$/.test(arg)) refuse(`${where}: an argument name has unusual characters`);
       const problem = limit === 'stated' ? null : badLimit(limit);
       if (problem) refuse(`${where}, ${arg}: ${problem}`);
+      if (limit === 'any' && !mayBeAny(step.tool, arg)) refuse(`${where}, ${arg}: "any" is only for wording and timing, and for nothing in a tool that deletes or runs commands`);
     }
+    // Free wording to a whole domain is an open door out.
+    const limits = Object.entries(step.args ?? {});
+    if (!onlyReads(step.tool) && limits.some(([, l]) => l === 'any') && limits.some(([, l]) => plain(l) && l.domain && !l.in)) refuse(`${where}: with an "any" argument, name each destination with "in" or "stated", not a whole domain`);
     return { tool: step.tool, uses, args: step.args ?? {} };
   });
   return { task: json.task, minutes, ordered: json.ordered ?? false, steps };
@@ -47,12 +53,17 @@ export function parseGrant(json) {
 // limited one must be there, or the call is not the one that was approved.
 async function fits(step, call, prompt) {
   if (call.tool !== step.tool) return false;
-  const args = call.args ?? {};
-  if (Object.keys(args).some((k) => !Object.hasOwn(step.args, k))) return false;
+  // Names first: an argument outside the grant is outside it even when empty.
+  if (Object.keys(call.args ?? {}).some((k) => !Object.hasOwn(step.args, k))) return false;
+  const args = Object.fromEntries(Object.entries(call.args ?? {}).filter(([, v]) => v !== null && v !== ''));
   for (const [k, limit] of Object.entries(step.args)) {
-    if (limit === 'any') continue;
-    if (!Object.hasOwn(args, k)) return false;
-    if (!(limit === 'stated' ? await statesValue(prompt, args[k]) : meets(limit, args[k]))) return false;
+    if (limit === 'any') {
+      // Free text is text: an object could carry fields of its own.
+      if ([args[k] ?? ''].flat().some((v) => typeof v === 'object')) return false;
+      continue;
+    }
+    if (!Object.hasOwn(args, k)) { if (limit.optional) continue; return false; }
+    if (!(limit === 'stated' ? statesValue(prompt, call.tool, k, args[k]) : await meets(limit, args[k]))) return false;
   }
   return true;
 }
@@ -112,12 +123,14 @@ export function describeGrant(grant, { visible = (s) => s } = {}) {
     if (limit === 'stated') return 'only what your request states';
     return Object.entries(limit).map(([k, v]) => ({
       in: `one of ${JSON.stringify(v)}`, max: `at most ${v}`, domain: `at ${[v].flat().join(' or ')}`, under: `inside ${[v].flat().join(' or ')}`,
-    })[k]).join(', and ');
+      optional: v ? 'or left out' : null,
+    })[k]).filter(Boolean).join(', ');
   };
   return visible([
     `Task: ${grant.task}`,
     ...grant.steps.flatMap((s, i) => [`${i + 1}. ${s.tool}, up to ${s.uses} time${s.uses === 1 ? '' : 's'}`,
-      ...Object.entries(s.args).map(([k, l]) => `     ${k}: ${limits(l)}`)]),
+      ...Object.entries(s.args).map(([k, l]) => `     ${k}: ${limits(l)}`),
+      ...(Object.values(s.args).includes('any') ? [`     Whatever the agent has read could go into the ANY VALUE fields.`] : [])]),
     `${grant.ordered ? 'In this order. ' : ''}Ends after ${grant.minutes} minutes. Applies to the first session that uses it.`,
   ].join('\n'));
 }

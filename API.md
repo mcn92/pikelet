@@ -263,7 +263,7 @@ not take is refused, not ignored, even when another command takes it.
 | `compile --sentence-windows <n>` | experimental |
 | `append --assert-ingest <file>` | experimental |
 | `journal init\|list\|review\|remove\|compact` with `--force`, `--review-all`, `--kind`, `--tag`, `--limit`, `--approve`, `--decline` | experimental, with the journal format ([docs/agent-journal.md](docs/agent-journal.md)) |
-| `guard hook\|check\|grant\|grants\|revoke` with `--policy`, `--journal`, `--yes` | experimental, with the policy and grant formats ([docs/agent-guard.md](docs/agent-guard.md)) |
+| `guard hook\|check\|grant\|grants\|revoke` with `--policy`, `--yes` | experimental, with the policy and grant formats ([docs/agent-guard.md](docs/agent-guard.md)) |
 | `mcp --journal` and `mcp install --journal` | experimental |
 
 **`query --json`** prints the `search` tool's result (section 7) unchanged,

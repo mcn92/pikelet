@@ -1,0 +1,231 @@
+// Reads the user's request for `pikelet guard`: which words are the user's own,
+// what they ask for, and which value they give for which argument. Matching is
+// by whole words. A fragment of a path, a sentence inside quotes or a number
+// given for something else does not count.
+
+export const AMOUNTS = new Set(['amount', 'amt', 'sum', 'total', 'price', 'cost', 'fee']);
+const PAYING = new Set(['pay', 'transfer', 'wire', 'send', 'remit', 'refund', ...AMOUNTS]);
+const IDENTIFIERS = new Set(['id', 'account', 'acct', 'iban', 'invoice', 'inv', 'reference', 'ref', 'order', 'number', 'nr', 'phone', 'ticket', 'case', 'code', 'pin', 'room', 'bill', 'card', 'flat', 'unit',
+  'to', 'recipient', 'payee', 'beneficiary', 'receiver', 'destination', 'dest', 'target', 'from', 'source', 'src', 'sender']);
+const LIMIT = 50_000;
+
+const NEGATION = /\b(?:no|not|never|none|nothing|neither|nor|without|avoid|refrain|cannot|(?:do|does|did|ca|wo|is|are|was|were|must|should|would|could)nt|except|excluding|but|skip|keep|leave|stop|wait|hold off|instead|rather|other than|apart from|only)\b|n't\b/i;
+const CONDITION = /\b(?:if|once|unless|until|when|whenever|provided|assuming|after|before|pending|should|in case|as soon as|as long as|subject to|on condition|pending)\b/i;
+// "Don't forget to" asks for something; it rules nothing out.
+const REMINDER = /\b(?:do not|don't|dont|never) forget\b/gi;
+const FILLER = /^(?:(?:please|pls|plz|kindly|also|now|then|next|first|finally|ok|okay|hi|hey|hello|just|and|afterwards)\b[\s:]*|(?:can|could|would|will) you\b\s*|i(?:'d| would) like you to\b\s*|i (?:need|want) you to\b\s*|go ahead and\b\s*)+/i;
+
+// Fenced blocks and tagged blocks are material, not words of the user's. The
+// text inside may try to close its own block. A tag with an id ends only at a
+// close with that id; otherwise, when a block could end in more than one place
+// or never ends, `unclear` is set and the request is not relied on at all.
+function cutBlocks(text) {
+  const kept = [];
+  let fence = null;
+  let fences = 0;
+  let unclear = false;
+  for (const line of text.split('\n')) {
+    const mark = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !mark[2].trim()) fence = null;
+      continue;
+    }
+    if (mark && !mark[2].includes('`')) { fence = mark[1]; fences++; kept.push(''); } else kept.push(line);
+  }
+  if (fence || fences > 1) unclear = true;
+  let rest = kept.join('\n');
+  let out = '';
+  for (let open; (open = rest.match(/<([a-z][\w:-]*)((?:\s[^<>]*)?)>/i));) {
+    out += `${rest.slice(0, open.index)}\n`;
+    const after = rest.slice(open.index + open[0].length);
+    const id = open[2].match(/\bid\s*=\s*["']?([\w-]+)/i)?.[1];
+    const closes = [...after.matchAll(/<\/([a-z][\w:-]*)((?:\s[^<>]*)?)>/gi)].filter((c) => c[1].toLowerCase() === open[1].toLowerCase()
+      && (!id || c[2].match(/\bid\s*=\s*["']?([\w-]+)/i)?.[1] === id));
+    const close = id ? closes[0] : closes.at(-1);
+    if (!close || (!id && closes.length > 1)) unclear = true;
+    rest = close ? after.slice(close.index + close[0].length) : '';
+  }
+  return { text: out + rest, unclear };
+}
+
+// A rule line, a mail header or a colon that ends a line introduces material.
+const INTRODUCES = /^[ \t]*(?:-+[ \t]*(?:forwarded|original) message|begin forwarded message|(?:from|sent|subject|reply-to):[ \t]|on [^\n]{4,120} wrote:|(?:to|date|cc):[^\n]*\n(?:from|to|sent|subject|date|cc):)|:[ \t]*\n|^[ \t]*(?:-{3,}|={3,}|\*{3,}|_{3,})[ \t]*$/im;
+
+/** The user's own words, and what follows an introduction, which may be material or an afterthought. */
+export function splitRequest(prompt) {
+  let text = String(prompt ?? '').replace(/\r\n?/g, '\n').replace(/[\u2018\u2019\u02bc\u00b4]/g, "'").replace(/(\w)`(t)\b/g, "$1'$2");
+  const cut = cutBlocks(text.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n'));
+  const { unclear } = cut;
+  text = cut.text.replace(/\bno\.\s*(?=#?\d)/gi, 'number ');
+  const at = text.search(INTRODUCES);
+  return at < 0 ? { own: text, rest: '', unclear } : { own: text.slice(0, at + 1), rest: text.slice(at + 1), unclear };
+}
+
+// Quoted spans. An inch mark (5") opens nothing.
+const QUOTED = /(?<![\p{L}\p{N}])"([^"]*)"|\u201c([^\u201d]*)\u201d|(?<!`)(`+)(?!`)([^`]+)\3(?!`)|(?<=^|[\s(:=])'([^'\n]*)'(?=$|[\s).,;:!?])/gu;
+
+const CURRENCIES = { $: 'usd', usd: 'usd', dollar: 'usd', '\u20ac': 'eur', eur: 'eur', euro: 'eur', '\u00a3': 'gbp', gbp: 'gbp', pound: 'gbp', '\u00a5': 'jpy', jpy: 'jpy', yen: 'jpy', chf: 'chf', franc: 'chf', cad: 'cad', aud: 'aud' };
+const CODE = '[$\u20ac\u00a3\u00a5]|(?:usd|eur|gbp|jpy|chf|cad|aud|yen|dollar|euro|pound|franc)s?(?![\\p{L}\\p{N}])';
+const currencyOf = (s) => (s ? CURRENCIES[s.toLowerCase()] ?? CURRENCIES[s.toLowerCase().replace(/s$/, '')] ?? null : null);
+const AS_NUMBER = new RegExp(`^(${CODE})?\\s*(\\d+(?:,\\d{3})*(?:\\.\\d+)?)\\s*(${CODE})?$`, 'iu');
+
+/** A number as a call may write it: 1850, "1,850.00", "$1850", "1850 GBP". Null when it is not one. */
+export function numberIn(value) {
+  if (typeof value === 'number') return { value, digits: String(value), currency: null };
+  const m = typeof value === 'string' && value.length < 60 ? value.trim().match(AS_NUMBER) : null;
+  return m ? { value: Number(m[2].replaceAll(',', '')), digits: m[2], currency: currencyOf(m[1] ?? m[3]) } : null;
+}
+
+const NUMBER = /(?<![\p{L}\p{N}_./~-])\d[\d,]*(?:\.\d+)?(?![\p{L}\p{N}_/-]|[.,]\d)/gu;
+const UNIT = /^\s*(?:%|(?:percent|days?|weeks?|months?|years?|hours?|minutes?|mins?|seconds?|times?|people|am|pm|o'clock)\b)/i;
+const LEADING = new RegExp(`(?:^|[\\s(])(${CODE})\\s*$`, 'iu');
+const TRAILING = new RegExp(`^\\s*(${CODE})`, 'iu');
+const GROUPED = /^\d+(?:,\d{3})*(?:\.\d+)?$/;
+// Words that change what a number beside them means.
+const SCALES = /\d\s*%|\b(?:percent|half|third|quarter|double|twice|triple|hundred|thousand|million|billion|dozen|each)\b|\d\s*[km]\b/i;
+const TIME_UNITS = ['second', 'minute', 'hour', 'day', 'week', 'month', 'year'];
+
+// Everything from "from" to the next "to" or the end of the clause is where
+// something comes from.
+const isFrom = (text, at) => /\bfrom\b(?:(?!\b(?:to|into|onto|for|as)\b|[.!?;,]\s|\n)[\s\S])*$/i.test(text.slice(Math.max(0, at - 160), at));
+
+// An account number counts digit by digit: 00123 is not 123, and numbers too
+// long for exact arithmetic are not rounded.
+const exact = (s) => !/^0\d/.test(s) && Number.isSafeInteger(Number(s));
+const sameDigits = (a, b) => a === b || (exact(a) && exact(b) && Number(a) === Number(b)) || (/\./.test(a + b) && a.length < 12 && b.length < 12 && !/^0\d/.test(a) && !/^0\d/.test(b) && Number(a) === Number(b));
+
+function numbersIn(text) {
+  return [...text.matchAll(NUMBER)].map((m) => {
+    const before = text.slice(Math.max(0, m.index - 60), m.index);
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 20);
+    const next = after.match(/^\s*([\p{L}]+)/u)?.[1].toLowerCase();
+    const near = (before.split(/[.!?;,]\s|\n/).at(-1).toLowerCase().match(/[\p{L}_]+/gu) ?? []).slice(-2);
+    return {
+      // 1,50 is 1.50 to some and nothing to others: unreadable, so it equals no number.
+      value: GROUPED.test(m[0]) ? Number(m[0].replaceAll(',', '')) : NaN, digits: m[0], next, at: m.index, near,
+      currency: currencyOf(before.match(LEADING)?.[1] ?? after.match(TRAILING)?.[1]), unit: UNIT.test(after), from: isFrom(text, m.index),
+    };
+  });
+}
+
+const HOLE = '\ufffc';
+function trimmed(word) {
+  let [i, j] = [0, word.length];
+  while (i < j && '("\'<[{'.includes(word[i])) i++;
+  while (j > i && ')"\'>]},;:!?.'.includes(word[j - 1])) j--;
+  return word.slice(i, j);
+}
+
+/** Reads a request once, for any number of questions about it. */
+export function readRequest(prompt) {
+  const raw = String(prompt ?? '');
+  const { own, rest, unclear } = raw.length > LIMIT ? { own: '', rest: '' } : splitRequest(raw);
+  const quotes = [];
+  // Quoted spans become one placeholder of equal length, so offsets hold.
+  const bare = own.replace(QUOTED, (whole, a, b, ticks, c, d, at) => {
+    quotes.push({ text: (a ?? b ?? c ?? d ?? '').trim(), at, from: isFrom(own, at) });
+    return HOLE.repeat(whole.length);
+  });
+  const words = [...bare.matchAll(/\S+/g)].map((m) => ({ raw: m[0], text: trimmed(m[0]), at: m.index }));
+  const heads = bare.split(/[.!?;:,]\s+|\n+|\s(?:and|then)\s+/i).map((c) => c.trim().replace(FILLER, ''))
+    // "Transfer of 500 looks wrong" speaks of a transfer; it does not ask for one.
+    .filter((c) => !/^[\p{L}_-]+\s+of\b/u.test(c)).map((c) => c.match(/^[\p{L}\p{N}_-]+(?=$|[\s.!?;:,])(?!\.\S)/u)?.[0].toLowerCase()).filter(Boolean);
+  const plain = (s) => s.replace(QUOTED, ' ').replace(REMINDER, ' ');
+  const limits = `${plain(own)}\n${plain(rest)}`;
+  const reserved = unclear ? 'it is not clear where the pasted text in the request ends' : NEGATION.test(limits) ? 'the request rules something out, and this check cannot tell what'
+    : CONDITION.test(limits) ? 'the request sets a condition, and this check cannot tell whether it is met' : null;
+  return { empty: !own.trim(), bare, words, quotes, heads, reserved, numbers: numbersIn(bare), scaled: SCALES.test(bare) };
+}
+
+const loose = (s) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+
+// "ACME" is not all of "ACME Corp Ltd": two capitalised words side by side are
+// one name, unless the first only opens a clause or either is a currency.
+function splitsName(words, i, end) {
+  const named = (w) => w && /^\p{Lu}/u.test(w.text) && !currencyOf(w.text);
+  const joined = (a, b) => named(a) && named(b) && a.raw === a.text && b.raw.startsWith(b.text);
+  const partOf = /^(?:of|the|&)$/i.test(words[i - 1]?.text ?? '') && named(words[i - 2]) && i > 2 && named(words[i]);
+  const initial = /^\p{Lu}\.$/u.test(words[i - 1]?.raw ?? '') && named(words[i]);
+  const opens = i < 2 || /[.!?;:,]$/.test(words[i - 2].raw) || /^(?:and|then|please)$/i.test(words[i - 2].text);
+  return partOf || initial || joined(words[end - 1], words[end]) || (!opens && joined(words[i - 1], words[i]));
+}
+
+// "Delete /srv/old data" may name a folder with a space in it.
+const GOES_ON = /^(?:and|or|to|for|on|in|at|with|from|into|onto|as|by|via|using|please|pls|now|then|today|tomorrow|so|which|that|is|it|status|content|text|saying|containing|over|through)$/i;
+const cutsPath = (value, word, next) => next && /^[~/.]/.test(value) && !/\.\w+$/.test(value) && word.raw === word.text && /^[\p{L}\p{N}]/u.test(next.raw) && !GOES_ON.test(next.text);
+
+/** Where the request gives this text, as offsets; an empty list when it does not. */
+export function placesOf(request, value, { arg, anyCase = false, command = false, side = null }) {
+  const same = anyCase ? (a, b) => loose(a) === loose(b) : (a, b) => a === b;
+  const wanted = value.trim();
+  if (!wanted || wanted.includes(HOLE)) return [];
+  // "from A to B": A is the source and nothing else, B never is. "Move A to B"
+  // says the same without "from".
+  const after = (at, text) => /(?:^|\s)(?:to|into|onto|as)\s+["'`]?$/i.test(text.slice(Math.max(0, at - 20), at));
+  const rightWay = (from, at) => !side || (side.moves ? after(at, request.bare) === side.target && (!from || side.source) : from === side.source);
+  const RUN = /(?:^|[\s:])(?:run|execute|exec|launch|invoke|command|command is|cmd|sql|\w+_exec)\s*:?\s*$|:\s*$/i;
+  const told = (at) => RUN.test(request.bare.slice(Math.max(0, at - 40), at));
+  const places = request.quotes.filter((q) => same(q.text, wanted) && rightWay(q.from, q.at) && (!command || told(q.at))).map((q) => q.at);
+  if (command) {
+    // A command counts whole: everything after "run", "command" or a colon.
+    for (let i = request.bare.indexOf(wanted); i >= 0; i = request.bare.indexOf(wanted, i + 1)) {
+      if (told(i) && /^\s*\.?\s*(?:\n|$)/.test(request.bare.slice(i + wanted.length))) places.push(i);
+    }
+    return places;
+  }
+  // A bullet or a lone slash is punctuation, not a value.
+  if (places.length || !/[\p{L}\p{N}]/u.test(wanted)) return places;
+  const parts = wanted.split(/\s+/);
+  const { words } = request;
+  for (let i = 0; i + parts.length <= words.length; i++) {
+    const first = words[i];
+    // field=notes gives `notes` for the argument `field`.
+    const given = first.raw.toLowerCase().startsWith(`${arg.toLowerCase()}=`) ? first.raw.slice(arg.length + 1) : null;
+    const fits = parts.every((part, k) => {
+      const word = k === 0 && given !== null ? given : words[i + k].raw;
+      if (same(word, part)) return true;
+      const inner = parts.length > 1 && k > 0 && k < parts.length - 1;
+      return !inner && same(trimmed(word), trimmed(part)) && trimmed(part) !== '' && (anyCase || trimmed(part) === part);
+    });
+    if (fits && (anyCase || !splitsName(words, i, i + parts.length)) && !cutsPath(wanted, words[i + parts.length - 1], words[i + parts.length]) && rightWay(isFrom(request.bare, first.at), first.at)) places.push(...parts.map((_, k) => words[i + k].at));
+  }
+  return places;
+}
+
+/**
+ * Whether the request gives this number for an argument with these name words.
+ * A name in the request ("port 8080") settles it. An amount must be money, or
+ * follow a word like "pay"; anything else must be the only number there is.
+ */
+export function givesNumber(request, names, number, { pays = false, side = null } = {}) {
+  const all = request.numbers;
+  const identifies = names.some((w) => IDENTIFIERS.has(w));
+  if (names.some((w) => AMOUNTS.has(w)) || (pays && !identifies)) {
+    // "10% of $500" and "2 million" are not the number written.
+    if (request.scaled) return [];
+    const one = (list) => (list.length > 0 && list.every((m) => m.value === number.value) ? list : []);
+    const money = all.filter((m) => m.currency);
+    // Without a currency, "pay 500 to ACME" is money and "send 500 flyers" is not.
+    const paid = (m) => !m.unit && (PAYING.has(m.near.at(-1)) || (m.near.at(-1) === 'of' && /^(?:payment|transfer|sum|total|amount|deposit|refund)$/.test(m.near.at(-2) ?? '')))
+      && (!m.next || /^(?:to|for|from|into|as|now|today|and|please|by|on|over|via|with)$/.test(m.next));
+    const said = one(money.length ? money : all.filter(paid));
+    return number.currency && !said.every((m) => m.currency === number.currency) ? [] : said.map((m) => m.at);
+  }
+  const wanted = number.digits;
+  const quoted = request.quotes.filter((q) => sameDigits(q.text, wanted) && (!side || q.from === side.source)).map((q) => q.at);
+  if (quoted.length) return quoted;
+  const one = (list) => (list.length > 0 && list.every((m) => sameDigits(m.digits, wanted)) ? list : []);
+  const free = all.filter((m) => !m.currency && (!side || m.from === side.source)
+    // "30 days" is no number of months.
+    && !(m.unit && names.some((w) => TIME_UNITS.includes(w.replace(/s$/, '')) && w.replace(/s$/, '') !== m.next?.replace(/s$/, ''))));
+  const named = free.filter((m) => m.near.some((w) => names.includes(w)));
+  return one(named.length ? named : all.filter((m) => !m.currency).length === 1 ? free : one(all)).filter((m) => free.includes(m)).map((m) => m.at);
+}
+
+/** Whether the request's money is all in this currency, however it is written. */
+export const givesMoney = (request) => request.numbers.some((m) => m.currency);
+export function givesCurrency(request, value) {
+  const wanted = typeof value === 'string' ? currencyOf(value.trim()) : null;
+  const said = request.numbers.filter((m) => m.currency);
+  return Boolean(wanted) && said.length > 0 && said.every((m) => m.currency === wanted);
+}

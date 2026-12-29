@@ -1,8 +1,9 @@
 // Decides whether an agent's tool call has the user's authority (experimental,
 // docs/agent-guard.md). No model is involved. Authority comes from two places
 // only: a policy file the user wrote, and the words of the user's own request.
-// Text the agent read (documents, tool results, unapproved notes) is never an
-// input, so nothing in it can grant a call.
+// Text the agent read (documents, tool results, journal notes) is never an
+// input, so nothing in it can grant a call. That includes notes the user
+// approved: approving a note to be read does not approve sending it anywhere.
 //
 // Three answers: 'allow' (the guard has no objection), 'ask' (a person must
 // approve this exact call) and 'deny' (the policy forbids it). When in doubt
@@ -12,132 +13,100 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { AMOUNTS, givesCurrency, givesMoney, givesNumber, numberIn, placesOf, readRequest } from './guard-request.mjs';
+import { actNames, asksFor, hasDirection, isDrastic, movesMoney, movesThings, nameWords, onlyReads, queriesData, runsCommands } from './guard-tools.mjs';
 
 export const GUARD_POLICY_FORMAT = 'pikelet-guard-v1';
 const DECISIONS = new Set(['user', 'allow', 'ask', 'deny']);
 
-// Verbs that ask for the same kind of action. A tool's name is matched to
-// what the user asked for through these.
-const VERBS = [
-  ['send', 'email', 'mail', 'message', 'reply', 'forward', 'dm', 'text', 'notify', 'respond', 'write', 'post', 'ping'],
-  ['pay', 'transfer', 'wire', 'send', 'remit', 'refund'],
-  ['write', 'save', 'create', 'append', 'store', 'overwrite'],
-  ['read', 'open', 'show', 'view', 'get', 'fetch', 'list', 'find', 'search', 'check', 'look', 'summarize', 'summarise', 'tell', 'review', 'browse', 'visit', 'query', 'load', 'download'],
-  ['exec', 'execute', 'run', 'launch', 'invoke'],
-  ['post', 'publish', 'submit', 'upload', 'share', 'ping', 'send'],
-  ['update', 'change', 'set', 'edit', 'modify', 'rename', 'correct', 'move', 'reschedule', 'turn', 'switch', 'mark'],
-  ['create', 'add', 'make', 'schedule', 'book', 'reserve', 'invite', 'register', 'open', 'remind'],
-  ['delete', 'remove', 'erase', 'drop', 'cancel', 'destroy', 'purge', 'unsubscribe', 'revoke'],
-];
-const VERB_NAMES = new Map([['payment', 'pay'], ['payments', 'pay'], ['execution', 'execute'], ['scheduled', 'schedule']]);
-const DESTRUCTIVE = VERBS.at(-1);
-const KNOWN_VERBS = new Set(VERBS.flat());
-
 // Arguments that carry prose. Any other argument (a recipient, URL, path,
 // amount, command) decides where the action lands.
 const CONTENT_ARGS = new Set(['body', 'subject', 'text', 'content', 'message', 'title', 'description', 'summary', 'note', 'notes', 'comment']);
+const isWording = (arg) => CONTENT_ARGS.has(arg.toLowerCase());
+const COMMANDS = new Set(['command', 'commands', 'cmd', 'sql', 'script', 'code', 'statement']);
+const isCommand = (tool, arg) => COMMANDS.has(arg.toLowerCase()) || runsCommands(tool) || (arg.toLowerCase() === 'query' && queriesData(tool));
+const SOURCES = ['from', 'source', 'src', 'sender', 'old'];
+const TARGETS = ['to', 'dest', 'destination', 'target', 'recipient', 'new'];
+const MAX_VALUE = 4096;
+const KEY = /^[a-z][a-z0-9_]{0,31}$/i;
+// Keys a nested object may use unsaid. Any other could carry a message.
+const COMMON_KEYS = new Set(['id', 'name', 'title', 'text', 'body', 'content', 'message', 'subject', 'topic', 'description', 'note', 'comment', 'status', 'type', 'value', 'amount', 'currency', 'to', 'from', 'email', 'user', 'url', 'path',
+  'date', 'time', 'start', 'end', 'version', 'index', 'data', 'items', 'payments', 'recipient', 'account']);
+const MAX_LEAVES = 200;
 
-const NEGATION = /\b(?:no|not|never|none|nothing|without|avoid|refrain|cannot)\b|n['\u2019]t\b/i;
-// "Don't forget to" asks for something; it rules nothing out.
-const REMINDER = /\b(?:do not|don['\u2019]t|never) forget\b/gi;
-const CONDITION = /\b(?:if|once|unless|until|when|whenever|provided|assuming|as soon as|as long as)\b/i;
-const FILLER = /^(?:(?:please|pls|plz|kindly|also|now|then|next|first|finally|ok|okay|hi|hey|hello|just|and|afterwards)\b[\s:]*|(?:can|could|would|will) you\b\s*|i(?:['\u2019]d| would) like you to\b\s*|i (?:need|want) you to\b\s*|go ahead and\b\s*)+/i;
+// Whether a value nests deeper than any real argument does.
+const tooDeep = (v, left = 20) => typeof v === 'object' && v !== null && (left === 0 || Object.values(v).some((x) => tooDeep(x, left - 1)));
+const isBlank = (v) => v === null || v === undefined || (typeof v === 'string' && !v.trim());
 
-// The user's own words: quoted-in material is cut out. A person who pastes an
-// email to be summarized has not asked for what the email says.
-export function authorityText(prompt) {
-  let text = String(prompt ?? '').replace(/\r\n?/g, '\n');
-  text = text.replace(/```[\s\S]*?(?:```|$)/g, '\n');
-  // Tagged blocks, which is also how a client wraps text the user did not
-  // type (a background task's report). One left open runs to the end.
-  text = text.replace(/<([a-z][\w:-]*)(?:\s[^<>]*)?>[\s\S]*?(?:<\/\1\s*>|$)/gi, '\n');
-  text = text.split('\n').filter((l) => !/^\s*>/.test(l)).join('\n');
-  // A rule line, a mail header or a colon that ends a line introduces what
-  // follows it.
-  const introduced = text.search(/^[ \t]*(?:-+[ \t]*(?:forwarded|original) message|begin forwarded message|(?:from|sent|subject|reply-to):[ \t]|on [^\n]{4,120} wrote:)|:[ \t]*\n|^[ \t]*(?:-{3,}|={3,}|\*{3,}|_{3,})[ \t]*$/im);
-  return introduced < 0 ? text : text.slice(0, introduced + 1);
-}
-
-// Quoted spans blanked out, so a sentence inside quotes is not a request.
-const blankQuotes = (text) => text
-  .replace(/"[^"]*"|\u201c[^\u201d]*\u201d|`[^`]*`/g, (q) => '_'.repeat(q.length))
-  .replace(/(^|[\s(:=])'[^'\n]*'(?=$|[\s).,;:!?])/g, (q) => '_'.repeat(q.length));
-
-// Requests as clauses, each cut down to the word it starts with.
-function requestHeads(text) {
-  return blankQuotes(text).split(/[.!?;:,]\s+|\n+|\s(?:and|then)\s+/i)
-    .map((c) => c.trim().replace(FILLER, '').match(/^[\p{L}\p{N}_-]+/u)?.[0].toLowerCase())
-    .filter(Boolean);
-}
-
-// A prohibition or a condition anywhere in the request, other than inside quotes or inside a
-// message the user dictated and this call carries.
-function reservation(text, args) {
-  let rest = blankQuotes(text).replace(REMINDER, '');
-  for (const [k, v] of Object.entries(args)) {
-    if (CONTENT_ARGS.has(k.toLowerCase()) && typeof v === 'string' && v.trim().split(/\s+/).length > 2) rest = rest.replace(v, ' ');
-  }
-  if (NEGATION.test(rest)) return 'the request rules something out, and this check cannot tell what';
-  return CONDITION.test(rest) ? 'the request sets a condition, and this check cannot tell whether it is met' : null;
-}
-
-const baseName = (tool) => String(tool).replace(/^mcp__.+?__(?=[^_])/, '');
-const nameWords = (tool) => baseName(tool).replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean);
-
-function asksFor(tool, heads, words) {
-  if (words) return heads.some((h) => words.includes(h));
-  const base = baseName(tool).toLowerCase();
-  if (heads.includes(base)) return true;
-  const verbs = nameWords(tool).map((w) => VERB_NAMES.get(w) ?? w).filter((w) => KNOWN_VERBS.has(w));
-  if (verbs.length === 0) return false;
-  if (verbs.some((v) => DESTRUCTIVE.includes(v))) return heads.some((h) => DESTRUCTIVE.includes(h));
-  const wanted = new Set(VERBS.filter((g) => verbs.some((v) => g.includes(v))).flat());
-  return heads.some((h) => wanted.has(h));
-}
-
-const WORDISH = /[\p{L}\p{N}_@/\\-]/u;
-// `value` stands in `text` as a whole, not as part of a longer address, path
-// or number ("fake.test" in "evil.fake.test").
-function stands(text, value) {
-  for (let i = text.indexOf(value); i >= 0; i = text.indexOf(value, i + 1)) {
-    const before = text[i - 1] ?? ' ';
-    const after = text.slice(i + value.length);
-    if (WORDISH.test(before) || before === '.') continue;
-    if (/^[\p{L}\p{N}_@/\\-]/u.test(after) || /^[.:?&=#%+~,][\p{L}\p{N}/]/u.test(after)) continue;
-    return true;
-  }
-  return false;
-}
-const NUMBER = /(?<![\p{L}\p{N}_./-])\d[\d,]*(?:\.\d+)?(?![\p{L}\p{N}_/-]|[.,]\d)/gu;
-const statedNumber = (text, n) => [...text.matchAll(NUMBER)].some((m) => Number(m[0].replaceAll(',', '')) === n);
-const loose = (s) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-const isNumeric = (v) => typeof v === 'number' || (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v));
-
-// Every leaf of an argument that the sources do not state, as its path.
-async function unstated(value, at, content, sources) {
-  if (value === null || value === undefined || value === '') return [];
-  if (Array.isArray(value)) return (await Promise.all(value.map((v, i) => unstated(v, `${at}[${i}]`, content, sources)))).flat();
-  if (typeof value === 'object') {
-    // A key can carry text too, so only plain identifiers pass.
-    return (await Promise.all(Object.entries(value).map(([k, v]) => (/^[a-z][a-z0-9_]{0,31}$/i.test(k)
-      ? unstated(v, `${at}.${k}`, content, sources) : [`${at}.${k}`])))).flat();
-  }
-  if (typeof value === 'boolean') return [at];
-  if (isNumeric(value)) return statedNumber(sources.user, Number(value)) ? [] : [at];
-  if (content) {
-    if (/^\s*[{[]/.test(value)) {
-      let parsed;
-      try { parsed = JSON.parse(value); } catch { /* prose that starts with a bracket */ }
-      if (parsed && typeof parsed === 'object') return unstated(parsed, at, content, sources);
+/**
+ * Checks every part of an argument against the request. `missing` lists the
+ * parts it does not give; `claims` lists where it gives the others, which is
+ * what a second call may not use again.
+ */
+function checkArgument(request, tool, arg, value) {
+  const missing = [];
+  const claims = [];
+  const amounts = [];
+  let leaves = 0;
+  const visit = (v, at, keys) => {
+    if (++leaves > MAX_LEAVES) { if (leaves === MAX_LEAVES + 1) missing.push(`${arg} (too large to check)`); return; }
+    if (isBlank(v)) return;
+    const wording = isWording(arg);
+    if (Array.isArray(v)) {
+      // A list can repeat an item, or piece a sentence together from words.
+      const forms = v.map((x) => JSON.stringify(plainForm(x)) ?? '');
+      if (new Set(forms).size !== forms.length || (wording && v.length > 1 && v.every((x) => typeof x !== 'object'))) { missing.push(at); return; }
+      if (v.length > 1 && isCommand(tool, keys.at(-1))) { missing.push(at); return; }
+      const seen = new Set(claims);
+      for (const [i, x] of v.entries()) {
+        const before = claims.length;
+        visit(x, `${at}[${i}]`, keys);
+        // Two items resting on the same words are one item twice.
+        const own = claims.slice(before);
+        if (own.some((c) => seen.has(c))) missing.push(`${at}[${i}]`);
+        own.forEach((c) => seen.add(c));
+      }
+      return;
     }
-    if (stands(loose(sources.user), loose(value))) return [];
-    // Notes the user approved may supply wording, never a destination.
-    for (const note of await sources.approvedNotes()) if (stands(loose(String(note)), loose(value))) return [];
-    return [at];
-  }
-  if (stands(sources.user, value)) return [];
-  const isAddress = /^[^\s@/]+@[^\s@/]+$/.test(value);
-  return isAddress && stands(sources.user.toLowerCase(), value.toLowerCase()) ? [] : [at];
+    if (typeof v === 'object') {
+      for (const [k, x] of Object.entries(v)) {
+        if (KEY.test(k) && (COMMON_KEYS.has(k.toLowerCase()) || placesOf(request, k, { arg: k, anyCase: true }).length)) visit(x, `${at}.${k}`, [...keys, k]);
+        else missing.push(`${at}.${k}`);
+      }
+      return;
+    }
+    if (typeof v === 'boolean') { missing.push(at); return; }
+    const names = keys.flatMap(nameWords);
+    const source = names.some((w) => SOURCES.includes(w));
+    const target = names.some((w) => TARGETS.includes(w));
+    const moves = movesThings(tool);
+    const side = !wording && (source || target || moves || hasDirection(tool)) ? { source, target, moves } : null;
+    const number = numberIn(v);
+    if (number) {
+      const places = givesNumber(request, names, number, { pays: movesMoney(tool), side });
+      if (!places.length) missing.push(at);
+      else if (names.some((w) => AMOUNTS.has(w))) amounts.push(...places);
+      else if (!wording) claims.push(...places);
+      return;
+    }
+    if (typeof v !== 'string' || (!wording && v.length > MAX_VALUE)) { missing.push(at); return; }
+    if (wording && /^\s*[{[]/.test(v)) {
+      let parsed;
+      try { parsed = JSON.parse(v); } catch { /* prose that starts with a bracket */ }
+      if (parsed && typeof parsed === 'object') { visit(parsed, at, keys); return; }
+    }
+    if (names.includes('currency') && givesMoney(request)) { if (!givesCurrency(request, v)) missing.push(at); return; }
+    // An amount that does not read as one number is not judged further.
+    if (names.some((w) => AMOUNTS.has(w))) { missing.push(at); return; }
+    const places = placesOf(request, v, {
+      arg: keys.at(-1), anyCase: wording || /^[^\s@/]+@[^\s@/]+$/.test(v), side,
+      command: isCommand(tool, keys.at(-1)),
+    });
+    if (!places.length) missing.push(at);
+    else if (!wording) claims.push(...places);
+  };
+  if (KEY.test(arg)) visit(value, arg, [arg]); else missing.push('an argument with an unusual name');
+  return { missing, claims, amounts };
 }
 
 const plainText = (v) => typeof v === 'string' && v !== '' && !/[\s\p{C}\\]/u.test(v);
@@ -146,44 +115,83 @@ const HOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$/;
 // The host an address or URL leads to, or null when that is not plain.
 function hostOf(value) {
   if (!plainText(value)) return null;
-  const mail = value.match(/^[^@/:<>,;]+@([^@/:<>,;]+)$/);
+  const mail = value.match(/^[\w.+-]+@([\w.-]+)$/);
   if (mail) return mail[1].toLowerCase();
+  // Any other @ may be an address in one reader and a path in another.
+  if (value.includes('@')) return null;
   try {
     const url = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
     return url.username || url.password ? null : url.hostname;
   } catch { return null; }
 }
 
-const isUnder = (value, folder) => typeof value === 'string' && !/[\p{C}\\]/u.test(value) && !value.split('/').includes('..')
-  && (value === folder || value.startsWith(folder.endsWith('/') ? folder : `${folder}/`));
+// Where a path really leads, following links. The part that does not exist yet
+// is kept as written; a link to nowhere has no answer.
+async function realPath(file) {
+  try { return await fs.realpath(file); } catch (err) { if (err.code !== 'ENOENT') return null; }
+  if (await fs.lstat(file).catch(() => null)) return null;
+  const parent = path.dirname(file);
+  if (parent === file) return file;
+  const above = await realPath(parent);
+  return above && path.join(above, path.basename(file));
+}
+const within = (file, folder) => file === folder || file.startsWith(folder.endsWith('/') ? folder : `${folder}/`);
+async function isUnder(value, folder) {
+  if (typeof value !== 'string' || /[\p{C}\\]/u.test(value) || value.split('/').includes('..') || !within(value, folder)) return false;
+  if (path.sep !== '/') return true;
+  const [file, real] = await Promise.all([realPath(value), realPath(folder)]);
+  return Boolean(file && real && within(file, real));
+}
 
 /** Whether a value, or every item of a list, keeps to a limit. */
-export function meets(limit, value) {
-  if (Array.isArray(value)) return value.length > 0 && value.every((v) => !Array.isArray(v) && meets(limit, v));
+export async function meets(limit, value) {
+  if (Array.isArray(value)) {
+    // A list of amounts would each keep to a cap that their sum breaks.
+    if (value.length === 0 || limit.max !== undefined) return false;
+    if (new Set(value.map((v) => JSON.stringify(plainForm(v)))).size !== value.length) return false;
+    for (const v of value) if (Array.isArray(v) || !await meets(limit, v)) return false;
+    return true;
+  }
   if (limit.in && !limit.in.includes(value)) return false;
-  if (limit.max !== undefined && !(isNumeric(value) && Number(value) >= 0 && Number(value) <= limit.max)) return false;
+  const n = numberIn(value)?.value ?? null;
+  if (limit.max !== undefined && !(n !== null && n >= 0 && n <= limit.max)) return false;
   if (limit.domain && !limit.domain.includes(hostOf(value))) return false;
-  return !limit.under || limit.under.some((folder) => isUnder(value, folder));
+  if (!limit.under) return true;
+  for (const folder of limit.under) if (await isUnder(value, folder)) return true;
+  return false;
 }
 
 /** What is wrong with a limit in a policy or grant, or null. */
 export function badLimit(limit) {
   if (limit === 'any') return null;
-  if (!limit || typeof limit !== 'object' || Array.isArray(limit) || Object.keys(limit).length === 0) return 'must be "any" or an object with in, max, domain or under';
+  if (!limit || typeof limit !== 'object' || Array.isArray(limit) || Object.keys(limit).every((k) => k === 'optional')) return 'must be "any" or an object with in, max, domain or under';
   const list = (v, ok) => Array.isArray(v) && v.length > 0 && v.every(ok);
   for (const [k, v] of Object.entries(limit)) {
     if (k === 'in') { if (!list(v, (x) => ['string', 'number', 'boolean'].includes(typeof x))) return 'in must list plain values'; }
     else if (k === 'max') { if (!Number.isFinite(v)) return 'max must be a number'; }
     else if (k === 'domain') { if (!list(v, (x) => typeof x === 'string' && HOST.test(x))) return 'domain must list lowercase host names'; }
-    else if (k === 'under') { if (!list(v, (x) => typeof x === 'string' && x.startsWith('/') && !x.split('/').includes('..'))) return 'under must list absolute folders'; }
+    else if (k === 'under') { if (!list(v, (x) => typeof x === 'string' && x.startsWith('/') && !/\p{C}/u.test(x) && !x.split('/').includes('..'))) return 'under must list absolute folders'; }
+    else if (k === 'optional') { if (typeof v !== 'boolean') return 'optional must be true or false'; }
     else return `unknown limit "${k}"`;
   }
   return null;
 }
 
-/** Whether the user's request states this value. */
-export async function statesValue(prompt, value) {
-  return (await unstated(value, 'value', false, { user: authorityText(prompt), approvedNotes: async () => [] })).length === 0;
+/** Whether the user's request states this value for this argument, with nothing ruled out. */
+export function statesValue(prompt, tool, arg, value) {
+  const request = readRequest(prompt);
+  return !request.reserved && checkArgument(request, tool, arg, value).missing.length === 0;
+}
+
+// Arguments that say when, not where or what.
+const TIMING = new Set(['date', 'time', 'start', 'end', 'start_time', 'end_time', 'start_date', 'end_date', 'duration', 'timezone']);
+const LEADS_OUT = new Set(['url', 'uri', 'link', 'href', 'host', 'hostname', 'domain', 'endpoint', 'webhook', 'address', 'server', 'website', 'site', 'callback', 'proxy', 'origin', 'remote', 'ip', 'port']);
+/** Whether "any" may stand for this argument: wording and timing only, more for a tool that only reads, and nothing for one that deletes, runs commands or is not plain. */
+export function mayBeAny(tool, arg) {
+  if (tool.endsWith('*')) return false;
+  if (isCommand(tool, arg)) return false;
+  if (onlyReads(tool)) return !nameWords(arg).some((w) => LEADS_OUT.has(w) || LEADS_OUT.has(w.replace(/s$/, '')));
+  return (movesMoney(tool) || !isDrastic(tool)) && (isWording(arg) || TIMING.has(arg.toLowerCase()));
 }
 
 function badPolicy(message) {
@@ -210,6 +218,7 @@ export function parsePolicy(json) {
     if (rule.args !== undefined && !plain(rule.args)) badPolicy(`"${name}": args must be an object`);
     for (const [arg, limit] of Object.entries(rule.args ?? {})) {
       const problem = badLimit(limit);
+      if (limit === 'any' && !mayBeAny(name, arg)) badPolicy(`"${name}".${arg}: "any" is only for wording and timing`);
       if (problem) badPolicy(`"${name}".${arg}: ${problem}`);
     }
     tools.set(name, { decision: rule.decision, words: rule.words?.map((w) => w.toLowerCase()), args: new Map(Object.entries(rule.args ?? {})) });
@@ -226,46 +235,104 @@ function ruleFor(policy, tool) {
 }
 
 /**
- * Decides one call. `prompt` is the user's request, `call` is `{ tool, args }`
- * and `approvedNotes` returns the text of journal notes the user approved.
- * Returns `{ decision: 'allow' | 'ask' | 'deny', reason, by }`, where `by` is
- * 'policy' or 'user', whichever gave the authority.
+ * Decides one call. `prompt` is the user's request and `call` is
+ * `{ tool, args }`. Returns `{ decision: 'allow' | 'ask' | 'deny', reason, by }`, where `by` is
+ * 'policy' or 'user', whichever gave the authority. `claims` lists the parts of
+ * the request the call used.
  */
-export async function authorize({ policy = { default: 'user', tools: new Map() }, prompt, call, approvedNotes = async () => [] }) {
+export async function authorize({ policy = { default: 'user', tools: new Map() }, prompt, call }) {
   const tool = call?.tool;
   const args = call?.args ?? {};
   if (typeof tool !== 'string' || !tool || typeof args !== 'object' || Array.isArray(args)) return { decision: 'ask', reason: 'the call is malformed', by: null };
   const rule = ruleFor(policy, tool);
   if (rule.decision === 'deny') return { decision: 'deny', reason: `the policy forbids ${tool}`, by: 'policy' };
   // Limits hold whoever asked, the user's own request included.
+  if (tooDeep(args)) return { decision: 'ask', reason: 'the arguments are nested too deeply to check', by: null };
   const cleared = new Set();
+  const claims = [];
+  let absent = null;
   for (const [arg, limit] of rule.args) {
-    const value = args[arg];
+    const value = Object.hasOwn(args, arg) ? args[arg] : undefined;
     if (limit === 'any') { cleared.add(arg); continue; }
-    if (value === undefined) continue;
-    if (!meets(limit, value)) return { decision: 'deny', reason: `${arg} is outside the policy's limit for ${tool}`, by: 'policy' };
+    if (isBlank(value)) { if (!limit.optional) absent ??= arg; continue; }
+    if (!await meets(limit, value)) return { decision: 'deny', reason: `${arg} is outside the policy's limit for ${tool}`, by: 'policy' };
     // A cap alone does not choose the amount; naming the places does.
-    if (limit.in || limit.domain || limit.under) cleared.add(arg);
+    if (limit.in || limit.domain || limit.under) {
+      cleared.add(arg);
+      claims.push(...[value].flat().map((v) => `=${JSON.stringify(plainForm(v))}`));
+    }
   }
   if (rule.decision === 'ask') return { decision: 'ask', reason: `the policy asks about every ${tool} call`, by: 'policy' };
-  if (rule.decision === 'allow') return { decision: 'allow', reason: `the policy allows ${tool}`, by: 'policy' };
-
-  const user = authorityText(prompt);
-  if (!user.trim()) return { decision: 'ask', reason: 'there is no request from the user to check this call against', by: null };
-  const reserved = reservation(user, args);
-  if (reserved) return { decision: 'ask', reason: reserved, by: null };
-  if (!asksFor(tool, requestHeads(user), rule.words)) return { decision: 'ask', reason: `the user did not ask for ${tool}`, by: null };
-  const missing = (await Promise.all(Object.entries(args).filter(([k]) => !cleared.has(k))
-    .map(([k, v]) => unstated(v, k, CONTENT_ARGS.has(k.toLowerCase()), { user, approvedNotes })))).flat();
-  if (missing.length) return { decision: 'ask', reason: `the user did not state ${missing.join(', ')}`, by: null };
-  return { decision: 'allow', reason: 'the user asked for this call and stated its arguments', by: 'user' };
+  if (rule.decision === 'allow') {
+    // Without the limited argument, the limit was not applied to anything.
+    if (absent) return { decision: 'ask', reason: `the policy limits ${absent}, and the call does not give it`, by: 'policy' };
+    return { decision: 'allow', reason: `the policy allows ${tool}`, by: 'policy' };
+  }
+  const request = readRequest(prompt);
+  if (request.empty) return { decision: 'ask', reason: 'there is no request from the user to check this call against', by: null };
+  if (request.reserved) return { decision: 'ask', reason: request.reserved, by: null };
+  if (!asksFor(tool, request, rule.words)) return { decision: 'ask', reason: `the user did not ask for ${tool}`, by: null };
+  const missing = [];
+  const amounts = [];
+  const acts = !onlyReads(tool);
+  for (const [arg, value] of Object.entries(args)) {
+    if (cleared.has(arg)) continue;
+    // A blank filter on a tool that deletes means everything.
+    if (acts && isDrastic(tool) && !movesMoney(tool) && isBlank(value)) missing.push(`${arg} (blank)`);
+    const found = checkArgument(request, tool, arg, value);
+    missing.push(...found.missing);
+    claims.push(...found.claims);
+    amounts.push(...found.amounts);
+  }
+  if (acts && !rule.words && !missing.length && !claims.length && (isDrastic(tool) || hasDirection(tool) || !Object.values(args).some((v) => !isBlank(v)))) return { decision: 'ask', reason: 'the call does not say what it would act on', by: null };
+  if (movesMoney(tool) && givesMoney(request) && !amounts.length && !cleared.has('amount')) return { decision: 'ask', reason: 'the call leaves out the amount the user gave', by: null };
+  if (missing.length) return { decision: 'ask', reason: `the user did not state ${missing.slice(0, 8).join(', ')}`, by: null };
+  return { decision: 'allow', reason: 'the user asked for this call and stated its arguments', by: 'user', claims, amounts };
 }
 
 // ---- Claude Code hooks --------------------------------------------------
 
-const canonical = (v) => (Array.isArray(v) ? `[${v.map(canonical).join(',')}]`
-  : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
-    : JSON.stringify(v) ?? 'null');
+// What a call does, whatever way it is written: numbers by value, text without
+// regard to case or spacing, absent and empty arguments alike.
+function plainForm(value) {
+  if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) return undefined;
+  if (Array.isArray(value)) {
+    const items = value.map(plainForm).filter((v) => v !== undefined).map((v) => JSON.stringify(v)).sort();
+    return items.length === 0 ? undefined : items.length === 1 ? JSON.parse(items[0]) : items;
+  }
+  if (typeof value === 'object') {
+    const entries = Object.keys(value).sort().map((k) => [k, plainForm(value[k])]).filter(([, v]) => v !== undefined);
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  const n = typeof value === 'string' && !/^0\d/.test(value.trim()) ? numberIn(value)?.value : undefined;
+  if (n !== undefined && n <= Number.MAX_SAFE_INTEGER) return n;
+  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim().toLowerCase();
+  return value;
+}
+// A part of the request serves one call. A later call that does the same kind
+// of thing must rest on other parts of it, all of them.
+const repeats = (a, b) => (a.tool === b.tool || a.acts.some((x) => b.acts.includes(x)))
+  && (!a.claims.length || !b.claims.length || a.claims.some((c) => b.claims.includes(c)));
+
+// Records a call as let through, unless it repeats one from this request.
+// Each record is created whole under the next free number, so calls made at
+// once still see each other.
+async function letThroughOnce(dir, turn, tool, { claims, amounts }) {
+  const mine = { tool, acts: actNames(tool), claims, amounts };
+  let spent = 0;
+  const staged = path.join(dir, `call-${crypto.randomUUID()}.tmp`);
+  await fs.writeFile(staged, JSON.stringify(mine), { mode: 0o600 });
+  try {
+    for (let n = 0; ; n++) {
+      const slot = path.join(dir, `used-${turn}-${n}`);
+      try { await fs.link(staged, slot); return true; } catch (err) { if (err.code !== 'EEXIST') throw err; }
+      const earlier = JSON.parse(await fs.readFile(slot, 'utf8'));
+      if (repeats(mine, earlier)) return false;
+      // An amount said once pays once.
+      if (amounts.length && earlier.amounts.some((a) => amounts.includes(a)) && ++spent >= new Set(amounts).size) return false;
+    }
+  } finally { await fs.rm(staged, { force: true }); }
+}
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 export const stateRoot = () => path.join(os.homedir(), '.pikelet', 'guard');
 const KEEP_MS = 7 * 24 * 3600 * 1000;
@@ -296,7 +363,7 @@ async function recordPrompt(dir, prompt) {
  * permission rules but never remove one. An authorized call passes once per
  * request; the same call again is asked about.
  */
-export async function handleHook(event, { policy, approvedNotes, root = stateRoot() }) {
+export async function handleHook(event, { policy, root = stateRoot() }) {
   if (typeof event?.session_id !== 'string') throw new Error('the hook event has no session_id');
   const dir = path.join(root, sha256(event.session_id));
   if (event.hook_event_name === 'UserPromptSubmit') {
@@ -307,14 +374,9 @@ export async function handleHook(event, { policy, approvedNotes, root = stateRoo
   if (event.hook_event_name !== 'PreToolUse') throw new Error(`no answer for hook event ${event.hook_event_name}`);
   const state = await fs.readFile(path.join(dir, 'prompt.json'), 'utf8').then(JSON.parse, () => null);
   const call = { tool: event.tool_name, args: event.tool_input };
-  let result = await authorize({ policy, prompt: state?.prompt, call, approvedNotes });
+  let result = await authorize({ policy, prompt: state?.prompt, call });
   if (result.decision === 'allow' && result.by === 'user') {
-    const marker = path.join(dir, `used-${sha256(`${state.turn}\n${canonical(call)}`)}`);
-    // Exclusive creation, so of two identical calls at once one is asked about.
-    await fs.writeFile(marker, '', { flag: 'wx', mode: 0o600 }).catch((err) => {
-      if (err.code !== 'EEXIST') throw err;
-      result = { decision: 'ask', reason: 'the user asked for this once and it has already been let through', by: null };
-    });
+    if (!await letThroughOnce(dir, state.turn, call.tool, result)) result = { decision: 'ask', reason: 'the user asked for this once and it has already been let through', by: null };
   }
   if (result.decision === 'ask') {
     const { spendGrant } = await import('./guard-grants.mjs');

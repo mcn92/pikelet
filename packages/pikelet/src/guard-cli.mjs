@@ -17,28 +17,6 @@ async function readStdin() {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-// Title and body of every note the user has approved, read only when a call's
-// wording is not in the request itself.
-function notesOf(journal) {
-  let read;
-  return () => {
-    read ??= (async () => {
-      const { openJournalChain, journalReview } = await import('./journal.mjs');
-      const { approved } = await journalReview(journal);
-      const { chain } = await openJournalChain(journal);
-      try {
-        const texts = [];
-        for (const id of approved) {
-          const r = await chain.record(id);
-          if (r && !r.tombstoned && !r.note?.removed) texts.push(`${r.title ?? ''}\n${r.text ?? ''}`);
-        }
-        return texts;
-      } finally { await chain.close(); }
-    })();
-    return read;
-  };
-}
-
 async function confirm(question) {
   if (!process.stdin.isTTY) throw new Error('approving a grant needs a terminal, or --yes');
   const { createInterface } = await import('node:readline/promises');
@@ -74,16 +52,11 @@ export async function runGuardCommand(positionals, flags) {
     const policy = flags.policy ? parsePolicy(JSON.parse(await fs.readFile(flags.policy, 'utf8'))) : undefined;
     const event = await readStdin();
     if (action === 'hook') {
-      const answer = await handleHook(event, { policy, approvedNotes: flags.journal ? notesOf(flags.journal) : undefined });
+      const answer = await handleHook(event, { policy });
       if (answer) process.stdout.write(`${JSON.stringify(answer)}\n`);
       return;
     }
-    // check trusts its caller for every input, so approved wording can also be
-    // given directly.
-    const given = event.approvedNotes ?? [];
-    if (!Array.isArray(given)) throw new Error('approvedNotes must be a list');
-    const stored = flags.journal ? notesOf(flags.journal) : async () => [];
-    const { decision, reason } = await authorize({ policy, prompt: event.prompt, call: event.call, approvedNotes: async () => [...given, ...await stored()] });
+    const { decision, reason } = await authorize({ policy, prompt: event.prompt, call: event.call });
     process.stdout.write(`${JSON.stringify({ decision, reason })}\n`);
   } catch (err) {
     // Exit 2 is what blocks the call in Claude Code; any other failure code
