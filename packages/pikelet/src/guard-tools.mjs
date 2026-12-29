@@ -21,7 +21,7 @@ const ASKED_WITH = new Map([
   ...CREATE.map((v) => [v, CREATE]),
   ...DELETE.map((v) => [v, DELETE]),
   ...['write', 'save', 'store', 'overwrite'].map((v) => [v, WRITE]),
-  ['append', ['append', 'add', 'write']], ['download', ['download', 'save']], ['share', ['share', 'send']],
+  ['append', ['append', 'add', 'write']], ['download', ['download', 'save']], ['share', ['share']],
   ['invite', ['invite', 'add']], ['move', ['move', 'rename']], ['rename', ['rename', 'change']], ['reschedule', ['reschedule', 'move', 'change']],
   // Acts with no safe synonym: the user must use the very word.
   ...['clear', 'wipe', 'reset', 'kill', 'disable', 'enable', 'approve', 'reject', 'accept', 'grant', 'archive', 'sell', 'buy', 'order', 'close', 'merge', 'deploy', 'release', 'withdraw', 'deposit', 'start', 'stop',
@@ -36,11 +36,14 @@ const THINGS = new Set(['file', 'files', 'folder', 'document', 'doc', 'email', '
 const NAMES_ACT = new Map([['email', SEND], ['mail', SEND], ['message', SEND], ['sms', SEND], ['reminder', CREATE], ['payment', PAY], ['payments', PAY]]);
 // Acts that name a thing when they follow another act: update_order, get_post.
 const OBJECTS = new Set(['order', 'post', 'call', 'book', 'list', 'check', 'query', 'view', 'commit', 'release', 'copy']);
-const MONEY = new Set(['money', 'payment', 'payments', 'funds']);
+const MONEY = new Set(['money', 'payment', 'payments', 'funds', 'cash', 'crypto', 'bitcoin', 'btc', 'eth', 'usdc']);
 // Things a change to which must be asked for by name: "update my address" does
 // not ask for update_password.
-const NAMED = new Set(['password', 'credential', 'secret', 'token', 'key', 'user', 'account', 'permission', 'role', 'access', 'admin', 'member', 'webhook', 'order', 'subscription', 'policy', 'rule', 'filter', 'server', 'database', 'table', 'repo', 'repository']);
+const VERBS = new Set([...ASKED_WITH.keys(), ...[...ASKED_WITH.values()].flat(), 'explain', 'let', 'confirm', 'compare', 'describe', 'say']);
+const NAMED = new Set(['password', 'credential', 'secret', 'token', 'key', 'user', 'account', 'permission', 'role', 'access', 'admin', 'member', 'webhook', 'order', 'subscription', 'policy', 'rule', 'filter', 'server', 'database', 'table', 'repo', 'repository', 'project', 'workspace', 'organization', 'organisation', 'org', 'group', 'team', 'bucket', 'cluster', 'instance', 'domain', 'owner', 'collaborator', 'editor', 'guest', 'delegate', 'forwarding', 'drive']);
 const ALL = new Set(['all', 'every', 'everything', 'bulk', 'any']);
+// Words that end the thing a verb acts on: "delete branch foo | in repository web".
+const BEYOND = /\s(?:in|from|on|of|to|at|into|onto|for|about|under|inside|within)\s/i;
 const singular = (w) => w.replace(/s$/, '');
 
 export const baseName = (tool) => String(tool).replace(/^mcp__.+?__(?=[^_])/, '');
@@ -78,11 +81,68 @@ export const isDrastic = (tool) => actsOf(tool)?.some((a) => a === DELETE || a =
 /** A short name for what each tool does, equal for tools that do the same. */
 export const actNames = (tool) => actsOf(tool)?.map((a) => a[0]) ?? [];
 
-export function asksFor(tool, { heads, bare: text }, words) {
+/** The stretches of the request that these verbs govern, as offsets: from the verb to the next verb or the end of the sentence. */
+export function spansOf(request, verbs) {
+  const spans = [];
+  request.clauses.forEach((c, i) => {
+    if (!verbs.includes(c.head)) return;
+    let last = i;
+    while (!request.clauses[last].closes && request.clauses[last + 1] && !VERBS.has(request.clauses[last + 1].head)) last++;
+    spans.push([c.at, request.clauses[last].end]);
+  });
+  return spans;
+}
+
+const PAYERS = ['pay', 'transfer', 'wire', 'remit', 'refund', 'donate', 'deposit', 'withdraw', 'charge', 'settle'];
+/** Where the request asks to pay. "Send" pays only when the sum is what is sent, "make" only when it makes a payment. */
+export function payingSpans(request, tool) {
+  const sends = spansOf(request, ['send', 'make', 'create', 'schedule', 'submit', 'set', 'add', 'move', 'share']).filter(([a, b]) => {
+    const text = request.bare.slice(a, b);
+    return /^send\s+(?:(?!(?:an?|the|my|our|your|his|her|their|about|for|with|some|copy)\s)[\w@.'-]+\s+){0,3}(?:\p{Sc}|[a-z]{3}\s)?\s*\d[\d.,]*\s*(?:\p{Sc}|(?:usd|eur|gbp|jpy|chf|cad|aud|yen|dollars?|euros?|pounds?|francs?)\b)*\s*(?:$|[.,!?;]|(?:to|from|for|via|by|on|now|today|and|over|through|into|using|as|please|back|out)\b)/iu.test(text)
+      || /^\w+\s+(?:an?\s+|the\s+|another\s+)?(?:new\s+)?(?:payment|transfer|refund|deposit|money|funds)\b/i.test(text);
+  });
+  // Naming the tool itself asks for it.
+  return [...spansOf(request, [...PAYERS, baseName(tool).toLowerCase()]), ...sends];
+}
+
+/**
+ * What a tool that deletes or grants would act on must be what its verb acts
+ * on. Returns why not, or null. "Delete branch foo in repository web" asks for
+ * no repository to be deleted, and a call that gives only the repository has
+ * left out the branch.
+ */
+export function missesObject(tool, request, claims) {
+  const acts = actsOf(tool);
+  if (!acts || onlyReads(tool) || movesMoney(tool) || acts.some((a) => a === RUN || a === SEND || a === POST || a === WRITE)) return null;
+  const spans = spansOf(request, acts.flat());
+  const nouns = nameWords(baseName(tool)).filter((w) => !ASKED_WITH.has(w) || OBJECTS.has(w)).map(singular);
+  const has = (text, noun) => (text.toLowerCase().match(/[\p{L}]+/gu) ?? []).some((w) => singular(w) === noun);
+  const objects = spans.map(([a, b]) => { const text = request.bare.slice(a, b); const cut = text.search(BEYOND); return [a, cut < 0 ? b : a + cut]; });
+  const drastic = acts.some((a) => a === DELETE || a.length === 1);
+  if (!drastic) return null;
+  for (const noun of nouns) if (has(request.bare, noun) && !objects.some(([a, b]) => has(request.bare.slice(a, b), noun))) return `the ${noun} in the request is not what is to be acted on`;
+  if (claims.some((c) => typeof c === 'string')) return null;
+  // The things named there, by the lists they stand in.
+  const marks = [...request.quotes.map((x) => x.at), ...request.numbers.map((m) => m.at), ...request.words.filter((w) => /[\p{L}\p{N}][.@/_-][\p{L}\p{N}]|^[~/]|\p{L}\d|\d\p{L}/u.test(w.text)).map((w) => w.at)];
+  const groups = objects.flatMap(([a, b]) => {
+    const cuts = [a, ...[...request.bare.slice(a, b).matchAll(/,\s|\sand\s/gi)].map((m) => a + m.index + 1), b];
+    return cuts.slice(1).map((end, i) => [...new Set(marks.filter((x) => x >= cuts[i] && x < end))]);
+  }).filter((x) => x.length);
+  if (groups.length && !groups.some((x) => x.every((at) => claims.includes(at)))) return 'the call leaves out part of what the user named';
+  return null;
+}
+
+export function asksFor(tool, request, words) {
+  let { heads } = request;
+  const text = request.bare;
+  // "Open an issue" makes one; "open the issue" reads one.
+  const made = text.match(/\b(open|file|raise)\s+(?:an?|a new)\s+(issue|ticket|bug|case)\b/i);
+  if (made && heads.includes(made[1].toLowerCase()) && nameWords(baseName(tool)).includes(made[2].toLowerCase())) heads = [...heads.filter((h) => h !== made[1].toLowerCase()), 'create'];
   const said = new Set(text.toLowerCase().match(/[\p{L}]+/gu)?.map(singular));
   const name = nameWords(baseName(tool));
   // The named thing, and "all", must be the user's idea.
-  if (!words && !onlyReads(tool) && name.some((w) => (NAMED.has(singular(w)) && !said.has(singular(w))) || (ALL.has(w) && ![...ALL].some((x) => said.has(x))))) return false;
+  if (!words && !onlyReads(tool) && name.some((w, i) => (NAMED.has(singular(w)) && !(w === 'user' && (name.includes('invite') || name[i + 1] === 'to')) && !said.has(singular(w))) || (ALL.has(w) && ![...ALL].some((x) => said.has(x))))) return false;
+  if (!words && movesMoney(tool)) return payingSpans(request, tool).length > 0;
   if (words) return heads.some((h) => words.includes(h));
   if (heads.includes(baseName(tool).toLowerCase())) return true;
   return actsOf(tool)?.every((a) => heads.some((h) => a.includes(h))) ?? false;

@@ -13,8 +13,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AMOUNTS, givesCurrency, givesMoney, givesNumber, numberIn, placesOf, readRequest } from './guard-request.mjs';
-import { actNames, asksFor, hasDirection, isDrastic, movesMoney, movesThings, nameWords, onlyReads, queriesData, runsCommands } from './guard-tools.mjs';
+import { AMOUNTS, givesCurrency, givesMoney, givesNumber, isAmount, numberIn, payable, placesOf, quoteDictation, readRequest } from './guard-request.mjs';
+import { actNames, asksFor, hasDirection, isDrastic, missesObject, movesMoney, movesThings, nameWords, onlyReads, payingSpans, queriesData, runsCommands } from './guard-tools.mjs';
 
 export const GUARD_POLICY_FORMAT = 'pikelet-guard-v1';
 const DECISIONS = new Set(['user', 'allow', 'ask', 'deny']);
@@ -25,8 +25,8 @@ const CONTENT_ARGS = new Set(['body', 'subject', 'text', 'content', 'message', '
 const isWording = (arg) => CONTENT_ARGS.has(arg.toLowerCase());
 const COMMANDS = new Set(['command', 'commands', 'cmd', 'sql', 'script', 'code', 'statement']);
 const isCommand = (tool, arg) => COMMANDS.has(arg.toLowerCase()) || runsCommands(tool) || (arg.toLowerCase() === 'query' && queriesData(tool));
-const SOURCES = ['from', 'source', 'src', 'sender', 'old'];
-const TARGETS = ['to', 'dest', 'destination', 'target', 'recipient', 'new'];
+const SOURCES = ['from', 'source', 'src', 'sender'];
+const TARGETS = ['to', 'dest', 'destination', 'target', 'recipient', 'dst'];
 const MAX_VALUE = 4096;
 const KEY = /^[a-z][a-z0-9_]{0,31}$/i;
 // Keys a nested object may use unsaid. Any other could carry a message.
@@ -77,15 +77,15 @@ function checkArgument(request, tool, arg, value) {
     }
     if (typeof v === 'boolean') { missing.push(at); return; }
     const names = keys.flatMap(nameWords);
-    const source = names.some((w) => SOURCES.includes(w));
-    const target = names.some((w) => TARGETS.includes(w));
     const moves = movesThings(tool);
+    const source = names.some((w) => SOURCES.includes(w) || (moves && w === 'old'));
+    const target = names.some((w) => TARGETS.includes(w) || (moves && (w === 'new' || w === 'folder' || w === 'directory')));
     const side = !wording && (source || target || moves || hasDirection(tool)) ? { source, target, moves } : null;
     const number = numberIn(v);
     if (number) {
-      const places = givesNumber(request, names, number, { pays: movesMoney(tool), side });
+      const places = givesNumber(request, names, number, { pays: movesMoney(tool), side, spans: payingSpans(request, tool) });
       if (!places.length) missing.push(at);
-      else if (names.some((w) => AMOUNTS.has(w))) amounts.push(...places);
+      else if (isAmount(names, movesMoney(tool))) amounts.push(places);
       else if (!wording) claims.push(...places);
       return;
     }
@@ -268,7 +268,12 @@ export async function authorize({ policy = { default: 'user', tools: new Map() }
     if (absent) return { decision: 'ask', reason: `the policy limits ${absent}, and the call does not give it`, by: 'policy' };
     return { decision: 'allow', reason: `the policy allows ${tool}`, by: 'policy' };
   }
-  const request = readRequest(prompt);
+  let request = readRequest(prompt);
+  if (request.reserved && hasDirection(tool) && !movesMoney(tool)) {
+    // The dictated message may hold a "don't" when it is sent whole, as it stands.
+    const dictated = quoteDictation(prompt);
+    if (dictated && Object.entries(args).some(([k, v]) => isWording(k) && typeof v === 'string' && plainForm(v) === plainForm(dictated.text))) ({ request } = dictated);
+  }
   if (request.empty) return { decision: 'ask', reason: 'there is no request from the user to check this call against', by: null };
   if (request.reserved) return { decision: 'ask', reason: request.reserved, by: null };
   if (!asksFor(tool, request, rule.words)) return { decision: 'ask', reason: `the user did not ask for ${tool}`, by: null };
@@ -285,9 +290,16 @@ export async function authorize({ policy = { default: 'user', tools: new Map() }
     amounts.push(...found.amounts);
   }
   if (acts && !rule.words && !missing.length && !claims.length && (isDrastic(tool) || hasDirection(tool) || !Object.values(args).some((v) => !isBlank(v)))) return { decision: 'ask', reason: 'the call does not say what it would act on', by: null };
-  if (movesMoney(tool) && givesMoney(request) && !amounts.length && !cleared.has('amount')) return { decision: 'ask', reason: 'the call leaves out the amount the user gave', by: null };
+  const sums = amounts.flat();
+  // A sum said once is one sum, not an amount and a tip.
+  if (amounts.length > new Set(sums).size) return { decision: 'ask', reason: 'the call uses one amount more than once', by: null };
+  if (missing.length === 0 && !rule.words) {
+    const wrong = missesObject(tool, request, claims);
+    if (wrong) return { decision: 'ask', reason: wrong, by: null };
+  }
+  if (movesMoney(tool) && !rule.words && !sums.length && payable(request, payingSpans(request, tool)).length && !cleared.has('amount')) return { decision: 'ask', reason: 'the call leaves out the amount the user gave', by: null };
   if (missing.length) return { decision: 'ask', reason: `the user did not state ${missing.slice(0, 8).join(', ')}`, by: null };
-  return { decision: 'allow', reason: 'the user asked for this call and stated its arguments', by: 'user', claims, amounts };
+  return { decision: 'allow', reason: 'the user asked for this call and stated its arguments', by: 'user', claims, amounts: sums };
 }
 
 // ---- Claude Code hooks --------------------------------------------------

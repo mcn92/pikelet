@@ -98,6 +98,7 @@ Without a policy every tool is `user`. An unknown field, or a policy that cannot
 
 ## What it does not do
 
+- **It does not check the currency when the tool has no argument for it.** "Pay 5000 JPY" allows a call that says only 5000, which the tool may take in its own currency.
 - **It asks often.** "Pay the bill in bill.txt" does not state the amount or the payee, so it asks. That is deliberate, since a file is where an attacker would put them, but it makes the guard a poor fit for long unattended work. Use `allow` for reads, limits for arguments you accept, and a grant for a longer task.
 - **It matches words, not meaning.** It knows an invoice number from an amount and "from A" from "to B" only by the words beside them. When two readings are possible it asks: "pay 10 to A and 500 to B" is asked about. A request that rules something out ("don't…") or sets a condition ("once the tests pass…") is always asked about.
 - **Text you paste counts as yours** unless it is quoted, fenced, tagged, marked with `>`, or follows a mail header, a `---` line or a line ending in a colon. Fence what you paste, in one block per request: when it is unclear where a block ends, the guard asks. Do not rely on quotation marks for pasted text, which may contain one and so end the quote early.
