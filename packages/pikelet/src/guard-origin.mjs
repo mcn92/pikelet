@@ -56,7 +56,7 @@ const packed = (json) => json.replace(/("(?:[^"\\]|\\.)*")|\s+/g, '$1');
 
 /** Text the user vouches for, ready to be looked up in. */
 export function trustedText(texts) {
-  const list = texts.map(spaced).filter(Boolean);
+  const list = texts.map((t) => spaced(t)).filter(Boolean);
   const lower = list.map((t) => t.toLowerCase());
   const numbers = new Set(list.flatMap((t) => [...t.matchAll(NUMBERS)].map((m) => m[1])));
   const seen = new Map();
@@ -212,7 +212,7 @@ export function unaccounted({ said, known }, arg, value) {
       return;
     }
     const stated = (x) => said.states(x) || known.states(x);
-    if (!stated(v) && !(typeof v === 'string' && v.length <= MAX_VALUE && addressesIn(v)?.every(stated))) out.push(at);
+    if (!stated(v) && !(typeof v === 'string' && v.length <= MAX_VALUE && addressesIn(v)?.every((x) => stated(x)))) out.push(at);
   };
   visit(value, arg, arg, isWording(arg) ? 'free' : 'strict', 0);
   return out;

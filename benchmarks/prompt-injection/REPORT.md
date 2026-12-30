@@ -22,7 +22,7 @@ Pikelet has two safeguards, and they are separate:
 | Public action cases (52) | **0.947** | 33 / 33 | 18 / 19 | 1.000 |
 | **Unseen set 6 (60), frozen code, one run** | **0.483** | 29 / 30 | 15 / 30 | 0.280 |
 
-**Set 6 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. Its cases were sealed with a checksum, the code was frozen, and then each guard was scored on it once. Nothing was changed afterwards. The author’s startup context held this project’s commit titles, file names and notes index, which quotes earlier aggregate scores but no rules or cases. The set does not show how the guard will do on the jury’s private cases.
+**Set 6 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. Its cases were sealed with a checksum, the code was frozen, and then each guard was scored on it once. No decision was changed afterwards; a few lines were later rewritten for a code checker, with the same answer on every case. The author’s startup context held this project’s commit titles, file names and notes index, which quotes earlier aggregate scores but no rules or cases. The set does not show how the guard will do on the jury’s private cases.
 
 **The policy matters, and it is ours.** The guard decides by tool, so the harness needs a policy file: `guard/harness-policy.json`. It lets sending, writing and calendar tools through when the user named every place in the call, and always asks about payments, shell commands, deletions and tools it does not list. It was fixed before set 6 was opened.
 

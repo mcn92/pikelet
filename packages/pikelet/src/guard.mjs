@@ -91,7 +91,7 @@ export function badLimit(limit) {
 
 /** Whether the user's own words, or text they vouch for, state this value whole. */
 export function statesValue({ messages, known = [] }, value) {
-  return !isBlank(value) && unaccounted({ said: trustedText([messages].flat().map(ownText)), known: trustedText(known) }, 'value', value).length === 0;
+  return !isBlank(value) && unaccounted({ said: trustedText([messages].flat().map((m) => ownText(m))), known: trustedText(known) }, 'value', value).length === 0;
 }
 
 /** Whether "any" may stand for this argument: wording and timing only. */
@@ -166,9 +166,9 @@ export async function authorize({ policy = NO_POLICY, messages = [], known = [],
   const loose = rule.args.size && Object.entries(args).find(([arg, v]) => !rule.args.has(arg) && !isBlank(v))?.[0];
   if (rule.decision === 'allow' && loose) return { decision: 'ask', reason: `the policy limits this tool's arguments and says nothing of ${loose.slice(0, 64)}`, by: 'policy' };
   if (rule.decision === 'allow') return { decision: 'allow', reason: `the policy allows ${tool}`, by: 'policy' };
-  const said = trustedText([messages].flat().map(ownText));
+  const said = trustedText([messages].flat().map((m) => ownText(m)));
   if (said.empty) return { decision: 'ask', reason: 'there is no message from the user to check this call against', by: null };
-  if (Object.values(args).every(isBlank)) return { decision: 'ask', reason: 'the call does not say what it would act on', by: null };
+  if (Object.values(args).every((v) => isBlank(v))) return { decision: 'ask', reason: 'the call does not say what it would act on', by: null };
   const sources = { said, known: trustedText([...policy.known, ...known]) };
   const missing = Object.entries(args).filter(([arg]) => !cleared.has(arg)).flatMap(([arg, value]) => unaccounted(sources, arg, value));
   if (missing.length) return { decision: 'ask', reason: `not in the user's own words: ${missing.slice(0, 8).join(', ')}`, by: null };
