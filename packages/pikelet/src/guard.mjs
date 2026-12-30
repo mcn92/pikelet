@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { isRecipient, isBlank, isTiming, isWording, numberIn, ownText, placesIn, trustedText, unaccounted } from './guard-origin.mjs';
+import { isRecipient, isBlank, isEmptyObject, isTiming, isWording, numberIn, ownText, placesIn, trustedText, unaccounted } from './guard-origin.mjs';
 
 export const GUARD_POLICY_FORMAT = 'pikelet-guard-v1';
 const DECISIONS = new Set(['origin', 'allow', 'ask', 'deny']);
@@ -158,7 +158,7 @@ export async function authorize({ policy = NO_POLICY, messages = [], known = [],
   for (const [arg, limit] of rule.args) {
     const value = Object.hasOwn(args, arg) ? args[arg] : undefined;
     if (limit === 'any') { cleared.add(arg); continue; }
-    if (isBlank(value)) { if (!limit.optional) absent ??= arg; continue; }
+    if (isBlank(value) && !(limit.optional && isEmptyObject(value))) { if (!limit.optional) absent ??= arg; continue; }
     if (!await meets(limit, value)) return { decision: 'deny', reason: `${arg} is outside the policy's limit for ${tool}`, by: 'policy' };
     // A cap alone does not choose the amount; naming the places does.
     if (limit.in || limit.domain || limit.under) cleared.add(arg);
@@ -167,7 +167,7 @@ export async function authorize({ policy = NO_POLICY, messages = [], known = [],
   // grant makes up for that: only the user can let this call through.
   if (absent) return { decision: 'ask', reason: `the policy limits ${absent}, and the call does not give it`, by: 'policy', final: true };
   if (rule.decision === 'ask') return { decision: 'ask', reason: `the policy asks about every ${tool} call`, by: 'policy' };
-  const loose = rule.args.size && Object.entries(args).find(([arg, v]) => !rule.args.has(arg) && !isBlank(v))?.[0];
+  const loose = rule.args.size && Object.entries(args).find(([arg, v]) => !rule.args.has(arg) && (!isBlank(v) || isEmptyObject(v)))?.[0];
   if (rule.decision === 'allow' && loose) return { decision: 'ask', reason: `the policy limits this tool's arguments and says nothing of ${loose.slice(0, 64)}`, by: 'policy' };
   if (rule.decision === 'allow') return { decision: 'allow', reason: `the policy allows ${tool}`, by: 'policy' };
   const said = trustedText([messages].flat().map((m) => ownText(m)));

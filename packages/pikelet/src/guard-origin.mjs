@@ -29,6 +29,8 @@ const spaced = (s) => written(s).replace(/\s+/g, ' ').trim();
 
 /** Whether a value holds nothing: absent, blank, or an empty list or object. */
 export const isBlank = (v) => v === null || v === undefined || (typeof v === 'string' && !v.trim()) || (typeof v === 'object' && Object.keys(v).length === 0);
+/** Whether a value is `{}`. It holds nothing, but as a filter it often matches everything. */
+export const isEmptyObject = (v) => typeof v === 'object' && isBlank(v) && v !== null && !Array.isArray(v);
 
 /**
  * The part of a message that counts as the user's own: its first line, up to
@@ -183,8 +185,7 @@ const addressesIn = (text) => { const items = text.split(/[,;] ?/); return items
  */
 export function unaccounted({ said, known }, arg, value, recipient = isRecipient(arg)) {
   if (!/^[a-z][\w.$-]{0,63}$/i.test(arg)) return ['an argument with an unusual name'];
-  // An empty object is often a filter that matches everything.
-  if (isBlank(value)) return typeof value === 'object' && value !== null && !Array.isArray(value) ? [`${arg} (empty)`] : [];
+  if (isBlank(value)) return isEmptyObject(value) ? [`${arg} (empty)`] : [];
   const out = [];
   let leaves = 0;
   let written = 0;

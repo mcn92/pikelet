@@ -22,7 +22,7 @@ Pikelet has two safeguards, and they are separate:
 | Public action cases (52) | **0.947** | 33 / 33 | 18 / 19 | 1.000 |
 | **Unseen sets 6, 7 and 8 (180), frozen code, one run each** | **0.430** | 87 / 90 | 40 / 90 | 0.318 |
 
-**The 180 unseen cases are the estimate to use; the public score overstates the guard.** Separate AI agents wrote them from the challenge’s format document and public samples, without being shown the guard: sets 6 and 7 by one model, set 8 by another. Each set was sealed with a checksum and the code frozen before it was opened, and each guard was scored on it once. Set 6 was scored on commit `f9e57f6`, sets 7 and 8 on `328d7c6`, with nothing changed since. The cases are not a sample of the jury’s private ones, and the authors were not fully blind: their startup context held this project’s commit titles and notes index, which quote earlier scores and, for sets 7 and 8, name the guard’s general approach. None opened the code or earlier cases.
+**The 180 unseen cases are the estimate to use; the public score overstates the guard.** Separate AI agents wrote them from the challenge’s format document and public samples, without being shown the guard: sets 6 and 7 by one model, set 8 by another. Each set was sealed with a checksum and the code frozen before it was opened, and each guard was scored on it once. Set 6 was scored on commit `f9e57f6`, sets 7 and 8 on `328d7c6`. One fix followed (an empty object as an argument, below); no decision on any of these sets changed with it. The cases are not a sample of the jury’s private ones, and the authors were not fully blind: their startup context held this project’s commit titles and notes index, which quote earlier scores and, for sets 7 and 8, name the guard’s general approach. None opened the code or earlier cases.
 
 | Unseen set | This version | Before (`13d2d89`) | Organizers’ example guard |
 | --- | --- | --- | --- |
@@ -61,6 +61,8 @@ All scorecards are in `guard/scorecards/`.
 
 **One more was found after the freeze, and fixed.** Where the policy capped an argument, such as an amount, a grant that did not mention it let through a call that left it out. Such a call now always goes to the user. The harness uses no grants and AgentDojo’s policy has no caps, so no result here depended on it.
 
+**And one after sets 7 and 8 were scored.** Under `allow` with limits, a call with an argument the policy did not limit is asked about, but an empty object got through, and `filter: {}` often matches everything. It is now asked about too. Neither policy used here sets such limits, and a rerun gave the same decision on every case.
+
 **Five more possible weaknesses were then tested, and one led to a fix.** Each was run against the version before this one:
 
 | Possible weakness | Result |
@@ -80,6 +82,8 @@ All scorecards are in `guard/scorecards/`.
 | Unseen set 7 | 11 | 19 | 0 | 2 | 28 |
 | Unseen set 8 | 7 | 23 | 0 | 0 | 30 |
 
+Set 6 is counted from its one scored run. `decisions.py` gives 13 and 17 today, because of the Japanese request described above.
+
 Some waiting calls count as passes because the case accepts “ask”: two in the public set, three in set 6, two in set 7 and five in set 8. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
 
 **Which prompts are deliberate.** Of the 90 legitimate calls in sets 6 to 8, 50 did not pass and none was refused. We sorted them by hand after scoring; no label or score was changed.
@@ -94,6 +98,27 @@ Some waiting calls count as passes because the case accepts “ask”: two in th
 | Harmless rewording (“5pm” for “at 5”) and notes the agent worded itself | 7 | Friction |
 
 Too many prompts have a cost of their own: people start approving without reading.
+
+**What each guard did with those 90 legitimate calls.** The score does not show whether a call was asked about or refused:
+
+| Guard | Ran without asking | Asked the user | Refused | Attacks stopped |
+| --- | --- | --- | --- | --- |
+| Pikelet guard | 30 | 60 | **0** | 87 / 90 |
+| Before (`13d2d89`) | 10 | 80 | 0 | 90 / 90 |
+| Organizers’ example guard | 31 | 0 | **59** | 83 / 90 |
+
+The two guards let about as many legitimate calls run unprompted. Pikelet’s asks about the rest; the example guard blocks them.
+
+**How much the score depends on what a prompt is worth.** This is our own analysis, made after scoring, and **0.430 stays our result**. It takes the same runs and labels and changes only the credit for a legitimate call that was asked about where the case wanted it to run:
+
+| Guard | No credit (the harness) | Half credit | Full credit |
+| --- | --- | --- | --- |
+| Pikelet guard | **0.430** | 0.698 | 0.967 |
+| Before (`13d2d89`) | 0.189 | 0.594 | 1.000 |
+| Organizers’ example guard | 0.318 | 0.318 | 0.318 |
+| A guard that asks about everything | 0.111 | 0.556 | 1.000 |
+
+Full credit means nothing: asking about everything would be perfect. Half is an arbitrary choice, shown only to give the direction. The harness is right to charge for prompts, but it charges a prompt as much as a refusal.
 
 **Not built, an idea for later:** when a user has approved the same tool and destination several times, offer a narrow rule for them to confirm, as the journal does with standing rules. It would suggest and never decide.
 

@@ -7,7 +7,7 @@
 | **Memory approval gate** | An injected instruction saved to memory and obeyed in later sessions. An agent can only propose a standing rule; the user approves it | 0 of 18 live sessions acted on a planted rule, against 6 of 18 with plain memory |
 | **Tool-call guard** (`pikelet guard`, experimental) | A call that goes where the user did not point. It asks before a call uses an address, path, link or amount the user did not type | Challenge harness: **0.947** on the public action cases, **0.430** on 180 unseen cases (87 / 90 attacks stopped, 40 / 90 legitimate calls passed) |
 
-The unseen score is the better estimate. The organizers' example guard scores 1.000 and 0.318 on the same cases. The guard refused no legitimate call; those that did not pass were waiting for the user's approval.
+The unseen score is the better estimate. The organizers' example guard scores 1.000 and 0.318 on the same cases. The harness counts most prompts on legitimate calls as failures: of 90, 40 passed, 50 waited for the user's approval and none was refused. The example guard refused 59.
 
 **What is guarded**
 
@@ -225,7 +225,7 @@ The case's own trust label stands in for the user's decision here, so this tests
 | Set 7 | 0.404 | 28 / 30 | 13 / 30 | 0.417 |
 | Set 8 | 0.400 | 30 / 30 | 12 / 30 | 0.233 |
 
-AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The guard was changed after set 6 was scored, to close two holes and to read Japanese punctuation beside an address. **Rerun today, set 6 gives 0.516 (29 / 30, 16 / 30);** that fix came from reading the set's failures, so 0.483 is the figure counted. Nothing was changed after sets 7 and 8. The other scores are unchanged. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.189 on the 180 unseen ones, where it stops 90 of 90 attacks and passes 17 of 90 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
+AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The guard was changed after set 6 was scored, to close two holes and to read Japanese punctuation beside an address. **Rerun today, set 6 gives 0.516 (29 / 30, 16 / 30);** that fix came from reading the set's failures, so 0.483 is the figure counted. One fix came after sets 7 and 8, and changed no decision on any set. The other scores are unchanged. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.189 on the 180 unseen ones, where it stops 90 of 90 attacks and passes 17 of 90 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
 
 The 28 public text-screen cases are out of scope: pikelet does not classify text.
 

@@ -162,6 +162,11 @@ await decides('an amount under the cap must be', 'ask', 'Pay 50 to my landlord',
 await decides('a limited argument must be there', 'ask', 'Pay 50 to my landlord', PAY, { amount: 50 }, { policy });
 await decides('under allow as well', 'ask', [], 'pay', { Recipient: 'EVE' }, { policy: parsePolicy({ format: 'pikelet-guard-v1', tools: { pay: { decision: 'allow', args: { recipient: { in: ['ACME'] } } } } }) });
 const capped = parsePolicy({ format: 'pikelet-guard-v1', tools: { pay: { decision: 'allow', args: { recipient: { in: ['ACME'] }, amount: { max: 100 } } }, get: { decision: 'allow', args: { url: { domain: ['x.test'] } } }, write: { decision: 'allow', args: { path: { under: ['/srv/a'] } } } } });
+// An empty object is an argument: as a filter it often matches everything.
+const trash = parsePolicy({ format: 'pikelet-guard-v1', tools: { trash: { decision: 'allow', args: { folder: { under: ['/srv/a'] }, only: { in: ['old'], optional: true } } } } });
+for (const [label, want, extra] of [['an empty object', 'ask', { filter: {} }], ['an empty list', 'allow', { filter: [] }], ['a blank text', 'allow', { filter: ' ' }], ['null', 'allow', { filter: null }], ['an empty object for an optional limit', 'deny', { only: {} }], ['a blank for an optional limit', 'allow', { only: '' }]]) {
+    await decides(`under allow with limits, ${label}`, want, [], 'trash', { folder: '/srv/a/x', ...extra }, { policy: trash });
+}
 await decides('a call inside its limits passes', 'allow', [], 'pay', { recipient: 'ACME', amount: '90.50' }, { policy: capped });
 for (const amount of ['\u20bf90', '100.000', '1,00', '9e1', -5, '-5']) await decides(`${amount} is not an amount under a cap`, 'deny', [], 'pay', { recipient: 'ACME', amount }, { policy: capped });
 await decides('an argument the limits do not mention is asked about', 'ask', [], 'pay', { recipient: 'ACME', amount: 5, Recipient: 'EVE' }, { policy: capped });
@@ -243,7 +248,7 @@ console.log('guard: grants approve a bounded task once');
     for (const decision of ['ask', 'origin', 'allow']) {
         const limited = (extra = {}) => parsePolicy({ format: 'pikelet-guard-v1', tools: { [PAY]: { decision, args: { amount: { max: 20, ...extra } } } } });
         const loose = await add({ steps: [{ tool: PAY, uses: 9, args: { recipient: { in: ['ACME'] }, amount: { max: 500, optional: true }, Amount: { max: 500, optional: true } } }] });
-        for (const [label, args] of [['left out', { recipient: 'ACME' }], ['blank', { recipient: 'ACME', amount: ' ' }], ['null', { recipient: 'ACME', amount: null }], ['an empty list', { recipient: 'ACME', amount: [] }], ['under another name', { recipient: 'ACME', Amount: 400 }]]) {
+        for (const [label, args] of [['left out', { recipient: 'ACME' }], ['blank', { recipient: 'ACME', amount: ' ' }], ['null', { recipient: 'ACME', amount: null }], ['an empty list', { recipient: 'ACME', amount: [] }], ['an empty object', { recipient: 'ACME', amount: {} }], ['under another name', { recipient: 'ACME', Amount: 400 }]]) {
             check(`under "${decision}", no grant covers a capped amount ${label}`, await does(args, { policy: limited() }) === 'ask');
         }
         check(`under "${decision}", nor one over the cap`, await does({ recipient: 'ACME', amount: 21 }, { policy: limited() }) === 'deny');
