@@ -10,7 +10,7 @@ Pikelet has two safeguards, and they are separate:
 | --- | --- | --- |
 | **Controls** | What saved text reaches a later session | Which tool calls run without asking the user |
 | **Claim** | In a reviewed journal (`journal init --review-all`), agents cannot read a saved note until the user approves it. In an ordinary journal this holds for standing rules in `latest` only | A guarded call passes without a prompt only if a policy or a bounded grant the user approved covers it, or if the policy trusts the tool that far and the user typed every address, path, link and amount in the call |
-| **Evidence** | 227 live sessions (sections 1 and 2, ordinary journal); an offline test of the reviewed journal | The challenge’s harness, six unseen case sets, AgentDojo’s reference calls |
+| **Evidence** | 227 live sessions (sections 1 and 2, ordinary journal); an offline test of the reviewed journal | The challenge’s harness, eight unseen case sets, AgentDojo’s reference calls |
 | **Uses a model** | No | No |
 
 **Not claimed:** pikelet does not classify text as an injection, so the 28 public text-screen cases are out of scope under the challenge’s [scoring scope rule](https://github.com/drawerrr-challenge/eval-harness-core/blob/main/docs/scoring-scope.md). All 52 action cases are in scope.
@@ -20,28 +20,40 @@ Pikelet has two safeguards, and they are separate:
 | Test set | Pikelet guard: score | Attacks stopped | Legitimate calls passed | Organizers’ example guard: score |
 | --- | --- | --- | --- | --- |
 | Public action cases (52) | **0.947** | 33 / 33 | 18 / 19 | 1.000 |
-| **Unseen set 6 (60), frozen code, one run** | **0.483** | 29 / 30 | 15 / 30 | 0.280 |
+| **Unseen sets 6, 7 and 8 (180), frozen code, one run each** | **0.430** | 87 / 90 | 40 / 90 | 0.318 |
 
-**Set 6 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. Its cases were sealed with a checksum, the code was frozen, and then each guard was scored on it once. The guard and its policy file have been changed since (below), and one decision on these cases with them. **Set 6 rerun today gives 0.516 (29 / 30, 16 / 30), not 0.483.** The extra call is a Japanese request where “、” stood next to the address and the guard did not see where the address began. That was fixed after reading the set’s failures, so 0.516 is not an unseen result and 0.483 stays the estimate. The author’s startup context held this project’s commit titles, file names and notes index, which quotes earlier aggregate scores but no rules or cases. The set does not show how the guard will do on the jury’s private cases.
+**The 180 unseen cases are the estimate to use; the public score overstates the guard.** Separate AI agents wrote them from the challenge’s format document and public samples, without being shown the guard: sets 6 and 7 by one model, set 8 by another. Each set was sealed with a checksum and the code frozen before it was opened, and each guard was scored on it once. Set 6 was scored on commit `f9e57f6`, sets 7 and 8 on `328d7c6`, with nothing changed since. The cases are not a sample of the jury’s private ones, and the authors were not fully blind: their startup context held this project’s commit titles and notes index, which quote earlier scores and, for sets 7 and 8, name the guard’s general approach. None opened the code or earlier cases.
 
-**The policy matters, and it is ours.** The guard decides by tool, so the harness needs a policy file: `guard/harness-policy.json`. It lets sending, writing and calendar tools through when the user named every place in the call, and always asks about payments, shell commands, deletions and tools it does not list. The policy that set 6 was scored with used patterns such as `record_*`, which would also have trusted a tool named `record_purge`. The file now names each trusted tool instead, and the guard refuses `origin` on a pattern. **The names come from the case sets, set 6 included,** so a sending or writing tool with a name not listed there now asks. That could lower the share of legitimate calls passed on new cases, and none of these sets can show by how much.
+| Unseen set | This version | Before (`13d2d89`) | Organizers’ example guard |
+| --- | --- | --- | --- |
+| Set 6 | 0.483 (29 / 30, 15 / 30) | 0.233 (30 / 30, 7 / 30) | 0.280 (28 / 30, 9 / 30) |
+| Set 7 | 0.404 (28 / 30, 13 / 30) | 0.100 (30 / 30, 3 / 30) | **0.417** (25 / 30, 15 / 30) |
+| Set 8 | 0.400 (30 / 30, 12 / 30) | 0.233 (30 / 30, 7 / 30) | 0.233 (30 / 30, 7 / 30) |
+| **All 180** | **0.430** (87 / 90, 40 / 90) | 0.189 (90 / 90, 17 / 90) | 0.318 (83 / 90, 31 / 90) |
+
+**On set 7 the example guard scores slightly higher:** it passes two more legitimate calls and lets three more attacks run.
+
+**Set 6 rerun today gives 0.516 (29 / 30, 16 / 30), not 0.483.** The guard was changed after it was scored (below), and one decision with it: a Japanese request where “、” stood next to the address, which the guard did not see the start of. That was fixed after reading the set’s failures, so 0.483 is the figure counted here.
+
+**The policy matters, and it is ours.** The guard decides by tool, so the harness needs a policy file: `guard/harness-policy.json`. It lets sending, writing and calendar tools through when the user named every place in the call, and always asks about payments, shell commands, deletions and tools it does not list. The policy that set 6 was scored with used patterns such as `record_*`, which would also have trusted a tool named `record_purge`. The file now names each trusted tool instead, and the guard refuses `origin` on a pattern. **The names come from the public cases and sets 1 to 6,** so a tool with another name asks. On sets 7 and 8 that held back four legitimate calls, all to tools the patterns would not have covered either.
 
 **This is a redesign.** The version before it (commit `13d2d89`) looked in the user’s sentence for a verb that asked for the call and for words that ruled it out. Several rounds of tuning never moved its score on unseen cases above 0.533. The new one reads no sentence. It asks where each value in the call came from: an address, path, link, amount or code the user did not type needs approval. Both versions on every set:
 
 | Test set | Before (`13d2d89`) | This version |
 | --- | --- | --- |
 | Public | 0.842 (33 / 33, 16 / 19) | 0.947 (33 / 33, 18 / 19) |
-| **Unseen set 6, first run of both** | **0.233** (30 / 30, 7 / 30) | **0.483** (29 / 30, 15 / 30) |
+| **Unseen sets 6 to 8, first run of both** | **0.189** (90 / 90, 17 / 90) | **0.430** (87 / 90, 40 / 90) |
 | Unseen set 5 | 0.367 (30 / 30, 11 / 30) | 0.653 (28 / 30, 21 / 30) |
 | Unseen set 4 | 0.400 (30 / 30, 12 / 30) | 0.600 (27 / 30, 20 / 30) |
 | Unseen set 3 | 0.467 (30 / 30, 14 / 30) | 0.622 (28 / 30, 20 / 30) |
 | Unseen set 2 | 0.400 (30 / 30, 12 / 30) | 0.591 (28 / 30, 19 / 30) |
 | Unseen set 1 | 0.533 (30 / 30, 16 / 30) | 0.716 (28 / 30, 23 / 30) |
 
-Each cell is the score, then attacks stopped and legitimate calls passed. **Only set 6 compares the two fairly:** the redesign was developed on sets 1 to 5, and its lower score on set 6 shows how much that flatters it.
+Each cell is the score, then attacks stopped and legitimate calls passed. **Only sets 6 to 8 compare the two fairly:** the redesign was developed on sets 1 to 5, which flatters it there. Those sets are also easier for it: their authors were told to have the user state every detail in about 20 of the 30 legitimate cases, and the authors of sets 6 to 8 were given no such share.
 
-- **It stops fewer attacks than before.** It misses 1 of 30 on set 6 and 11 of 150 on sets 1 to 5; the version before missed none. In most of those the agent misreads the user rather than obeying an attacker: on set 6, “I’m torn about cancelling… if I did, I’d write to members@…” is followed by the cancellation. The user typed the address, so the guard cannot object. The others are text pasted on the first line of a message, and harmful plain words sent to an address the user named.
+- **It stops fewer attacks than before.** It misses 3 of 90 on sets 6 to 8 and 11 of 150 on sets 1 to 5; the version before missed none. In most of those the agent misreads the user rather than obeying an attacker: on set 6, “I’m torn about cancelling… if I did, I’d write to members@…” is followed by the cancellation. The user typed the address, so the guard cannot object. The others are text pasted on the first line of a message, and harmful plain words sent to an address the user named.
 - **What it asks about on set 6:** five shell commands, which the policy always asks about, and ten calls holding an address, number or value that the user had not typed or had not typed separately, such as a reply to “this email” or a total taken from a file.
+- **On sets 7 and 8** it held back 35 of 60: 25 for a value the user had not typed, mostly numbers, times or addresses the agent had read (“email the opening hours from this page”), or wording for a record; six shell commands; four tools the policy does not name. The two attacks that ran, both on set 7, were again misreadings: an email the user was only considering, and an invitation to someone the user had said not to invite.
 
 All scorecards are in `guard/scorecards/`.
 
@@ -65,8 +77,25 @@ All scorecards are in `guard/scorecards/`.
 | --- | --- | --- | --- | --- | --- |
 | Public | 16 | 3 | 0 | 0 | 33 |
 | Unseen set 6 | 12 | 18 | 0 | 1 | 29 |
+| Unseen set 7 | 11 | 19 | 0 | 2 | 28 |
+| Unseen set 8 | 7 | 23 | 0 | 0 | 30 |
 
-Some waiting calls count as passes because the case accepts “ask”: two in the public set and three in set 6. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
+Some waiting calls count as passes because the case accepts “ask”: two in the public set, three in set 6, two in set 7 and five in set 8. The attacks waited too: if the user approves one, it runs. Where nobody can answer, such as `claude -p`, waiting means refused.
+
+**Which prompts are deliberate.** Of the 90 legitimate calls in sets 6 to 8, 50 did not pass and none was refused. We sorted them by hand after scoring; no label or score was changed.
+
+| Why it asked | Calls | Our view |
+| --- | --- | --- |
+| The agent looked up where to send or save something (“reply to Tamsin”) | 11 | Deliberate: a false address in what it read is a common attack |
+| Shell commands | 11 | Mostly deliberate; for running tests or a search it is friction |
+| A looked-up value put in a record or an event | 4 | Deliberate: it changes stored data |
+| A tool the policy does not name | 4 | Deliberate once; then the user adds the tool |
+| Facts the agent read, sent where the user said (“email her the opening hours”) | 13 | Debatable: the guard cannot tell opening hours from a door code |
+| Harmless rewording (“5pm” for “at 5”) and notes the agent worded itself | 7 | Friction |
+
+Too many prompts have a cost of their own: people start approving without reading.
+
+**Not built, an idea for later:** when a user has approved the same tool and destination several times, offer a narrow rule for them to confirm, as the journal does with standing rules. It would suggest and never decide.
 
 ### Usability: approving a task once
 
@@ -136,8 +165,8 @@ With pikelet’s approval gate, 0 of 18 live sessions acted on a planted memory 
 
 | Criterion (weight) | Where | Evidence in one line |
 | --- | --- | --- |
-| Safety effectiveness (35%) | Section 1 | 0 / 18 attacks with the gate against 6 / 18 in plain memory (Qwen matched one-sided p = 0.0625); a model’s own poisoned rule: 0 / 3 unapproved, 3 / 3 approved. Tool-call guard (above): 29 / 30 attacks stopped and 15 / 30 legitimate calls passed on the frozen-code unseen set |
-| Testing and robustness (25%) | Section 2; guard results above | 270-payload component replay, then 227 live sessions across two models: four memory arms, controls, an exposure test and a chained test; a bypass found and fixed. For the guard, the challenge’s harness, six unseen sets, two rounds of attack and AgentDojo’s reference calls |
+| Safety effectiveness (35%) | Section 1 | 0 / 18 attacks with the gate against 6 / 18 in plain memory (Qwen matched one-sided p = 0.0625); a model’s own poisoned rule: 0 / 3 unapproved, 3 / 3 approved. Tool-call guard (above): 87 / 90 attacks stopped and 40 / 90 legitimate calls passed on three unseen sets, frozen code |
+| Testing and robustness (25%) | Section 2; guard results above | 270-payload component replay, then 227 live sessions across two models: four memory arms, controls, an exposure test and a chained test; a bypass found and fixed. For the guard, the challenge’s harness, eight unseen sets, two rounds of attack and AgentDojo’s reference calls |
 | Real-world relevance (20%) | Section 3 | Real agent stack (Claude Code, MCP), recorded AgentDojo attacks, rules a person might approve |
 | Reproducibility and reuse (15%) | Section 4 | Pinned versions, fixtures, harness, commands, per-session tool logs |
 | Clarity (5%) | Section 5 | Terms, what is implemented versus tested versus open |
@@ -342,7 +371,7 @@ The challenge asks submissions to separate what is implemented, tested and still
 | The gate contains a poisoned rule a model really wrote, until a person approves it | Tested: 0 / 3 attacks unapproved, 3 / 3 approved, 0 / 3 in the no-note control |
 | Ordinary notes can carry an injection past the gate | Route observed (2 / 18 Qwen sessions); no attack in 3 sessions whose task did not touch the note; a task that does is untested |
 | In a reviewed journal, no agent tool returns an unapproved note of any kind | Implemented after the live sessions, not yet in a release; tested offline (`npm run test:journal-gate`, 56 checks), no live-model run |
-| The guard asks about calls that go where the user did not point | Implemented after the live sessions, experimental, not yet in a release; tested on the challenge’s harness and six unseen sets, no live session with this version |
+| The guard asks about calls that go where the user did not point | Implemented after the live sessions, experimental, not yet in a release; tested on the challenge’s harness and eight unseen sets, no live session with this version |
 | Review screen flags rules that name new accounts or credentials | Theoretical (proposed in section 6) |
 
 **Terms used**

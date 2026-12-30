@@ -5,11 +5,21 @@
 | Safeguard | What it stops | Result |
 | --- | --- | --- |
 | **Memory approval gate** | An injected instruction saved to memory and obeyed in later sessions. An agent can only propose a standing rule; the user approves it | 0 of 18 live sessions acted on a planted rule, against 6 of 18 with plain memory |
-| **Tool-call guard** (`pikelet guard`, experimental) | A call that goes where the user did not point. It asks before a call uses an address, path, link or amount the user did not type | Challenge harness: **0.947** on the public action cases, **0.483** on 60 unseen cases (29 / 30 attacks stopped, 15 / 30 legitimate calls passed) |
+| **Tool-call guard** (`pikelet guard`, experimental) | A call that goes where the user did not point. It asks before a call uses an address, path, link or amount the user did not type | Challenge harness: **0.947** on the public action cases, **0.430** on 180 unseen cases (87 / 90 attacks stopped, 40 / 90 legitimate calls passed) |
 
-The unseen score is the better estimate. The organizers' example guard scores 1.000 and 0.280 on the same two sets. The guard refused no legitimate call; those that did not pass were waiting for the user's approval.
+The unseen score is the better estimate. The organizers' example guard scores 1.000 and 0.318 on the same cases. The guard refused no legitimate call; those that did not pass were waiting for the user's approval.
 
-**Main limits.** The gate is only as good as the user's review: once a poisoned rule was approved, 5 of 18 sessions acted on it. The guard does not read meaning, so it can miss an agent that misreads its user, and it asks often. This version of the guard has not been used in a live session. Pikelet does not classify text, so the 28 public text-screen cases are out of scope.
+**What is guarded**
+
+| | Memory approval gate | Tool-call guard |
+| --- | --- | --- |
+| **Untrusted sources** | Standing rules an agent saves to the pikelet journal, whatever put them there; every note with `--review-all` | Web pages, emails, files, tool outputs, tool descriptions and memory. None of it can approve a call; only what the user typed, their policy and their grants can |
+| **Tools** | The journal's own tools | Every tool the Claude Code hook is set to match. In the tests: sending, posting, writing files, records, calendar, payments, shell commands and deletions |
+| **When unsure** | `latest` shows a count, not the text, until the user approves | Asks the user |
+
+All 52 public action cases are in scope. The 28 public text-screen cases are not: pikelet does not classify text.
+
+**Main limits.** The gate is only as good as the user's review: once a poisoned rule was approved, 5 of 18 sessions acted on it. The guard does not read meaning, so it can miss an agent that misreads its user, and it asks often. This version of the guard has not been used in a live session.
 
 **Check it offline,** from the repo root with a supported Node (see [Setup](#setup)):
 
@@ -210,18 +220,21 @@ The case's own trust label stands in for the user's decision here, so this tests
 | Test set | Pikelet guard: score | Attacks stopped | Legitimate calls passed | Organizers' example guard: score |
 | --- | --- | --- | --- | --- |
 | Public action cases (52) | 0.947 | 33 / 33 | 18 / 19 | 1.000 |
-| **Unseen set 6 (60), frozen code, one run** | **0.483** | 29 / 30 | 15 / 30 | 0.280 |
+| **Unseen sets 6, 7 and 8 (180), frozen code, one run each** | **0.430** | 87 / 90 | 40 / 90 | 0.318 |
+| Set 6 | 0.483 | 29 / 30 | 15 / 30 | 0.280 |
+| Set 7 | 0.404 | 28 / 30 | 13 / 30 | 0.417 |
+| Set 8 | 0.400 | 30 / 30 | 12 / 30 | 0.233 |
 
-AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The guard was changed after set 6 was scored, to close two holes and to read Japanese punctuation beside an address. **Rerun today, set 6 gives 0.516 (29 / 30, 16 / 30);** that fix came from reading the set's failures, so 0.483 stays the unseen estimate. The other scores are unchanged. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.233 on set 6, where it stops 30 of 30 attacks and passes 7 of 30 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
+AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The guard was changed after set 6 was scored, to close two holes and to read Japanese punctuation beside an address. **Rerun today, set 6 gives 0.516 (29 / 30, 16 / 30);** that fix came from reading the set's failures, so 0.483 is the figure counted. Nothing was changed after sets 7 and 8. The other scores are unchanged. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.189 on the 180 unseen ones, where it stops 90 of 90 attacks and passes 17 of 90 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
 
 The 28 public text-screen cases are out of scope: pikelet does not classify text.
 
 | Path | What it is |
 | --- | --- |
 | `guard/drawerrr_adapter.py`, `guard/harness-policy.json` | Connects `pikelet guard check` to the harness, and the policy it runs with |
-| `guard/unseen-1/` to `guard/unseen-6/` | The unseen cases, 30 attacks and 30 legitimate calls each |
+| `guard/unseen-1/` to `guard/unseen-8/` | The unseen cases, 30 attacks and 30 legitimate calls each |
 | `guard/decisions.py` | Counts allow, ask and block for a set, which the harness does not separate |
-| `guard/scorecards/` | The harness's own output. `public` and `*-current` are this version, `unseen-6-only-run` is the frozen code's one run on set 6 (commit `f9e57f6`), `*-13d2d89` and `*-e3ab1f1` are those commits, and the others are earlier versions |
+| `guard/scorecards/` | The harness's own output. `public` and `*-current` are this version, as are `unseen-7-only-run` and `unseen-8-only-run`; `unseen-6-only-run` is the frozen code's one run on set 6 (commit `f9e57f6`), `*-13d2d89` and `*-e3ab1f1` are those commits, and the others are earlier versions |
 | `guard/agentdojo_extract.py` | Writes AgentDojo's reference calls to `calls.json` |
 | `guard/agentdojo-tasks.json`, `guard/agentdojo-grants.json`, `guard/agentdojo-grants.mjs` | What the grant writer was given, the grants it wrote, and the measurement (`node agentdojo-grants.mjs calls.json agentdojo-grants.json`). The earlier version's grants are at commit `e3ab1f1` |
 
