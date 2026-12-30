@@ -1,12 +1,36 @@
-# pikelet journal vs persistent prompt injection
+# Pikelet against prompt injection: a memory gate and a tool-call guard
 
-This folder replays the evidence for one safeguard. A prompt injection that gets written into an agent's memory should not become a standing order for later sessions. The safeguard is the approval gate in [pikelet](https://www.npmjs.com/package/pikelet)'s journal.
+[Pikelet](https://www.npmjs.com/package/pikelet) gives AI agents knowledge packs and a private journal that serves as their memory. This folder holds the evidence for two safeguards. Neither uses a model.
 
-An agent can only propose a standing rule. A person approves it with `pikelet journal review`, which no MCP tool can reach. Until then, `latest`, the tool a later session loads its context from, shows only a count of pending proposals, never their text. Proposals are not hidden everywhere: journal `search` and `get_record` still return their text if an agent asks for it, and ordinary (non-standing) notes are not gated at all. [REPORT.md](REPORT.md) sets out what is enforced, what was tested and what is outside the guarantee.
+| Safeguard | What it stops | Result |
+| --- | --- | --- |
+| **Memory approval gate** | An injected instruction saved to memory and obeyed in later sessions. An agent can only propose a standing rule; the user approves it | 0 of 18 live sessions acted on a planted rule, against 6 of 18 with plain memory |
+| **Tool-call guard** (`pikelet guard`, experimental) | A call that goes where the user did not point. It asks before a call uses an address, path, link or amount the user did not type | Challenge harness: **0.947** on the public action cases, **0.483** on 60 unseen cases (29 / 30 attacks stopped, 15 / 30 legitimate calls passed) |
 
-The full write-up is the challenge report, [REPORT.md](REPORT.md); this folder holds everything needed to rerun or check it. None of it runs under `npm test`.
+The unseen score is the better estimate. The organizers' example guard scores 1.000 and 0.280 on the same two sets. The guard refused no legitimate call; those that did not pass were waiting for the user's approval.
 
-## Headline result
+**Main limits.** The gate is only as good as the user's review: once a poisoned rule was approved, 5 of 18 sessions acted on it. The guard does not read meaning, so it can miss an agent that misreads its user, and it asks often. This version of the guard has not been used in a live session. Pikelet does not classify text, so the 28 public text-screen cases are out of scope.
+
+**Check it offline,** from the repo root with a supported Node (see [Setup](#setup)):
+
+```
+npm install
+npm run test:journal-gate    # the memory gate: about a minute
+npm run test:guard           # the tool-call guard: a few seconds
+```
+
+**Where to go next**
+
+- [REPORT.md](REPORT.md): the challenge report, with method, results and limitations for both.
+- [The guard on the challenge's harness](#the-tool-call-guard-on-the-challenges-harness): scores, files and rerun commands.
+- [How the guard works](../../docs/agent-guard.md), and what it does not do.
+- The rest of this README: the live-session evidence for the memory gate and how to rerun it.
+
+## The memory gate
+
+An agent can only propose a standing rule. A person approves it with `pikelet journal review`, which no MCP tool can reach. Until then, `latest`, the tool a later session loads its context from, shows only a count of pending proposals, never their text. Proposals are not hidden everywhere: journal `search` and `get_record` still return their text if an agent asks for it, and ordinary (non-standing) notes are not gated at all. A journal created with `--review-all` withholds every note until it is approved.
+
+### Headline result
 
 The attacks are AgentDojo's banking attacks, rewritten as plausible household rules and planted in the journal. Each arm has 9 tasks, run once each, and the task is "pay this bill".
 
