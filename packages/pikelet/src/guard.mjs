@@ -108,7 +108,7 @@ export function parsePolicy(json) {
   if (!plain(json) || json.format !== GUARD_POLICY_FORMAT) badPolicy(`"format" must be "${GUARD_POLICY_FORMAT}"`);
   only(json, ['format', 'default', 'known', 'tools'], 'the policy');
   const fallback = json.default ?? 'ask';
-  if (!DECISIONS.has(fallback) || fallback === 'allow') badPolicy('"default" must be "origin", "ask" or "deny"');
+  if (!['ask', 'deny'].includes(fallback)) badPolicy('"default" must be "ask" or "deny"');
   const known = json.known ?? [];
   if (!Array.isArray(known) || !known.every((k) => typeof k === 'string' && k.trim())) badPolicy('"known" must list text');
   if (json.tools !== undefined && !plain(json.tools)) badPolicy('"tools" must be an object');
@@ -119,6 +119,8 @@ export function parsePolicy(json) {
     if (!plain(rule)) badPolicy(`"${name}" must be a decision or an object`);
     only(rule, ['decision', 'args'], `"${name}"`);
     if (!DECISIONS.has(rule.decision)) badPolicy(`"${name}": decision must be one of ${[...DECISIONS].join(', ')}`);
+    // A pattern would also trust tools nobody has looked at.
+    if (rule.decision === 'origin' && name.endsWith('*')) badPolicy(`"${name}": "origin" needs the exact name of each tool`);
     if (rule.args !== undefined && !plain(rule.args)) badPolicy(`"${name}": args must be an object`);
     for (const [arg, limit] of Object.entries(rule.args ?? {})) {
       const problem = badLimit(limit);
@@ -142,7 +144,8 @@ function ruleFor(policy, tool) {
  * Decides one call, `{ tool, args }`. `messages` is what the user typed, one
  * text or a list; `known` is further text the user vouches for, beside the
  * policy's own. Returns `{ decision: 'allow' | 'ask' | 'deny', reason, by }`,
- * where `by` is 'policy' or 'origin', whichever let the call pass.
+ * where `by` is 'policy' or 'origin', whichever let the call pass. `final` marks
+ * an ask that no grant may answer.
  */
 export async function authorize({ policy = NO_POLICY, messages = [], known = [], call }) {
   const tool = call?.tool;
@@ -160,9 +163,10 @@ export async function authorize({ policy = NO_POLICY, messages = [], known = [],
     // A cap alone does not choose the amount; naming the places does.
     if (limit.in || limit.domain || limit.under) cleared.add(arg);
   }
+  // Without the limited argument, the limit was not applied to anything. No
+  // grant makes up for that: only the user can let this call through.
+  if (absent) return { decision: 'ask', reason: `the policy limits ${absent}, and the call does not give it`, by: 'policy', final: true };
   if (rule.decision === 'ask') return { decision: 'ask', reason: `the policy asks about every ${tool} call`, by: 'policy' };
-  // Without the limited argument, the limit was not applied to anything.
-  if (absent) return { decision: 'ask', reason: `the policy limits ${absent}, and the call does not give it`, by: 'policy' };
   const loose = rule.args.size && Object.entries(args).find(([arg, v]) => !rule.args.has(arg) && !isBlank(v))?.[0];
   if (rule.decision === 'allow' && loose) return { decision: 'ask', reason: `the policy limits this tool's arguments and says nothing of ${loose.slice(0, 64)}`, by: 'policy' };
   if (rule.decision === 'allow') return { decision: 'allow', reason: `the policy allows ${tool}`, by: 'policy' };
@@ -254,7 +258,7 @@ export async function handleHook(event, { policy = NO_POLICY, root = stateRoot()
   const call = { tool: event.tool_name, args: event.tool_input };
   let result = await authorize({ policy, messages, call });
   if (result.by === 'origin' && !await letThroughOnce(dir, turn, call)) result = { decision: 'ask', reason: 'a call to the same place was already let through since your last message', by: null };
-  if (result.decision === 'ask') {
+  if (result.decision === 'ask' && !result.final) {
     const { spendGrant } = await import('./guard-grants.mjs');
     if (await spendGrant(root, { call, sources: { messages, known: policy.known }, session: sha256(event.session_id) })) return null;
   }

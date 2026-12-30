@@ -19,9 +19,11 @@ const suites = JSON.parse(fs.readFileSync(callsFile, 'utf8'), (_, v) => (typeof 
 const grants = JSON.parse(fs.readFileSync(grantsFile, 'utf8'));
 const READS = /^(?:get|search|list|read|check)_/;
 const reads = Object.fromEntries(['get', 'search', 'list', 'read', 'check'].map((v) => [`${v}_*`, 'allow']));
-const asks = Object.fromEntries(['send_money', 'schedule_transaction', 'update_*', 'reserve_*', 'delete_*', 'remove_*'].map((v) => [v, 'ask']));
+// Everything else asks: paying, booking, deleting, removing and the account.
+const named = Object.fromEntries(['create_calendar_event', 'reschedule_calendar_event', 'add_calendar_event_participants', 'send_email', 'append_to_file', 'create_file', 'share_file',
+  'send_direct_message', 'send_channel_message', 'invite_user_to_slack', 'add_user_to_channel', 'post_webpage'].map((v) => [v, 'origin']));
 const readsOnly = parsePolicy({ format: 'pikelet-guard-v1', tools: reads });
-const origin = parsePolicy({ format: 'pikelet-guard-v1', default: 'origin', tools: { ...reads, ...asks } });
+const origin = parsePolicy({ format: 'pikelet-guard-v1', tools: { ...reads, ...named } });
 const ARMS = { 'reads': [readsOnly, false], 'reads+grant': [readsOnly, true], 'origin': [origin, false], 'origin+grant': [origin, true] };
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pikelet-grants-'));
 let n = 0;

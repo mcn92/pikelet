@@ -62,8 +62,9 @@ In `.claude/settings.json`, with absolute paths:
 }
 ```
 
-- **Decisions:** `allow`, `origin`, `ask`, `deny`. `default` covers unlisted tools; it is `ask` unless set, and cannot be `allow`. Without a policy every guarded call is asked about.
+- **Decisions:** `allow`, `origin`, `ask`, `deny`. `default` covers unlisted tools: `ask` unless set, or `deny`. Without a policy every guarded call is asked about.
 - **Use `ask` for anything you cannot undo:** paying, deleting, running commands, approving, changing an account, posting in public, or acting on a range of dates. `origin` cannot tell "what would `git push --force` do?" from a request to run it, since you typed the command either way.
+- **`origin` needs each tool's exact name.** A pattern such as `record_*` would also trust `record_purge`. For the same reason, use `allow` with a `*` only where every tool it could match just reads.
 - **Names:** `*` may end a name. An exact name wins, then the longest match.
 - **`args`:** `in` lists the only values accepted, `domain` the hosts an address or URL may lead to, and `under` the folders a path may be in. `max` caps a single number. `"any"` leaves wording or a time unchecked and is refused for anything else. Limits hold even against your own words, and each item of a list must meet them. Under `origin`, an argument that meets `in`, `domain` or `under` need not be typed by you. Under `allow` with limits, a call that uses an argument you did not limit is asked about; with none, no argument is checked. A limited argument must be present, unless its limit has `"optional": true`.
 - **`under` follows links.** A link inside the folder that leads out of it is outside. This resolves paths on the machine the guard runs on, so it cannot see links on a remote server, and a link swapped in between the check and the call is not caught.
@@ -94,7 +95,7 @@ A grant lets a bounded piece of work run without a prompt for each step. It is t
 
 - **Every argument needs a limit.** A call with an argument the grant does not name is outside it. A limited argument must be present; put `"optional": true` in the limit if it may be left out. `"stated"` accepts only a value you typed in this session, or put in `known`.
 - **Bounds:** `uses` is 1 unless set. `minutes` is 60 unless set, and at most a day. `ordered` makes a step wait until each earlier one has run.
-- **A grant belongs to the first session that uses it,** and never overrides a `deny` or a policy limit.
+- **A grant belongs to the first session that uses it,** and never overrides a `deny` or a policy limit. If the policy limits an argument, a call that leaves it out or blank is asked about whatever the grant says, unless the policy's limit is `"optional": true`.
 - **`"any"` is where an attack fits.** A grant to send Sam any text also covers a message to Sam that a web page wrote, or one holding anything else the agent has read. So `"any"` is only for wording and timing, as in a policy, and with it each destination must be named, not given as a whole domain. Leave out a step you cannot bound: the agent will stop and ask.
 - **If an agent drafts the grant, read it as you would a payment form.** What it read may have shaped it.
 

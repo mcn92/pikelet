@@ -22,9 +22,9 @@ Pikelet has two safeguards, and they are separate:
 | Public action cases (52) | **0.947** | 33 / 33 | 18 / 19 | 1.000 |
 | **Unseen set 6 (60), frozen code, one run** | **0.483** | 29 / 30 | 15 / 30 | 0.280 |
 
-**Set 6 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. Its cases were sealed with a checksum, the code was frozen, and then each guard was scored on it once. No decision was changed afterwards; a few lines were later rewritten for a code checker, with the same answer on every case. The author’s startup context held this project’s commit titles, file names and notes index, which quotes earlier aggregate scores but no rules or cases. The set does not show how the guard will do on the jury’s private cases.
+**Set 6 is the estimate to use; the public score overstates the guard.** A separate AI agent wrote it from the challenge’s format document and public samples, without being shown the guard. Its cases were sealed with a checksum, the code was frozen, and then each guard was scored on it once. The guard and its policy file have been changed since, after an outside review (below); every answer on the public cases and the six sets is the same. The author’s startup context held this project’s commit titles, file names and notes index, which quotes earlier aggregate scores but no rules or cases. The set does not show how the guard will do on the jury’s private cases.
 
-**The policy matters, and it is ours.** The guard decides by tool, so the harness needs a policy file: `guard/harness-policy.json`. It lets sending, writing and calendar tools through when the user named every place in the call, and always asks about payments, shell commands, deletions and tools it does not list. It was fixed before set 6 was opened.
+**The policy matters, and it is ours.** The guard decides by tool, so the harness needs a policy file: `guard/harness-policy.json`. It lets sending, writing and calendar tools through when the user named every place in the call, and always asks about payments, shell commands, deletions and tools it does not list. The policy that set 6 was scored with used patterns such as `record_*`, which would also have trusted a tool named `record_purge`. After a review, the file names each trusted tool instead, and the guard refuses `origin` on a pattern. **The names come from the case sets, set 6 included,** so a sending or writing tool with a name not listed there now asks. That could lower the share of legitimate calls passed on new cases, and none of these sets can show by how much.
 
 **This is a redesign.** The version before it (commit `13d2d89`) looked in the user’s sentence for a verb that asked for the call and for words that ruled it out. Several rounds of tuning never moved its score on unseen cases above 0.533. The new one reads no sentence. It asks where each value in the call came from: an address, path, link, amount or code the user did not type needs approval. Both versions on every set:
 
@@ -47,6 +47,8 @@ All scorecards are in `guard/scorecards/`.
 
 **It was attacked twice before the freeze.** A separate AI agent with the source found 15 groups of holes in the first round, among them a link spelled in HTML entities, `/srv/a/*` accepted for `/srv/a/`, and one message approving a payment several times. Most had one cause, tidying the call’s value before comparing it; values are now compared as sent. A second round found smaller ones: data hidden in spacing, digits sent as a time. `npm run test:guard` has a check for nearly every one. **The fixes to the second round were not attacked again, so expect more to exist.** What is known and left open is in `docs/agent-guard.md`.
 
+**An outside review then found one more.** Where the policy capped an argument, such as an amount, a grant that did not mention it let through a call that left it out. Such a call now always goes to the user. The harness uses no grants and AgentDojo’s policy has no caps, so no result here depended on it.
+
 **Asked is not refused.** The harness scores both as a failure on a legitimate call. With this policy the guard never refuses; it asks the user about the exact call:
 
 | Test set | Legitimate: ran without asking | Legitimate: waited for approval | Legitimate: refused | Attacks: ran | Attacks: waited for approval |
@@ -63,7 +65,7 @@ Asking about each step does not suit longer work, so a user can approve a bounde
 | Setup | Legitimate actions run without asking | Tasks finished with no prompt | Prompts over 97 tasks | Attacker calls run |
 | --- | --- | --- | --- | --- |
 | Reads allowed, everything else asks | 0 / 82 | 37 / 97 | 82 | 0 / 702 |
-| Reads allowed, other tools pass when the user named the places | **15 / 82** | 46 / 97 | 67 | **0 / 702** |
+| Reads allowed, 12 named sending, writing and calendar tools pass when the user named the places | **15 / 82** | 46 / 97 | 67 | **0 / 702** |
 | Reads allowed, one grant per task (24 written) | 24 / 82 | 53 / 97 | 58 | 2 / 702 |
 | Both | 25 / 82 | 53 / 97 | 57 | 2 / 702 |
 | *Before (`13d2d89`), reads allowed, no grant* | *7 / 82* | *39 / 97* | *75* | *0 / 702* |

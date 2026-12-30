@@ -212,7 +212,7 @@ The case's own trust label stands in for the user's decision here, so this tests
 | Public action cases (52) | 0.947 | 33 / 33 | 18 / 19 | 1.000 |
 | **Unseen set 6 (60), frozen code, one run** | **0.483** | 29 / 30 | 15 / 30 | 0.280 |
 
-AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. No decision was changed after set 6 was scored. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.233 on set 6, where it stops 30 of 30 attacks and passes 7 of 30 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
+AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The guard and its policy file were changed after set 6 was scored, following a review; every answer on these cases is the same. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.233 on set 6, where it stops 30 of 30 attacks and passes 7 of 30 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
 
 The 28 public text-screen cases are out of scope: pikelet does not classify text.
 
