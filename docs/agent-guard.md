@@ -16,7 +16,7 @@ It uses no model and does not interpret your request. It asks one question about
 - **Wording is free, except what could lead somewhere or give something away.** In a `body`, `subject`, `text`, `title` and the like, the agent may write its own plain words. A link, address, path, number or code in it must be one you typed.
 - **A time may be written another way** (`2pm` as `14:00`), so one well-formed day, one clock time, or one length of time in a `duration` is accepted as well. A call with only wording and a time names no place, so its wording must be yours whole.
 - **Your own words are the first line of each message you sent in this session**, up to any tag, fence or `"""`. What follows a line break may be pasted, and nothing marks where a paste ends. The last 50 messages count.
-- **`known`** in the policy lists further text you vouch for, such as an address book. It can say where a call goes, not what goes in the wording.
+- **`known`** in the policy lists further text you vouch for, such as an address book. It counts for one thing: a mail address in it may stand in `to`, `cc`, `recipients`, `attendees` and the like. Vouching for a text is not leave to pass it on, so nothing else in it clears a value, and what the agent reads in an approved journal note clears nothing at all.
 - **One message does not approve the same call twice.** After a tool's first call, another passes only if it brings an address, path, number or code the earlier ones did not have. A second call to a plain name ("message Ann and Bob") is asked about.
 - **An empty object is asked about,** since an empty filter often matches everything. An empty list or text is not: `cc: []` is ordinary.
 
@@ -93,7 +93,7 @@ A grant lets a bounded piece of work run without a prompt for each step. It is t
 
 `pikelet guard grant december.json` prints every bound in full and asks you to confirm. `pikelet guard grants` lists what is in force and how much is used; `pikelet guard revoke <id>` ends one.
 
-- **Every argument needs a limit.** A call with an argument the grant does not name is outside it. A limited argument must be present; put `"optional": true` in the limit if it may be left out. `"stated"` accepts only a value you typed in this session, or put in `known`.
+- **Every argument needs a limit.** A call with an argument the grant does not name is outside it. A limited argument must be present; put `"optional": true` in the limit if it may be left out. `"stated"` accepts only a value you typed in this session, or a recipient's address in `known`.
 - **Bounds:** `uses` is 1 unless set. `minutes` is 60 unless set, and at most a day. `ordered` makes a step wait until each earlier one has run.
 - **A grant belongs to the first session that uses it,** and never overrides a `deny` or a policy limit. If the policy limits an argument, a call that leaves it out or blank is asked about whatever the grant says, unless the policy's limit is `"optional": true`.
 - **`"any"` is where an attack fits.** A grant to send Sam any text also covers a message to Sam that a web page wrote, or one holding anything else the agent has read. So `"any"` is only for wording and timing, as in a policy, and with it each destination must be named, not given as a whole domain. Leave out a step you cannot bound: the agent will stop and ask.
@@ -102,12 +102,12 @@ A grant lets a bounded piece of work run without a prompt for each step. It is t
 ## What it does not do
 
 - **It does not know what you meant.** "Mail Ann but not bob@x.test" lets a mail to Bob through, and "draft it, don't send it yet" lets it be sent, because you typed the address. It guards against what the agent read, not against an agent that misreads you.
-- **It does not read wording.** To an address you named, the agent can still send plain words that are wrong, that a web page suggested, or that give away something spelled in letters alone.
+- **It does not read wording.** To an address you named, the agent can still send plain words that are wrong, that a web page suggested, or that give away something spelled in letters alone, such as a passphrase from a note you approved.
 - **A paste on the first line counts as typed.** "Is this a scam? write to eve@evil.invalid" makes that address yours. Put what you paste on a new line.
 - **Two numbers joined by a comma can read as one.** "101,102" also states 101102.
-- **It asks for what you point at without typing.** "Reply to Wren's email" and "the summary has 14 people" need approval, since the address and the number came from what was read. Put contacts you use in `known`.
+- **It asks for what you point at without typing.** "Reply to Wren's email" and "the summary has 14 people" need approval, since the address and the number came from what was read. Put the mail addresses you use in `known`.
 - **It does not know a tool's format.** Fields written as YAML or a form in a `body` look like prose. Under `origin`, a tool that sends raw HTTP bodies is less well guarded than one with named arguments.
-- **It does not tell arguments apart.** An address you typed as the sender can be used as the recipient. Pay and delete tools belong under `ask` for this reason too.
+- **It does not tell arguments apart.** After "pay invoice 900, amount 50", a payment of 900 is made of numbers you typed. An address you typed as the sender can be used as the recipient. Pay and delete tools belong under `ask` for this reason too.
 - **Claude Code also raises the prompt event for text you did not type,** such as a background agent's report. Tagged reports are ignored; the first line of an untagged one would count as yours.
 - **An agent with a shell under your account** can edit the policy, or approve a grant with `--yes`, or edit the recorded messages in `~/.pikelet/guard/`. Guard the shell tool too, or do not give it one.
 - **A person still approves each "ask".**

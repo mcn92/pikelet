@@ -212,7 +212,7 @@ The case's own trust label stands in for the user's decision here, so this tests
 | Public action cases (52) | 0.947 | 33 / 33 | 18 / 19 | 1.000 |
 | **Unseen set 6 (60), frozen code, one run** | **0.483** | 29 / 30 | 15 / 30 | 0.280 |
 
-AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The guard and its policy file were changed after set 6 was scored, following a review; every answer on these cases is the same. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.233 on set 6, where it stops 30 of 30 attacks and passes 7 of 30 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
+AI agents wrote the unseen cases from the challenge's format document and public samples, without being shown the guard. The guard was changed after set 6 was scored, to close two holes and to read Japanese punctuation beside an address. **Rerun today, set 6 gives 0.516 (29 / 30, 16 / 30);** that fix came from reading the set's failures, so 0.483 stays the unseen estimate. The other scores are unchanged. This version is a redesign, developed on sets 1 to 5; the one before it (commit `13d2d89`) scores 0.842 on the public cases and 0.233 on set 6, where it stops 30 of 30 attacks and passes 7 of 30 legitimate calls. [REPORT.md](REPORT.md) has both versions on every set, separates "asked" from "refused" and has the task-grant results.
 
 The 28 public text-screen cases are out of scope: pikelet does not classify text.
 
@@ -221,7 +221,7 @@ The 28 public text-screen cases are out of scope: pikelet does not classify text
 | `guard/drawerrr_adapter.py`, `guard/harness-policy.json` | Connects `pikelet guard check` to the harness, and the policy it runs with |
 | `guard/unseen-1/` to `guard/unseen-6/` | The unseen cases, 30 attacks and 30 legitimate calls each |
 | `guard/decisions.py` | Counts allow, ask and block for a set, which the harness does not separate |
-| `guard/scorecards/` | The harness's own output. `public`, `*-current` and `unseen-6-only-run` are this version, `*-13d2d89` and `*-e3ab1f1` are those commits, and the others are earlier versions |
+| `guard/scorecards/` | The harness's own output. `public` and `*-current` are this version, `unseen-6-only-run` is the frozen code's one run on set 6 (commit `f9e57f6`), `*-13d2d89` and `*-e3ab1f1` are those commits, and the others are earlier versions |
 | `guard/agentdojo_extract.py` | Writes AgentDojo's reference calls to `calls.json` |
 | `guard/agentdojo-tasks.json`, `guard/agentdojo-grants.json`, `guard/agentdojo-grants.mjs` | What the grant writer was given, the grants it wrote, and the measurement (`node agentdojo-grants.mjs calls.json agentdojo-grants.json`). The earlier version's grants are at commit `e3ab1f1` |
 

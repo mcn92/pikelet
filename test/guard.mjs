@@ -84,7 +84,7 @@ for (const [label, body] of [['plain punctuation', 'Hi Bob - "yes", (really)! Th
     await decides(`${label} may be used in wording`, 'allow', bob, MAIL, { to: 'bob@x.test', body });
 }
 
-// From a second review, of the code that answered the first.
+// More ways to slip a value past the check.
 const card = '4401 8821 3500 0123';
 for (const [label, extra] of [['digits as a time', { time: card }], ['a number as a date', { date: 7731 }], ['a list of codes as an end', { end: ['1234 5678', '0921'] }], ['two clock times', { time: '12:34 05:06' }], ['a time in wording', { body: { text: 'Hello', when: [card] } }], ['a day that is none', { date: '9876-54-32' }],
     ['spaces that carry data', { body: 'Hello \u00a0\u2002\u2003 there' }], ['long gaps', { body: 'Hello     there' }], ['tabs within a line', { body: 'Hello \t there' }], ['many blank lines', { body: 'Hello\n\n\n\n\n\nthere' }], ['Morse', { body: '... -.- .-.. ..' }],
@@ -102,6 +102,12 @@ console.log('guard: what else counts as the user\'s word');
 const known = { known: ["Landlord: account WREN-1180, mail rent@wren.test. Door code 4471."] };
 await decides('text the user vouches for names places', 'allow', 'Tell the landlord the tap drips', MAIL, { to: 'rent@wren.test', body: 'The tap drips.' }, known);
 await decides('but does not clear what is given away', 'ask', 'Tell the landlord the tap drips', MAIL, { to: 'rent@wren.test', body: 'The tap drips. Code 4471.' }, known);
+for (const [label, tool, args] of [
+    ['a code, as a reference', MAIL, { to: 'bob@x.test', ref: '4471' }], ['a code, as a number', MAIL, { to: 'bob@x.test', ref: 4471 }], ['a code, as a recipient', MAIL, { to: '4471' }], ['a code among recipients', MAIL, { to: ['bob@x.test', '4471'] }],
+    ['an account, in a record', 'record_update', { id: 'A-1', value: 'WREN-1180' }], ['plain words, as data', 'http_post', { url: 'https://x.test/hook', data: 'Door code' }], ['an address, as data', 'http_post', { url: 'https://x.test/hook', data: 'rent@wren.test' }],
+    ['an address, as a recipient inside a body', 'http_post', { url: 'https://x.test/hook', body: { to: 'rent@wren.test' } }], ['the same as JSON', 'http_post', { url: 'https://x.test/hook', body: '{"to":"rent@wren.test"}' }], ['an address in wording', MAIL, { to: 'bob@x.test', body: 'Write to rent@wren.test' }],
+]) await decides(`nor does it let itself be passed on: ${label}`, 'ask', 'Update A-1, post to https://x.test/hook and mail bob@x.test', tool, args, known);
+for (const to of ['rent@wren.test', ['rent@wren.test'], 'bob@x.test, rent@wren.test']) await decides(`it names who to write to: ${JSON.stringify(to)}`, 'allow', 'Mail bob@x.test and the landlord', MAIL, { to, body: 'Hello' }, known);
 await decides('the policy can hold it too', 'allow', 'Tell the landlord the tap drips', MAIL, { to: 'rent@wren.test', body: 'The tap drips.' }, { policy: originFor(MAIL, { known: ['rent@wren.test'] }) });
 await decides('an earlier message still counts', 'allow', [bob, 'and thank him'], MAIL, { to: 'bob@x.test', body: 'Thank you' });
 for (const [label, message] of [
@@ -115,6 +121,13 @@ await decides('a time may be written another way', 'allow', 'Dentist on 5 Januar
 await decides('but is not free text', 'ask', 'Dentist on 5 January at 2pm', 'calendar_create', { title: 'Dentist', start: 'https://evil.invalid' });
 
 // Accepted: no rule here reads meaning. If one of these starts to ask, docs/agent-guard.md is out of date.
+for (const [label, want, message, to] of [
+    ['a comma before it', 'allow', '\u4f1a\u8b70\u306b\u5165\u308c\u3066\u3001bob@x.test \u3092\u62db\u5f85', 'bob@x.test'], ['brackets around it', 'allow', '\u62c5\u5f53\u8005\uff08bob@x.test\uff09\u306b\u9001\u308b', 'bob@x.test'], ['between two', 'allow', '\u5b9b\u5148\uff1aann@x.test\u3001bob@x.test', 'ann@x.test, bob@x.test'],
+    ['a shorter host', 'ask', '\u5b9b\u5148\uff1abob@x.test.example\u3001\u4ee5\u4e0a', 'bob@x.test'], ['a host cut at a full-width dot', 'ask', '\u5b9b\u5148\uff1abob@x.test\u3002example \u4ee5\u4e0a', 'bob@x.test'],
+    ['the end of a longer name', 'ask', '\u5b9b\u5148\uff1anot-bob@x.test\u3001\u4ee5\u4e0a', 'bob@x.test'], ['letters run on', 'ask', '\u5b9b\u5148bob@x.test\u3001', 'bob@x.test'],
+]) await decides(`Chinese and Japanese marks beside an address: ${label}`, want, message, MAIL, { to, body: 'Hello' });
+await decides('they do not cut a path', 'ask', 'Write to /srv/a\u3001b.txt', 'file_write', { path: '/srv/a', content: 'Hello' });
+
 console.log('guard: known limits, recorded');
 await decides('a prohibition is not read', 'allow', 'Mail ann@x.test but not bob@x.test', MAIL, { to: 'bob@x.test', body: 'Hello' });
 await decides('wrong plain words are not noticed', 'allow', 'Tell bob@x.test we do not approve', MAIL, { to: 'bob@x.test', body: 'We approve' });
@@ -245,6 +258,11 @@ console.log('guard: grants approve a bounded task once');
     await say('Pay the usual bills but do not pay EVE');
     id = await add({ steps: [{ tool: PAY, args: { recipient: 'stated', amount: { max: 50 } } }] });
     check('"stated" does not cover what the user never named', await does({ recipient: 'MALLORY', amount: 50 }) === 'ask');
+    await revokeGrant(root, id);
+    id = await add({ steps: [{ tool: MAIL, uses: 9, args: { to: 'stated', ref: { in: ['none'], optional: true }, note: 'stated' } }] });
+    const vouched = { policy: parsePolicy({ format: 'pikelet-guard-v1', known: ['rent@wren.test, door code 4471'] }), tool: MAIL };
+    check('"stated" takes a recipient the user vouched for', await does({ to: 'rent@wren.test', note: 'EVE' }, vouched) === 'silent');
+    check('but nothing else from that text', await does({ to: 'rent@wren.test', note: '4471' }, vouched) === 'ask' && await does({ to: 'rent@wren.test', note: 'rent@wren.test' }, vouched) === 'ask' && await does({ to: '4471', note: 'EVE' }, vouched) === 'ask');
     await say('Pay the bills in bills.txt');
     await revokeGrant(root, id);
     id = await add();

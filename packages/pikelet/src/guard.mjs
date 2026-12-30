@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { isBlank, isTiming, isWording, numberIn, ownText, placesIn, trustedText, unaccounted } from './guard-origin.mjs';
+import { isRecipient, isBlank, isTiming, isWording, numberIn, ownText, placesIn, trustedText, unaccounted } from './guard-origin.mjs';
 
 export const GUARD_POLICY_FORMAT = 'pikelet-guard-v1';
 const DECISIONS = new Set(['origin', 'allow', 'ask', 'deny']);
@@ -89,9 +89,9 @@ export function badLimit(limit) {
   return null;
 }
 
-/** Whether the user's own words, or text they vouch for, state this value whole. */
-export function statesValue({ messages, known = [] }, value) {
-  return !isBlank(value) && unaccounted({ said: trustedText([messages].flat().map((m) => ownText(m))), known: trustedText(known) }, 'value', value).length === 0;
+/** Whether the user's own words state this value whole. Text they vouch for counts only for who a call goes to. */
+export function statesValue({ messages, known = [] }, arg, value) {
+  return !isBlank(value) && unaccounted({ said: trustedText([messages].flat().map((m) => ownText(m))), known: trustedText(known) }, 'value', value, isRecipient(arg)).length === 0;
 }
 
 /** Whether "any" may stand for this argument: wording and timing only. */

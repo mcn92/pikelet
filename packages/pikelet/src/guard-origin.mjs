@@ -9,6 +9,10 @@ const WORDING = new Set(['body', 'subject', 'text', 'content', 'message', 'title
 const TIMING = new Set(['date', 'time', 'start', 'end', 'at', 'when', 'start_time', 'end_time', 'start_date', 'end_date', 'duration', 'duration_minutes']);
 export const isWording = (arg) => WORDING.has(arg.toLowerCase());
 export const isTiming = (arg) => TIMING.has(arg.toLowerCase());
+// Arguments that say who a call goes to.
+const RECIPIENT = new Set(['to', 'cc', 'bcc', 'recipient', 'recipients', 'attendee', 'attendees', 'participant', 'participants', 'invitee', 'invitees']);
+export const isRecipient = (arg) => RECIPIENT.has(arg.toLowerCase());
+const MAIL_ADDRESS = /^[^\s@]+@[^\s@]+$/;
 
 const MAX_MESSAGE = 50_000;
 const MAX_VALUE = 4096;
@@ -48,6 +52,11 @@ const OPENS = '["\'`(<\\[{\\u201c\\u00ab\\u00bf\\u00a1\\u2013\\u2014,;:=]';
 // What may stand before a stated value: an edge, a space, or `to:` and `field=`.
 const BEFORE = new RegExp(`(?:^|\\s)(?:[\\w-]{1,32}[:=])?${OPENS}{0,8}$`, 'u');
 const AFTER = /^(?:'s)?["'`)>\]}\u201d\u00bb\u2013\u2014,;:!?.]{0,8}(?:\s|$)/u;
+// Chinese and Japanese put no space beside these marks. They end only a mail
+// address, since a file name may hold one, and \u3002 is not among those after it:
+// in a domain it is a dot.
+const CJK_BEFORE = /[\u3001\u3002\uff0c\uff01\uff1f\uff1a\uff1b\u300c\u300e\uff08\u3010]$/u;
+const CJK_AFTER = /^[\u3001\uff0c\uff01\uff1f\uff1a\uff1b\u300d\u300f\uff09\u3011]/u;
 const NUMBERS = /(?<![\p{L}\p{N}.,_/+-])\p{Sc}?(\d+(?:,\d+)*(?:\.\d+)?)(?=\p{Sc}?["'`)>\]}\u201d\u00bb,;:!?.]*(?:\s|$))/gu;
 // Names and addresses are the same in any case. Paths, links and codes are not.
 const caseMatters = (v) => !/^(?:[\p{L}\p{M}\s'-]+|[^\s@/\\]+@[^\s@/\\]+)$/u.test(v);
@@ -63,9 +72,12 @@ export function trustedText(texts) {
   const find = (value) => {
     const exact = caseMatters(value);
     const want = exact ? value : value.toLowerCase();
+    const mail = MAIL_ADDRESS.test(value);
     return (exact ? list : lower).some((t) => {
       for (let i = t.indexOf(want), n = 0; i >= 0 && n < 1000; i = t.indexOf(want, i + 1), n++) {
-        if (BEFORE.test(t.slice(Math.max(0, i - 42), i)) && AFTER.test(t.slice(i + want.length, i + want.length + 10))) return true;
+        const before = t.slice(Math.max(0, i - 42), i);
+        const after = t.slice(i + want.length, i + want.length + 10);
+        if ((BEFORE.test(before) || (mail && CJK_BEFORE.test(before))) && (AFTER.test(after) || (mail && CJK_AFTER.test(after)))) return true;
       }
       return false;
     });
@@ -158,17 +170,18 @@ function saysWhen(name, value, said) {
 }
 
 // A list of addresses written as one text.
-const addressesIn = (text) => { const items = text.split(/[,;] ?/); return items.length > 1 && items.every((x) => /^[^\s@]+@[^\s@]+$/.test(x)) ? items : null; };
+const addressesIn = (text) => { const items = text.split(/[,;] ?/); return items.length > 1 && items.every((x) => MAIL_ADDRESS.test(x)) ? items : null; };
 
 /**
  * What in one argument is not accounted for, as places. Prose may use any plain
  * words, but whatever in it could point somewhere or give something away (a
  * link, address, path, number, code) must be in `said`, the user's own words.
- * Any other argument must be stated whole, each item of a list on its own, in
- * `said` or in `known`, the text the user vouches for: that may tell the agent
- * where to send something, not what to put in it.
+ * Any other argument must be stated whole, each item of a list on its own.
+ * `known`, the text the user vouches for, accounts for one thing only: a mail
+ * address that the call goes to. Trusting a text is not leave to pass on what
+ * it says, so nothing else in it clears a value.
  */
-export function unaccounted({ said, known }, arg, value) {
+export function unaccounted({ said, known }, arg, value, recipient = isRecipient(arg)) {
   if (!/^[a-z][\w.$-]{0,63}$/i.test(arg)) return ['an argument with an unusual name'];
   // An empty object is often a filter that matches everything.
   if (isBlank(value)) return typeof value === 'object' && value !== null && !Array.isArray(value) ? [`${arg} (empty)`] : [];
@@ -211,7 +224,7 @@ export function unaccounted({ said, known }, arg, value) {
       if (stray !== null) out.push(`${at} (${JSON.stringify(stray)})`);
       return;
     }
-    const stated = (x) => said.states(x) || known.states(x);
+    const stated = (x) => said.states(x) || (recipient && name === arg && MAIL_ADDRESS.test(x) && known.states(x));
     if (!stated(v) && !(typeof v === 'string' && v.length <= MAX_VALUE && addressesIn(v)?.every((x) => stated(x)))) out.push(at);
   };
   visit(value, arg, arg, isWording(arg) ? 'free' : 'strict', 0);

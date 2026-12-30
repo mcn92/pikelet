@@ -62,7 +62,7 @@ async function fits(step, call, sources) {
       continue;
     }
     if (!Object.hasOwn(args, k)) { if (limit.optional) continue; return false; }
-    if (!(limit === 'stated' ? statesValue(sources, args[k]) : await meets(limit, args[k]))) return false;
+    if (!(limit === 'stated' ? statesValue(sources, k, args[k]) : await meets(limit, args[k]))) return false;
   }
   return true;
 }
