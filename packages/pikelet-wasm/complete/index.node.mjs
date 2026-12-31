@@ -8,7 +8,9 @@
 // It also sends range reads to the URL as given (cacheKeyParam: null). The
 // per-range ?r= query exists for Chromium's same-URL cache lock, which Node
 // does not have, and it breaks every URL whose signature covers its query
-// string (S3, R2 and GCS presigned URLs answer 403).
+// string (S3, R2 and GCS presigned URLs answer 403). And it sends If-Range
+// (ifRange: true), which the portable source omits because it costs a page on
+// another origin a CORS preflight per read; Node sends none.
 
 import { httpRangeSource as portableHttpRangeSource } from './sources.mjs';
 import { nodeFetch } from './node-fetch.mjs';
@@ -24,7 +26,7 @@ export { diskBlobCache, defaultBlobCacheDir, DEFAULT_BLOB_CACHE_BYTES, DEFAULT_S
 // rows uncached), the median query took 781 ms at 64 KiB and 1,490 ms at
 // 256 KiB; browsers, where each request costs more, measured the reverse.
 export function httpRangeSource(url, options = {}) {
-    return portableHttpRangeSource(url, { fetch: nodeFetch, preferredGapBytes: 64 * 1024, cacheKeyParam: null, ...options });
+    return portableHttpRangeSource(url, { fetch: nodeFetch, preferredGapBytes: 64 * 1024, cacheKeyParam: null, ifRange: true, ...options });
 }
 
 // openPack with Node's transport: URL members and any parent found by

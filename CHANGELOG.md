@@ -294,14 +294,24 @@ first.
   `ARTIFACT_CHANGED` from a 200; later reads fail with the same error and
   send nothing. A full download that fails in transit (a timeout, a
   dropped connection) is still retried by the next read.
+- **A page reading a pack from another origin no longer pays a CORS
+  preflight per read.** The reader sent `If-Range` with every range read.
+  Browsers ask permission for that header, and each range has its own URL,
+  so the answer was never reused: a query of 40-84 reads made as many
+  extra `OPTIONS` requests. `httpRangeSource` now leaves the header out
+  except from the Node entry, where it costs nothing; `ifRange` sets it
+  either way. A file replaced mid-session is still refused with
+  `ARTIFACT_CHANGED`, by the ETag each response carries. Without
+  `If-Range`, a range response that has lost the pinned ETag is refused
+  too. In every runtime, a 416 for a range inside the file's original size
+  now carries that code as well.
 - **`pikelet doctor` checks what a browser needs.** It said "ready" for
   hosts a web page on another origin cannot read: GitHub release assets
   (the redirect sends no `Access-Control-Allow-Origin`) and
   raw.githubusercontent.com (it hides `Content-Range`, which the reader
   requires). A new `browsers` line checks `Access-Control-Allow-Origin`
-  on every hop, that `Content-Range` and `ETag` are exposed, and, for a
-  strong ETag, that the preflight allows `if-range`. Problems there are
-  warnings, since Node and MCP read such hosts. When a cross-origin read
+  on every hop and that `Content-Range` and `ETag` are exposed. Problems
+  there are warnings, since Node and MCP read such hosts. When a cross-origin read
   finds no `Content-Range`, the reader's error now says the host must
   expose it. QUICKSTART no longer lists Cloudflare Pages as a range host
   (it ignores Range, so a pack over 64 MiB is refused) and says which

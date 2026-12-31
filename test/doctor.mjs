@@ -2,7 +2,7 @@
 // an R2 bucket with CORS set up, a host that sends no CORS header, one that
 // allows the origin but hides Content-Range (raw.githubusercontent.com), a
 // redirect to a host without CORS (GitHub release assets), one that refuses
-// the If-Range preflight, and one that ignores Range.
+// preflights, and one that ignores Range.
 
 import http from 'node:http';
 import { probeHosting } from '../packages/pikelet/src/doctor.mjs';
@@ -67,11 +67,11 @@ const cases = [
   ['a host that hides Content-Range is flagged',
     { cors: true, etag: 'W/"weak"' },
     (r) => r.level === 'WARN' && /Content-Range is not in Access-Control-Expose-Headers/.test(r.detail)],
-  ['a host that refuses the If-Range preflight is flagged',
+  ['a host that refuses preflights is readable: the browser reader sends none',
     { cors: true, expose: '*', etag: '"strong"', preflight: 403 },
-    (r) => r.level === 'WARN' && /preflight for If-Range is refused \(HTTP 403\)/.test(r.detail)],
-  ['a weak ETag needs no preflight',
-    { cors: true, expose: 'content-range, etag', etag: 'W/"weak"', preflight: 403 },
+    (r) => r.level === 'ok'],
+  ['a weak ETag is enough',
+    { cors: true, expose: 'content-range, etag', etag: 'W/"weak"' },
     (r) => r.level === 'ok'],
   ['a host that hides the ETag is flagged',
     { cors: true, expose: 'Content-Range', etag: '"strong"' },

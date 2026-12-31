@@ -438,8 +438,8 @@ defeat Chromium's same-URL cache-entry lock), the negotiated protocol
 (HTTP/1.1 serializes parallel rerank reads at ~6 connections; h2/h3
 multiplex), median RTT over three small reads, the artifact's magic and
 identity from its first 64 bytes, and whether a web page on another origin
-can read the pack (CORS on every hop, `Content-Range` and `ETag` exposed,
-the `If-Range` preflight allowed) — and exits 1 if any check fails. The
+can read the pack (CORS on every hop, `Content-Range` and `ETag`
+exposed) — and exits 1 if any check fails. The
 browser check only warns: Node and `pikelet mcp` read such hosts.
 
 ## URL ingestion trust boundary

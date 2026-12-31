@@ -195,6 +195,9 @@ jobs:
       # Node build, and still verifying the f32 kernel's test vectors (packs
       # compiled before the integer GEMM). CI=true makes every engine required.
       - run: npm run test:browser-encoder
+      # Cross-origin range reads in all three engines: no CORS preflight per
+      # read, and a file replaced mid-session is refused.
+      - run: npm run test:browser-range
 
   engine-isa-sweep:
     # The engine headers' x86 ISA #elif chains are compiled only by native

@@ -257,9 +257,8 @@ Hosts differ in two ways that matter:
   compression it takes ranges from the compressed bytes.
 - **A web page on another origin needs CORS.** Node and `pikelet mcp` are
   not affected by it. A browser reads a pack from another origin only if
-  every hop sends `Access-Control-Allow-Origin`, the response exposes
-  `Content-Range` and `ETag`, and, when the ETag is strong, the preflight
-  allows the `range` and `if-range` request headers. GitHub release assets
+  every hop sends `Access-Control-Allow-Origin` and the response exposes
+  `Content-Range` and `ETag`. GitHub release assets
   (the redirect carries no CORS header) and raw.githubusercontent.com (it
   hides `Content-Range`) cannot be read from a page. An R2 bucket can,
   with a CORS rule like this one:
@@ -268,7 +267,7 @@ Hosts differ in two ways that matter:
   [{
     "AllowedOrigins": ["*"],
     "AllowedMethods": ["GET", "HEAD"],
-    "AllowedHeaders": ["range", "if-range"],
+    "AllowedHeaders": ["range"],
     "ExposeHeaders": ["Accept-Ranges", "Content-Length", "Content-Range", "ETag"],
     "MaxAgeSeconds": 3600
   }]

@@ -11,12 +11,10 @@
 //     August 2026 browser wiki demo).
 //   - Negotiated protocol — HTTP/1.1 caps browsers at ~6 connections per
 //     origin, so parallel rerank reads serialize; h2/h3 multiplex.
-//   - ETag — without one, If-Range cannot detect a swapped file mid-session.
+//   - ETag — without one, a file swapped mid-session goes undetected.
 //   - RTT — the multiplier on every dependent read round.
 //   - CORS — what a page on another origin needs (browserChecks below).
 
-import http from 'node:http';
-import https from 'node:https';
 import tls from 'node:tls';
 import { nodeFetch } from 'pikelet-wasm/complete/node-fetch.mjs';
 import { printLine } from './terminal-text.mjs';
@@ -58,9 +56,8 @@ async function timedRange(url, range, extraQuery) {
 // Access-Control-Allow-Origin on every hop (a redirect included),
 // Content-Range readable (it is not CORS-safelisted, and the reader refuses
 // a 206 without it), and the ETag readable so the reader can pin the file.
-// A strong ETag the page can see is sent back as If-Range, which is not
-// safelisted, so then the preflight must allow it; a single Range is
-// safelisted and needs none. These are browser-only problems: WARN.
+// No preflight is involved: a single Range is safelisted, and it is the only
+// header the browser reader sets. These are browser-only problems: WARN.
 const PROBE_ORIGIN = 'https://doctor.example';
 const allowsOrigin = (headers) => {
   const acao = headers.get('access-control-allow-origin');
@@ -70,19 +67,6 @@ const listed = (value, name) => {
   const names = String(value || '').split(',').map((s) => s.trim().toLowerCase());
   return names.includes('*') || names.includes(name);
 };
-
-// The CORS preflight, as a browser sends it (nodeFetch does GET and HEAD only).
-function optionsRequest(url, headers, timeoutMs = 10_000) {
-  return new Promise((resolve, reject) => {
-    const req = (url.startsWith('https:') ? https : http).request(url, { method: 'OPTIONS', headers }, (res) => {
-      res.resume();
-      resolve({ status: res.statusCode, headers: new Headers(Object.entries(res.headers).map(([k, v]) => [k, String(v)])) });
-    });
-    req.setTimeout(timeoutMs, () => req.destroy(new Error(`no answer in ${timeoutMs / 1000} s`)));
-    req.on('error', reject);
-    req.end();
-  });
-}
 
 async function browserChecks(url) {
   const out = [];
@@ -120,19 +104,6 @@ async function browserChecks(url) {
   if (!etag || !listed(exposed, 'etag')) {
     out.push({ level: 'WARN', name: NAME,
       detail: 'ETag is not exposed to pages — a browser reader cannot detect the file being replaced mid-session (add ETag to Access-Control-Expose-Headers)' });
-  } else if (!etag.startsWith('W/')) {
-    const preflight = await optionsRequest(url, {
-      Origin: PROBE_ORIGIN, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'if-range,range',
-    }).catch((error) => ({ error }));
-    const allowed = !preflight.error && preflight.status >= 200 && preflight.status < 300
-      && allowsOrigin(preflight.headers)
-      && listed(preflight.headers.get('access-control-allow-headers'), 'if-range')
-      && listed(preflight.headers.get('access-control-allow-headers'), 'range');
-    if (!allowed) {
-      out.push({ level: 'WARN', name: NAME,
-        detail: `the preflight for If-Range is refused (${preflight.error ? preflight.error.message : `HTTP ${preflight.status}`}) — a page sends If-Range once it sees the strong ETag, so every read from another origin fails; allow the range and if-range request headers` });
-      return out;
-    }
   }
   if (!out.length) out.push({ level: 'ok', name: NAME, detail: 'readable from a page on another origin (CORS allows it and exposes Content-Range and ETag)' });
   return out;
@@ -159,7 +130,7 @@ export async function probeHosting(url) {
     acceptRanges === 'bytes' ? 'bytes' : `${acceptRanges || 'absent'} (advisory only; the GET below is the real test)`);
   const etag = head.headers.get('etag');
   check(etag ? 'ok' : 'WARN', 'ETag',
-    etag || 'absent — If-Range cannot detect a swapped file mid-session; readers over 64 MiB will refuse the fallback');
+    etag || 'absent — readers cannot detect a file swapped mid-session');
 
   // The real range test, then the same range through a cache-key query
   // string (the form every browser read actually uses).

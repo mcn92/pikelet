@@ -183,7 +183,8 @@ tagged `evaluationScope: 'base'`), `verifyLexical()` and `close()`.
 502, 503 and 504), `idleTimeoutMs` (30 s), `maxFullFallbackBytes` (64 MiB, the
 most it will download whole from a host that ignores Range), `cacheKeyParam`
 (`'r'` in browsers, `null` in Node; pass `null` for presigned URLs),
-`redirectGuard`, `preferredParallelism` and `preferredGapBytes`. The numeric
+`ifRange` (`false` in browsers, where the header would cost a cross-origin
+page a CORS preflight per read; `true` in Node), `redirectGuard`, `preferredParallelism` and `preferredGapBytes`. The numeric
 defaults are tuning.
 
 The source pins the file's ETag and size at the first response; a later

@@ -195,7 +195,9 @@ from mixing two versions of a pack the host replaced. It is not
 cryptographic, and it depends on the server:
 
 - ETags are compared weakly (`W/"x"` matches `"x"`, as in RFC 9110), and
-  `If-Range` is sent only with a strong ETag;
+  `If-Range` is sent only from Node, and only with a strong ETag;
+- without `If-Range` (browsers), a range response that has lost the pinned
+  ETag is refused;
 - if the HEAD request returns no ETag, the first one a range response
   carries is pinned;
 - with no ETag at all, only a size change seen when the URL is resolved

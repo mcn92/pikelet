@@ -23,12 +23,13 @@
     "test:conformance": "node test/conformance.mjs --fetch",
     "test:browser": "node test/browser_smoke.js",
     "test:browser-encoder": "node test/browser_encoder.mjs",
+    "test:browser-range": "node test/browser_range.mjs",
     "test:worker-web": "node test/test_worker_web_entry.js",
     "test:simd": "node test/simd_parity.js",
     "test:fuzz": "node test/fuzz_import.js --rounds 1000",
     "pack:dry-run": "node scripts/pack-dry-run.mjs",
     "test:tarball": "node scripts/test-tarball-install.mjs",
-    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:worker-web && npm run pack:dry-run && npm run test:tarball",
+    "prepublish-checks": "npm run build:all && npm test && npm run test:fuzz && npm run test:simd && npm run test:browser && npm run test:browser-encoder && npm run test:browser-range && npm run test:worker-web && npm run pack:dry-run && npm run test:tarball",
     "test:coverage": "c8 npm test"
   },
   "engines": {

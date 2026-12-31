@@ -50,8 +50,8 @@ serve it yourself and keep the default pack URL, the browser still mounts
 the public R2-hosted wiki pack.
 
 If you paste a different pack URL into the playground, that host must support
-`HEAD`, byte-range `GET`, and browser CORS for the `Range` and `If-Range`
-request headers while exposing `Accept-Ranges`, `Content-Length`,
+`HEAD`, byte-range `GET`, and browser CORS for the `Range`
+request header while exposing `Accept-Ranges`, `Content-Length`,
 `Content-Range`, and `ETag`.
 
 ## Querying a pack on a static host from Node

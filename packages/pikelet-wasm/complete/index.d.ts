@@ -60,6 +60,14 @@ export declare function httpRangeSource(url: string, options?: {
    */
   cacheKeyParam?: string | null | false;
   /**
+   * Send If-Range with a strong pinned ETag. Default false, true from the
+   * Node entry. A page on another origin needs a CORS preflight for the
+   * header on every read. Either way a range response with a different ETag
+   * fails with ARTIFACT_CHANGED; with this off, so does one that has lost
+   * its ETag.
+   */
+  ifRange?: boolean;
+  /**
    * Retries per read for transient statuses (429/502/503/504), with capped
    * exponential backoff (Retry-After honored when sane). Default 6; 0
    * disables. CDNs rate-limit the parallel range bursts a query issues.

@@ -27,6 +27,13 @@ export function httpRangeSource(url, options = {}) {
     const cacheKeyParam = options.cacheKeyParam === undefined ? 'r'
         : (options.cacheKeyParam === null || options.cacheKeyParam === false) ? null
             : String(options.cacheKeyParam);
+    // Whether reads carry If-Range. Off by default: the header is not
+    // CORS-safelisted, so a page on another origin pays an OPTIONS round trip
+    // for it, and because every range has its own URL (cacheKeyParam) the
+    // browser can never reuse the answer. Without it a replaced file answers
+    // with a slice of the new bytes, which the ETag comparison in read()
+    // refuses. The Node entry turns it on: Node sends no preflights.
+    const ifRange = options.ifRange === true;
     let full = null;
     // One full download, shared: every read in flight when the host first
     // answers 200 would otherwise start its own (rerank runs 32 at once).
@@ -122,8 +129,8 @@ export function httpRangeSource(url, options = {}) {
                         const etag = probe.headers.get('etag');
                         // Re-resolution (a signed URL expired) must land on
                         // the artifact first pinned. Adopting the new HEAD's
-                        // ETag would make the If-Range / ARTIFACT_CHANGED
-                        // check compare a replaced file against itself.
+                        // ETag would make the ARTIFACT_CHANGED check
+                        // compare a replaced file against itself.
                         if (pinnedOnce) {
                             const sizeChanged = sizeFromHead !== null && Number.isFinite(len) && len > 0 && len !== sizeFromHead;
                             if ((stats.etag && etag && etag !== stats.etag) || sizeChanged) {
@@ -197,7 +204,7 @@ export function httpRangeSource(url, options = {}) {
             const headers = { Range: `bytes=${offset}-${end}` };
             // RFC 9110: If-Range takes a strong validator only; a strict host
             // ignores Range when given a weak one, forcing the full download.
-            if (stats.etag && !stats.etag.startsWith('W/')) headers['If-Range'] = stats.etag;
+            if (ifRange && stats.etag && !stats.etag.startsWith('W/')) headers['If-Range'] = stats.etag;
             const pinned = await resolveTarget();
             // The per-range cache-key query defeats Chromium's same-URL
             // cache-entry lock (concurrent fetches of one cacheable URL
@@ -247,10 +254,12 @@ export function httpRangeSource(url, options = {}) {
             }
             if (response.status === 206) {
                 // A slice of a replaced file must not mix with the pinned one:
-                // If-Range guards this only for a strong pinned ETag on a host
-                // that honors it, and lexical windows and format-1 sketch rows
-                // have no per-read digest. Compare whenever both sides have an
-                // ETag; with none pinned (HEAD failed), the first one seen pins.
+                // If-Range, when sent, guards this only for a strong pinned ETag
+                // on a host that honors it, and lexical windows and format-1
+                // sketch rows have no per-read digest. Compare whenever both
+                // sides have an ETag; with none pinned (HEAD failed), the first
+                // one seen pins. Without If-Range this comparison is the only
+                // guard, so a response that drops the pinned ETag is refused.
                 const responseEtag = response.headers.get('etag');
                 if (responseEtag) {
                     if (!stats.etag) stats.etag = responseEtag;
@@ -262,6 +271,13 @@ export function httpRangeSource(url, options = {}) {
                             { expectedEtag: stats.etag, actualEtag: responseEtag },
                         );
                     }
+                } else if (stats.etag && !ifRange) {
+                    discard(response);
+                    throw pikeletError(
+                        PIKELET_ERROR_CODES.ARTIFACT_CHANGED,
+                        `cannot tell whether the artifact changed on the host: expected ETag ${stats.etag}, got (missing) on a range read`,
+                        { expectedEtag: stats.etag, actualEtag: null },
+                    );
                 }
                 // A 206 must be the range we asked for and say so (RFC 9110 requires
                 // Content-Range): a wrong slice would otherwise be caught only by a
@@ -321,8 +337,8 @@ export function httpRangeSource(url, options = {}) {
                     return (await fullPending).subarray(offset, offset + length);
                 }
                 fullPending = (async () => {
-                    // Under If-Range, a 200 instead of 206 means the host ignores Range or the
-                    // pinned ETag no longer matches (the artifact was replaced). Only the first
+                    // A 200 instead of 206 means the host ignores Range or, under If-Range,
+                    // the pinned ETag no longer matches (the artifact was replaced). Only the first
                     // may fall back to a full download: slices of a replaced file don't match
                     // the manifest, and a large lexical segment has only a whole-segment digest.
                     // So fall back only when the ETag still matches (or neither side has one).
@@ -390,6 +406,15 @@ export function httpRangeSource(url, options = {}) {
                 }
             }
             discard(response);
+            // A range inside the size HEAD reported cannot be unsatisfiable
+            // unless the file has since been replaced by a shorter one.
+            if (response.status === 416 && sizeFromHead !== null && end < sizeFromHead) {
+                throw pikeletError(
+                    PIKELET_ERROR_CODES.ARTIFACT_CHANGED,
+                    `artifact changed on the host: bytes ${offset}-${end} are no longer in the file, which had ${sizeFromHead} bytes when opened`,
+                    { expectedEtag: stats.etag, actualEtag: response.headers.get('etag') },
+                );
+            }
             throw new Error(`range read failed: HTTP ${response.status}`);
         },
     };

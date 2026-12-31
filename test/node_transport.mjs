@@ -536,6 +536,50 @@ console.log('range response bounds and retry delays');
         await unpinned.read(0, 4);
         await rejects('with no ETag from HEAD, the first range read pins one', () => unpinned.read(0, 4), /artifact changed on the host/);
     }
+    // If-Range is the Node entry's: the portable source leaves it out (a
+    // cross-origin page pays a preflight for it) and refuses what it would
+    // have caught.
+    {
+        const isChanged = async (label, promise, message) => {
+            const err = await promise.then(() => null, (e) => e);
+            check(label, err?.code === 'ARTIFACT_CHANGED' && message.test(err.message), String(err));
+        };
+        const sent = [];
+        const sourceWith = (makeSource, answer, options = {}) => makeSource('https://range.test/if-range', {
+            ...options,
+            fetch: async (_, init) => {
+                if (init.method === 'HEAD') return new Response(null, { headers: { 'content-length': '64', etag: options.headEtag ?? '"a"' } });
+                sent.push(init.headers['If-Range']);
+                return answer();
+            },
+        });
+        const slice = (headers) => () => new Response(new Uint8Array(4), { status: 206, headers: { 'content-range': 'bytes 0-3/64', ...headers } });
+        const sentBy = async (makeSource, options) => {
+            sent.length = 0;
+            const source = sourceWith(makeSource, slice({ etag: options?.headEtag ?? '"a"' }), options);
+            await source.init();
+            await source.read(0, 4);
+            return sent[0];
+        };
+        check('the portable source sends no If-Range', await sentBy(httpRangeSource) === undefined, String(sent));
+        check('ifRange: true sends the pinned strong ETag', await sentBy(httpRangeSource, { ifRange: true }) === '"a"', String(sent));
+        check('ifRange: true still sends no weak ETag', await sentBy(httpRangeSource, { ifRange: true, headEtag: 'W/"a"' }) === undefined, String(sent));
+        check('the Node entry sends If-Range', await sentBy(nodeEntry.httpRangeSource) === '"a"', String(sent));
+        check('the Node entry honours ifRange: false', await sentBy(nodeEntry.httpRangeSource, { ifRange: false }) === undefined, String(sent));
+
+        const lost = sourceWith(httpRangeSource, slice({}));
+        await lost.init();
+        await isChanged('without If-Range, a 206 that lost the pinned ETag is refused', lost.read(0, 4), /got \(missing\)/);
+        const vouched = sourceWith(httpRangeSource, slice({}), { ifRange: true });
+        await vouched.init();
+        check('with If-Range, a 206 without an ETag is accepted', (await vouched.read(0, 4)).length === 4);
+
+        const shorter = sourceWith(httpRangeSource, () => new Response(null, { status: 416 }));
+        await shorter.init();
+        await isChanged('a 416 inside the size HEAD reported means the file changed', shorter.read(32, 32), /no longer in the file/);
+        const beyond = await shorter.read(32, 64).then(() => null, (e) => e);
+        check('a 416 past that size is a plain failure', beyond && beyond.code === undefined && /HTTP 416/.test(beyond.message), String(beyond));
+    }
     const originalTimer = globalThis.setTimeout;
     try {
         for (const [header, expected] of [
