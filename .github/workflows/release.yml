@@ -1,15 +1,16 @@
 name: Release
 
-# Publishes both packages to npm when a version tag is pushed, after every CI
-# job passes on that commit. Publishing uses npm trusted publishing: npm
-# trusts this workflow (by repository, file name and environment) through
-# GitHub's OIDC token, so no npm token is stored anywhere, and each package
-# gets a provenance attestation linking it to this run.
+# Stages both packages on npm when a version tag is pushed, after every CI job
+# passes on that commit; the maintainer approves each on npmjs.com. Staging
+# uses npm trusted publishing: npm trusts this workflow (by repository, file
+# name and environment) through GitHub's OIDC token, so no npm token is stored
+# anywhere, and each package gets a provenance attestation linking it to this
+# run.
 #
 # One-time setup (RELEASING.md): on npmjs.com, add this repository and
 # release.yml, environment npm, as a trusted publisher for pikelet-wasm and
 # for pikelet; in the repository settings, create the environment npm with
-# the maintainer as a required reviewer, so nothing publishes unapproved.
+# the maintainer as a required reviewer. Allow only npm stage publish.
 
 on:
   push:
@@ -24,10 +25,11 @@ jobs:
     secrets: inherit
 
   publish:
-    name: Publish to npm
+    name: Stage on npm
     needs: ci
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Includes up to an hour waiting for pikelet-wasm's approval.
+    timeout-minutes: 80
     environment: npm
     permissions:
       contents: read
@@ -39,9 +41,9 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: npm supports trusted publishing (11.5.1 or later)
+      - name: npm supports staged publishing (11.15.0 or later)
         run: |
-          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm '+process.argv[1]+' cannot publish through OIDC'); process.exit(1); }" "$(npm --version)"
+          node -e "const [a,b]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&b<15)) { console.error('npm '+process.argv[1]+' cannot stage a package'); process.exit(1); }" "$(npm --version)"
       - name: The tag names both packages' version, and pikelet pins that pikelet-wasm
         env:
           TAG: ${{ github.ref_name }}
@@ -59,7 +61,7 @@ jobs:
       - run: npm ci --ignore-scripts
       # npm pack runs pikelet-wasm's prepack (staging FORMAT.md, CHANGELOG.md
       # and the rest), exactly as the tarball job CI just ran does. A tarball
-      # is published as is, so prepublishOnly does not run again: the CI jobs
+      # is staged as is, so prepublishOnly does not run again: the CI jobs
       # above are those checks.
       - name: Pack both packages
         run: |
@@ -67,15 +69,15 @@ jobs:
           (cd packages/pikelet-wasm && npm pack --pack-destination "$RUNNER_TEMP/npm")
           (cd packages/pikelet && npm pack --pack-destination "$RUNNER_TEMP/npm")
           ls -l "$RUNNER_TEMP/npm"
-      # pikelet-wasm first: pikelet pins it exactly, so it must exist first.
-      # A version with a prerelease part (0.19.0-rc.1) goes to the next tag,
-      # not latest.
-      - name: Publish
+      # Staging uploads a version without making it public; the maintainer
+      # approves it on npmjs.com with 2FA, so this workflow alone can release
+      # nothing. pikelet pins pikelet-wasm exactly and npm takes minutes to
+      # serve a new version, so pikelet is staged only once pikelet-wasm can be
+      # downloaded: otherwise every new install of pikelet fails in between.
+      # A package already live is skipped, so a run that stopped waiting can be
+      # re-run. A version with a prerelease part (0.19.0-rc.1) goes to the next
+      # tag, not latest.
+      - name: Stage pikelet-wasm, wait until it is live, then stage pikelet
         env:
           TAG: ${{ github.ref_name }}
-        run: |
-          V="${TAG#v}"
-          DIST=latest
-          case "$V" in *-*) DIST=next ;; esac
-          npm publish "$RUNNER_TEMP/npm/pikelet-wasm-$V.tgz" --access public --tag "$DIST"
-          npm publish "$RUNNER_TEMP/npm/pikelet-$V.tgz" --access public --tag "$DIST"
+        run: bash scripts/stage-release.sh "${TAG#v}" "$RUNNER_TEMP/npm"

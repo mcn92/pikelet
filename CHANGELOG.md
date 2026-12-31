@@ -8,6 +8,16 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
+## Unreleased
+
+### Changed
+
+- **Releases are staged on npm and approved there.** The release workflow no
+  longer publishes: it stages pikelet-wasm, waits until the approved version
+  can be downloaded, then stages pikelet. Publishing 0.19.0 put pikelet live
+  before the pikelet-wasm it pins, and installs failed until npm had
+  processed both ([RELEASING.md](RELEASING.md)).
+
 ## pikelet-wasm 0.19.0 / pikelet 0.19.0 — 2026-12-31
 
 The pack reader becomes `pikelet-wasm`'s root export and the HNSW engine
