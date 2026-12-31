@@ -1,6 +1,6 @@
 {
   "name": "pikelet-wasm",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Read and build .pikelet knowledge packs: one self-contained, hash-verified search file, opened from disk or over HTTP Range in Node.js, browsers and Cloudflare Workers. Also ships the HNSW vector search engine behind it (pikelet-wasm/hnsw) for your own vectors.",
   "main": "complete/public.mjs",
   "types": "complete/index.d.ts",

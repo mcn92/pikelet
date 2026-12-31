@@ -21,8 +21,8 @@ packages, which are released together:
 
 | Package | Supported |
 |---|---|
-| `pikelet` 0.18.x | yes |
-| `pikelet-wasm` 0.18.x | yes |
+| `pikelet` 0.19.x | yes |
+| `pikelet-wasm` 0.19.x | yes |
 | anything older | no: upgrade |
 
 The `pikelet` CLI supports Node **22.23.4+**, **24.22.1+** and **26.12.1+**

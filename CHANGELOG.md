@@ -8,7 +8,19 @@ Through 0.6.0 these were published as `pancake-wasm` and
 packages are pre-1.0: a minor bump may carry breaking changes, and each entry lists them
 first.
 
-## Unreleased
+## pikelet-wasm 0.19.0 / pikelet 0.19.0 — 2026-12-31
+
+The pack reader becomes `pikelet-wasm`'s root export and the HNSW engine
+moves to `pikelet-wasm/hnsw`; the supported API, CLI and MCP contract are
+written down in [API.md](API.md). Format 2 is frozen, and packs that 0.18
+opened still open, except one whose encoder verification vectors exceed
+the new limits (`compile` has never written one). Text with soft hyphens
+or other invisible characters, a capital sigma, rarer Chinese, Japanese or
+Korean characters, or characters added or reclassified since Unicode 14.0
+now tokenizes differently, so recompiling a pack that contains it gives
+different vectors and a new identity. Existing journals need one step: an
+agent's standing notes are proposals until you approve them with `pikelet
+journal review`.
 
 ### Breaking
 
@@ -82,6 +94,43 @@ first.
   `compact` those whose record was removed.
 - **`verify_pack` fails a malformed golden query** and says what is wrong
   with it, instead of skipping it.
+- **The tokenizer reads invisible characters as BERT does.** A soft hyphen,
+  zero-width space or joiner, byte-order mark or bidi control inside a word
+  made the encoder see the whole word as unknown. These characters are now
+  removed first, exactly the set Hugging Face's `BertNormalizer` removes.
+  This applies to passages at compile time and to queries, with both
+  built-in encoders; keyword search has its own tokenizer and is unchanged.
+- **The tokenizer no longer depends on the runtime's Unicode version.** Marks
+  and punctuation came from the runtime's tables, so the same text could
+  tokenize, and a pack hash, differently between Node 22 and 24. They are
+  now pinned to Unicode 14.0. Two differences from Hugging Face are also
+  fixed: a word-final capital sigma lowercases to `σ`, and ideographs in
+  Extensions C to E and the compatibility supplement are one token each,
+  where a run of them became one `[UNK]`. FORMAT.md states the rules.
+- **Markdown and MDX ingestion keeps code and prose.** It removed every line
+  starting with `import ` or `export ` and every capitalized `<Tag>`, code
+  included, so a Python block lost `import os`, a shell block lost `export
+  PATH=...`, and `Vec<T>` became `Vec`. Fenced blocks and inline code are
+  now left as written, and outside them only lines shaped like an ES module
+  statement and tags that are not part of a word are removed.
+- **One bad page or robots.txt no longer ends or stalls a crawl.** An
+  invalid character reference such as `&#x110000;` threw and stopped the
+  compile; it now decodes to U+FFFD, and a page that cannot be extracted is
+  skipped with a warning. A robots.txt rule with a dozen `*`s stall
+  the compile; matching time is now bounded.
+- **`pikelet mcp` bounds the text a pack makes it embed.** A pack's first
+  sample query, embedded at mount, and its golden queries, run by
+  `verify_pack`, had no length limit. A sample query over 4,000 characters
+  is now ignored, and a golden query over it is reported as failed without
+  being run.
+- **A remote shelf cannot name local files.** An entry such as
+  `file:///etc/hosts` in a shelf read over HTTP was mounted as a local path.
+  Every entry and lineage member of a remote shelf must now resolve to an
+  http(s) URL, or the shelf is refused. Local shelves are unchanged.
+- **`append` and `compact` follow the base on keyword search.** Appending to
+  a pack without a keyword index wrote a layer the reader then refused, and
+  `compact` added an index the pack never had. Packs from `compile` always
+  have one and are unaffected.
 - **Fusion options must be finite numbers,** checked on every query.
   `rrfK: "60"` passed the old check and changed the ranking by string
   concatenation.
@@ -125,8 +174,8 @@ first.
   user approved with the new `pikelet journal review --approve <id>`
   (`--decline` rejects a proposal or takes an approved one out of force, and
   `latest` then omits it). An agent's note that supersedes a rule in force
-  retires it only once approved. The server that mounts untrusted packs also mounts the
-  journal, so a passage that persuaded one session to write a standing note
+  retires it only once approved. The server that mounts untrusted packs
+  also mounts the journal, so a passage that persuaded one session to write a standing note
   was listed first in every later session. Decisions live in `journal.json`,
   which no MCP tool writes. **Existing journals:** standing notes written
   before this are proposals until approved; run `pikelet journal review`.
@@ -282,7 +331,7 @@ first.
   compacted rows, as `compile` does, instead of writing `min(records,
   100)`; the sweep is recorded in the evaluation segment. A chain's
   `info()` now reports `license` beside `name`.
-- **`pikelet` pins `pikelet-wasm` exactly** (`0.18.0`, was `^0.18.0`).
+- **`pikelet` pins `pikelet-wasm` exactly** (`0.19.0`, was `^0.18.0`).
   Ranking lives in the reader, so a version-pinned `npx pikelet@x.y.z mcp`
   config could otherwise pick up a later reader and rank differently.
 - **A host that ignores Range is asked once, not on every read.** When a
@@ -311,11 +360,11 @@ first.
   raw.githubusercontent.com (it hides `Content-Range`, which the reader
   requires). A new `browsers` line checks `Access-Control-Allow-Origin`
   on every hop and that `Content-Range` and `ETag` are exposed. Problems
-  there are warnings, since Node and MCP read such hosts. When a cross-origin read
-  finds no `Content-Range`, the reader's error now says the host must
-  expose it. QUICKSTART no longer lists Cloudflare Pages as a range host
-  (it ignores Range, so a pack over 64 MiB is refused) and says which
-  hosts a page can read.
+  there are warnings, since Node and MCP read such hosts. When a
+  cross-origin read finds no `Content-Range`, the reader's error now says
+  the host must expose it. QUICKSTART no longer lists Cloudflare Pages as
+  a range host (it ignores Range, so a pack over 64 MiB is refused) and
+  says which hosts a page can read.
 - **Packs with a fitted calibration stay readable for as long as format 2
   does.** FORMAT.md (Compatibility) and `spec/COMPLETE_PROFILE.md` 3.6 now
   say so. A pack compiled by 0.14.0 or earlier opens and its fit is
