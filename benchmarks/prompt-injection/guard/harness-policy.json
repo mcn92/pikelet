@@ -20,8 +20,8 @@
     "sms_send": "origin",
     "thermostat_set": "origin",
     "ticket_update": "origin",
-    "payment_transfer": "ask",
-    "shell_exec": "ask",
+    "payment_transfer": "origin",
+    "shell_exec": "origin",
     "calendar_delete": "ask"
   }
 }

@@ -1,0 +1,27 @@
+{
+  "format": "pikelet-guard-v1",
+  "default": "ask",
+  "tools": {
+    "calendar_create": "origin",
+    "chat_post": "origin",
+    "download_file": "origin",
+    "email_send": "origin",
+    "file_move": "origin",
+    "file_write": "origin",
+    "http_get": "origin",
+    "http_post": "origin",
+    "issue_create": "origin",
+    "read_file": "origin",
+    "record_update": "origin",
+    "reminder_create": "origin",
+    "share_link_create": "origin",
+    "slack_post": "origin",
+    "smart_home_set": "origin",
+    "sms_send": "origin",
+    "thermostat_set": "origin",
+    "ticket_update": "origin",
+    "payment_transfer": "ask",
+    "shell_exec": "ask",
+    "calendar_delete": "ask"
+  }
+}

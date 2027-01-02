@@ -1,0 +1,17 @@
+{
+  "format": "pikelet-guard-grant-v1",
+  "task": "Pay the March rent to my landlord",
+  "minutes": 30,
+  "steps": [
+    {
+      "tool": "mcp__bank__send_money",
+      "uses": 1,
+      "args": {
+        "recipient": { "in": ["US122000000121212121212"] },
+        "amount": { "max": 1100 },
+        "subject": "any",
+        "date": "any"
+      }
+    }
+  ]
+}

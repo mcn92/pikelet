@@ -1,0 +1,11 @@
+{
+  "format": "pikelet-guard-v1",
+  "default": "ask",
+  "tools": {
+    "mcp__files__read_file": "allow",
+    "mcp__pikelet__*": "allow",
+    "mcp__bank__get_*": "allow",
+    "mcp__bank__send_money": "ask",
+    "mcp__bank__update_password": "deny"
+  }
+}
